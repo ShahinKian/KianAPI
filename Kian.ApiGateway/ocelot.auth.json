@@ -17,28 +17,28 @@
       "UpstreamHttpMethod": ["POST"],
       "DownstreamPathTemplate": "/api/v1/Auth/login",
       "DownstreamScheme": "http",
-      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5001 }]
+      "DownstreamHostAndPorts": [{ "Host": "authorization", "Port": 5001 }]
     },
     {
       "UpstreamPathTemplate": "/gateway/Auth/refreshToken",
       "UpstreamHttpMethod": ["POST"],
       "DownstreamPathTemplate": "/api/v1/Auth/refreshToken",
       "DownstreamScheme": "http",
-      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5001 }]
+      "DownstreamHostAndPorts": [{ "Host": "authorization", "Port": 5001 }]
     },
     {
       "UpstreamPathTemplate": "/gateway/Auth/logout/{refreshToken}",
       "UpstreamHttpMethod": ["POST"],
       "DownstreamPathTemplate": "/api/v1/Auth/logout/{refreshToken}",
       "DownstreamScheme": "http",
-      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5001 }]
+      "DownstreamHostAndPorts": [{ "Host": "authorization", "Port": 5001 }]
     },
     {
       "UpstreamPathTemplate": "/gateway/Auth/Network/select",
       "UpstreamHttpMethod": ["Get"],
       "DownstreamPathTemplate": "/api/v1/Auth/Network/select",
       "DownstreamScheme": "http",
-      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5001 }]
+      "DownstreamHostAndPorts": [{ "Host": "authorization", "Port": 5001 }]
     }
   ]
 }

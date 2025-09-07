@@ -1,0 +1,10 @@
+# Please refer https://aka.ms/HTTPSinContainer on how to setup an https developer certificate for your ASP.NET Core service.
+
+services:
+  kianinternetradioapi:
+    image: kianinternetradioapi
+    build:
+      context: .
+      dockerfile: Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Dockerfile
+    ports:
+      - 5003:5003

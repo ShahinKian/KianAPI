@@ -25,4 +25,18 @@ dotnet restore
 
 Write-Host "Finished" -ForegroundColor Green
 
+# Step 1
+#dotnet publish -c Release -o ./publish
+##Step-2
+#docker build -t internetradio -f Dockerfile .
+#Change internetradio by another name for project
+
+###step3 
+#run container
+#docker run -d -p 5002:5002 --name internetradio internetradio
+#change port replace with 5002:5002
+
+
+
+
 

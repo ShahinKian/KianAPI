@@ -1,0 +1,29 @@
+version: '4.12'
+
+services:
+  api-gateway:
+    build:
+      context: .
+      dockerfile: Kian.ApiGateway/Dockerfile
+    ports:
+      - "5000:8080"
+    depends_on:
+      - internetradio
+      - authorization
+
+  authorization:
+    build:
+      context: .
+      dockerfile: Kian.Microservices/Kian.Authorization/src/Kian.Authorization.Api/Dockerfile
+    ports:
+      - "5001:8081"
+
+
+  internetradio:
+    build:
+      context: .
+      dockerfile: Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Dockerfile
+    ports:
+      - "5002:8081"
+
+      

@@ -1,0 +1,15 @@
+# Stage 1: Build
+FROM mcr.microsoft.com/dotnet/sdk:9.0 AS build
+WORKDIR /src
+COPY ["Kian.Microservices/Kian.Authorization/src/Kian.Authorization.Api/Kian.Authorization.Api.csproj", "Kian.Authorization/src/"]
+RUN dotnet restore "Kian.Authorization.Api.csproj"
+
+COPY Kian.Microservices/Kian.Authorization/src/Kian.Authorization.Api/. .
+
+RUN dotnet publish "Kian.Authorization.Api.csproj" -c Release -o /app/publish
+
+FROM mcr.microsoft.com/dotnet/aspnet:9.0 AS runtime
+WORKDIR /app
+COPY --from=build /app/publish .
+EXPOSE 5001
+ENTRYPOINT ["dotnet", "Kian.Authorization.Api.dll"]
