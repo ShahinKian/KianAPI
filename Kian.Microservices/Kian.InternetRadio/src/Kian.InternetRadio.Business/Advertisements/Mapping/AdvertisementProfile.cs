@@ -1,0 +1,19 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using AutoMapper;
+using Kian.InternetRadio.Business.Advertisements.Models;
+using Kian.InternetRadio.Domain.Entities;
+
+namespace Kian.InternetRadio.Business.Advertisements.Mapping;
+
+public class AdvertisementProfile : Profile
+{
+    public AdvertisementProfile()
+    {
+        CreateMap<AddAdvertisementViewModel, Advertisement>();
+    }
+
+
+}

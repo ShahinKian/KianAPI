@@ -1,0 +1,42 @@
+ up
+            migrationBuilder.Sql(@"
+             ALTER TABLE MediaFile
+             ADD CONSTRAINT CK_MediaFiles_SingleOrEpisode
+             CHECK (
+             (SingleContentId IS NOT NULL AND EpisodeId IS NULL)
+             OR
+             (SingleContentId IS NULL AND EpisodeId IS NOT NULL))");
+
+
+migrationBuilder.Sql(@"
+    ALTER TABLE CompanySchedule
+    ADD CONSTRAINT CK_CompanySchedules_ValidCombination
+    CHECK (
+        (
+            ProgramId IS NOT NULL AND ProgramEpisodeId IS NOT NULL AND
+            LiveStreamId IS NULL AND AdvertisementId IS NULL
+        )
+        OR (
+            LiveStreamId IS NOT NULL AND
+            ProgramId IS NULL AND ProgramEpisodeId IS NULL AND AdvertisementId IS NULL
+        )
+        OR (
+            AdvertisementId IS NOT NULL AND
+            ProgramId IS NULL AND ProgramEpisodeId IS NULL AND LiveStreamId IS NULL
+        )
+    );
+");
+
+
+
+
+down       
+ migrationBuilder.Sql(@"
+            ALTER TABLE MediaFile
+            DROP CONSTRAINT CK_MediaFiles_SingleOrEpisode");    
+
+
+migrationBuilder.Sql(@"
+    ALTER TABLE CompanySchedule
+    DROP CONSTRAINT CK_CompanySchedules_ValidCombination;
+");

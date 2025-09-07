@@ -1,0 +1,282 @@
+{
+  "GlobalConfiguration": {
+    "BaseUrl": "http://localhost:5000",
+    "FileCacheOPtions": {
+      "TtlSeconds": 10
+    },
+    "RateLimitOPtions": {
+      "EnableRateLimiting": true,
+      "Period": "10s",
+      "Limit": 3,
+      "PeriodTimespan": 10
+    }
+  },
+  "Routes": [
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/DayInWeek/select",
+      "UpstreamHttpMethod": ["Get"],
+      "DownstreamPathTemplate": "/api/v1/DayInWeek/select",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/LiveStream/create",
+      "UpstreamHttpMethod": ["POST"],
+      "DownstreamPathTemplate": "/api/v1/LiveStream/create",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/LiveStream/edit/{id}",
+      "UpstreamHttpMethod": ["PUT"],
+      "DownstreamPathTemplate": "/api/v1/LiveStream/edit/{id}",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/LiveStream/list/{radioId}",
+      "UpstreamHttpMethod": ["Get"],
+      "DownstreamPathTemplate": "/api/v1/LiveStream/list/{radioId}",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/LiveStream/select/{radioId}",
+      "UpstreamHttpMethod": ["Get"],
+      "DownstreamPathTemplate": "/api/v1/LiveStream/select/{radioId}",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/LiveStream/delete/{id}",
+      "UpstreamHttpMethod": ["Delete"],
+      "DownstreamPathTemplate": "/api/v1/LiveStream/delete/{id}",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/LiveStream/getById/{id}",
+      "UpstreamHttpMethod": ["Get"],
+      "DownstreamPathTemplate": "/api/v1/LiveStream/getById/{id}",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/LiveStreamTag/list/{liveStreamId}",
+      "UpstreamHttpMethod": ["Get"],
+      "DownstreamPathTemplate": "/api/v1/LiveStreamTag/list/{liveStreamId}",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/LiveStreamTag/create",
+      "UpstreamHttpMethod": ["POST"],
+      "DownstreamPathTemplate": "/api/v1/LiveStreamTag/create",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/Program/create",
+      "UpstreamHttpMethod": ["POST"],
+      "DownstreamPathTemplate": "/api/v1/Program/create",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/Program/edit/{id}",
+      "UpstreamHttpMethod": ["PUT"],
+      "DownstreamPathTemplate": "/api/v1/Program/edit/{id}",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/Program/list/{radioId}",
+      "UpstreamHttpMethod": ["Get"],
+      "DownstreamPathTemplate": "/api/v1/Program/list/{radioId}",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/Program/select/{radioId}",
+      "UpstreamHttpMethod": ["Get"],
+      "DownstreamPathTemplate": "/api/v1/Program/select/{radioId}",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/Program/delete/{id}",
+      "UpstreamHttpMethod": ["Delete"],
+      "DownstreamPathTemplate": "/api/v1/Program/delete/{id}",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/Program/getById/{id}",
+      "UpstreamHttpMethod": ["Get"],
+      "DownstreamPathTemplate": "/api/v1/Program/getById/{id}",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/ProgramEpisode/create",
+      "UpstreamHttpMethod": ["POST"],
+      "DownstreamPathTemplate": "/api/v1/ProgramEpisode/create",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/ProgramEpisode/edit/{id}",
+      "UpstreamHttpMethod": ["PUT"],
+      "DownstreamPathTemplate": "/api/v1/ProgramEpisode/edit/{id}",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/ProgramEpisode/delete/{id}",
+      "UpstreamHttpMethod": ["Delete"],
+      "DownstreamPathTemplate": "/api/v1/ProgramEpisode/delete/{id}",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/ProgramEpisode/list/{programId}",
+      "UpstreamHttpMethod": ["Get"],
+      "DownstreamPathTemplate": "/api/v1/ProgramEpisode/list/{programId}",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/ProgramEpisode/select/{programId}",
+      "UpstreamHttpMethod": ["Get"],
+      "DownstreamPathTemplate": "/api/v1/ProgramEpisode/select/{programId}",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/ProgramSectionType/select",
+      "UpstreamHttpMethod": ["Get"],
+      "DownstreamPathTemplate": "/api/v1/ProgramSectionType/select",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/ProgramTag/create",
+      "UpstreamHttpMethod": ["POST"],
+      "DownstreamPathTemplate": "/api/v1/ProgramTag/create",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/ProgramTag/list/{programId}",
+      "UpstreamHttpMethod": ["Get"],
+      "DownstreamPathTemplate": "/api/v1/ProgramTag/list/{programId}",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/ProgramType/create",
+      "UpstreamHttpMethod": ["POST"],
+      "DownstreamPathTemplate": "/api/v1/ProgramType/create",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/ProgramType/edit/{id}",
+      "UpstreamHttpMethod": ["PUT"],
+      "DownstreamPathTemplate": "/api/v1/ProgramType/edit/{id}",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/ProgramType/delete/{id}",
+      "UpstreamHttpMethod": ["Delete"],
+      "DownstreamPathTemplate": "/api/v1/ProgramType/delete/{id}",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/ProgramType/select",
+      "UpstreamHttpMethod": ["Get"],
+      "DownstreamPathTemplate": "/api/v1/ProgramType/select",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/ProgramType/list",
+      "UpstreamHttpMethod": ["Get"],
+      "DownstreamPathTemplate": "/api/v1/ProgramType/list",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/Radio/create",
+      "UpstreamHttpMethod": ["POST"],
+      "DownstreamPathTemplate": "/api/v1/Radio/create",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/Radio/edit/{id}",
+      "UpstreamHttpMethod": ["PUT"],
+      "DownstreamPathTemplate": "/api/v1/Radio/edit/{id}",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/Radio/delete/{id}",
+      "UpstreamHttpMethod": ["Delete"],
+      "DownstreamPathTemplate": "/api/v1/Radio/delete/{id}",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/Radio/list",
+      "UpstreamHttpMethod": ["Get"],
+      "DownstreamPathTemplate": "/api/v1/Radio/list",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/Radio/select/{networkId}",
+      "UpstreamHttpMethod": ["Get"],
+      "DownstreamPathTemplate": "/api/v1/Radio/select/{networkId}",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/Radio/getById/{id}",
+      "UpstreamHttpMethod": ["Get"],
+      "DownstreamPathTemplate": "/api/v1/Radio/getById/{id}",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/RadioInNetwork/create",
+      "UpstreamHttpMethod": ["POST"],
+      "DownstreamPathTemplate": "/api/v1/RadioInNetwork/create",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/RadioInNetwork/list/{networkId}",
+      "UpstreamHttpMethod": ["POST"],
+      "DownstreamPathTemplate": "/api/v1/RadioInNetwork/list/{networkId}",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/RadioInNetwork/getByRadioId/{radioId}",
+      "UpstreamHttpMethod": ["Get"],
+      "DownstreamPathTemplate": "/api/v1/RadioInNetwork/getByRadioId/{radioId}",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Vod/ScheduleStatus/select",
+      "UpstreamHttpMethod": ["Get"],
+      "DownstreamPathTemplate": "/api/v1/ScheduleStatus/select",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [{ "Host": "localhost", "Port": 5002 }]
+    }
+  ]
+}

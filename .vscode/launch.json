@@ -1,0 +1,63 @@
+{
+  // Use IntelliSense to learn about possible attributes.
+  // Hover to view descriptions of existing attributes.
+  // For more information, visit: https://go.microsoft.com/fwlink/?linkid=830387
+  "version": "0.2.0",
+  "configurations": [   
+    {
+      "name": "Run Kian.ApiGateway.Api",
+      "type": "coreclr",
+      "request": "launch",
+      "program": "${workspaceFolder}/Kian.ApiGateway/bin/Debug/net9.0/Kian.ApiGateway.dll",
+      "cwd": "${workspaceFolder}/Kian.ApiGateway",
+      "stopAtEntry": false,
+      "preLaunchTask": "build-api-gateway",
+      "launchBrowser": {
+        "enabled": true       
+      },
+      "env": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      }
+    },
+    {
+        "name": "Run Kian.Authorization.Api",
+        "type": "coreclr",
+        "request": "launch",
+        "program": "${workspaceFolder}/Kian.Microservices/Kian.Authorization/src/Kian.Authorization.Api/bin/Debug/net9.0/Kian.Authorization.Api.dll",
+        "cwd": "${workspaceFolder}/Kian.Microservices/Kian.Authorization",
+        "stopAtEntry": false,
+        "preLaunchTask": "build-api-auth",
+        "launchBrowser": {
+          "enabled": true
+        },
+        "env": {
+          "ASPNETCORE_ENVIRONMENT": "Development"
+        }
+      },
+      {
+        "name": "Run Kian.InternetRadio.Api",
+        "type": "coreclr",
+        "request": "launch",
+        "program": "${workspaceFolder}/Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/bin/Debug/net9.0/Kian.InternetRadio.Api.dll",
+        "cwd": "${workspaceFolder}/Kian.Microservices/Kian.InternetRadio",
+        "stopAtEntry": false,
+        "preLaunchTask": "build-api-vod",
+        "launchBrowser": {
+          "enabled": true
+        },
+        "env": {
+          "ASPNETCORE_ENVIRONMENT": "Development"
+        }
+      }
+  ],
+  "compounds": [
+    {
+      "name": "Compound",
+      "configurations": [
+        "Run Kian.Authorization.Api",
+        "Run Kian.ApiGateway.Api",
+        "Run Kian.InternetRadio.Api"
+      ]
+    }
+  ]
+}

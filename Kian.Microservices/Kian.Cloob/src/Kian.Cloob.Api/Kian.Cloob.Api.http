@@ -1,0 +1,6 @@
+@Kian.Cloob.Api_HostAddress = http://localhost:5266
+
+GET {{Kian.Cloob.Api_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
