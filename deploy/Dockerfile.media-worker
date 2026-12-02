@@ -1,0 +1,13 @@
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+COPY . .
+RUN dotnet publish Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Kian.InternetRadio.Api.csproj -c Release -o /out -p:TreatWarningsAsErrors=false -p:CodeAnalysisTreatWarningsAsErrors=false
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/* && mkdir -p /media-work && chown app:app /media-work
+WORKDIR /app
+COPY --from=build /out .
+ENV MediaWorker__Enabled=true MediaWorker__HlsEnabled=true MediaWorker__PreviewsEnabled=true MediaWorker__CleanupEnabled=true MediaWorker__InputDirectory=/media-work TMPDIR=/media-work
+USER app
+ENTRYPOINT ["dotnet","Kian.InternetRadio.Api.dll","--media-worker"]

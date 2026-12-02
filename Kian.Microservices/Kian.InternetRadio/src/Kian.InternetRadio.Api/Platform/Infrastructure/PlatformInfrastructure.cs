@@ -17,7 +17,7 @@ public static class PlatformInfrastructure
         {
             services.AddSingleton(new ConnectionFactory { Uri = new Uri(broker) });
             services.AddSingleton<IPlatformEventPublisher, RabbitEventPublisher>();
-            if (!string.IsNullOrWhiteSpace(config.GetConnectionString("Media")))
+            if (config.GetValue("MediaWorker:OutboxEnabled", true) && !string.IsNullOrWhiteSpace(config.GetConnectionString("Media")))
                 services.AddHostedService<MediaOutboxWorker>();
         }
 

@@ -9,6 +9,13 @@ using Microsoft.AspNetCore.RateLimiting;
 using System.Threading.RateLimiting;
 using System.Security.Claims;
 
+if (args.Contains("--media-worker", StringComparer.Ordinal))
+{
+    await Kian.InternetRadio.Api.Platform.Infrastructure.MediaWorkerHost.RunAsync(
+        args.Where(x => x != "--media-worker").ToArray());
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.

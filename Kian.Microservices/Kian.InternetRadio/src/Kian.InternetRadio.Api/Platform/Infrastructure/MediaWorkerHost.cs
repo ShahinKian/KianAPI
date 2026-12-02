@@ -1,0 +1,25 @@
+using Kian.InternetRadio.DataAccess.Platform;
+using Microsoft.EntityFrameworkCore;
+
+namespace Kian.InternetRadio.Api.Platform.Infrastructure;
+
+// A separate process role, sharing the processing implementation without hosting HTTP endpoints.
+public static class MediaWorkerHost
+{
+    public static async Task RunAsync(string[] args)
+    {
+        var builder=Host.CreateApplicationBuilder(args);
+        var config=builder.Configuration;
+        var media=config.GetConnectionString("Media");
+        if (string.IsNullOrWhiteSpace(media) ||
+            string.IsNullOrWhiteSpace(config.GetConnectionString("RabbitMQ")) ||
+            string.IsNullOrWhiteSpace(config["Storage:S3:Endpoint"]))
+            throw new InvalidOperationException("Media worker requires Media, RabbitMQ and S3 configuration.");
+        if (!config.GetValue<bool>("MediaWorker:Enabled"))
+            throw new InvalidOperationException("Enable MediaWorker:Enabled in the worker process.");
+        builder.Services.AddDbContext<MediaAssetDbContext>(options=>options.UseSqlServer(media));
+        PlatformInfrastructure.Register(builder.Services,config);
+        using var host=builder.Build();
+        await host.RunAsync();
+    }
+}
