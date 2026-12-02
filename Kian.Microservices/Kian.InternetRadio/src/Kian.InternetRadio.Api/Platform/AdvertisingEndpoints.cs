@@ -89,6 +89,9 @@ public static class AdvertisingEndpoints
             p.ContentId == session.ContentId && p.Enabled && p.StartUtc <= now && (p.EndUtc == null || p.EndUtc > now), ct) ||
             !await library.Contents.AnyAsync(x => x.TenantId == tenant && x.Id == session.ContentId && x.Status == "Published", ct))
             return Results.NotFound();
+        if (!await PlaybackAccess.IsPublishedAsync(library,tenant,center,session.ContentId,now,ct) ||
+            !await library.Rights.AnyAsync(r => r.TenantId==tenant && r.ContentId==session.ContentId && r.AllowAdvertising,ct))
+            return Results.NoContent();
         if (request.Placement == "Pre" && (request.BreakKey != "pre" || session.PositionSeconds > 5) ||
             request.Placement == "Post" && (request.BreakKey != "post" || session.PositionSeconds < session.DurationSeconds - 2))
             return Results.BadRequest();
@@ -237,6 +240,9 @@ public static class AdvertisingEndpoints
                 p.ContentId == x.Id && p.Enabled && p.StartUtc <= now && (p.EndUtc == null || p.EndUtc > now)))
             .Select(x => new { x.DurationMilliseconds }).SingleOrDefaultAsync(ct);
         if (item?.DurationMilliseconds is not (> 0 and <= 86400000)) return Results.NotFound();
+        if (!await PlaybackAccess.IsPublishedAsync(library,tenant,center,contentId,now,ct) ||
+            !await library.Rights.AnyAsync(r => r.TenantId==tenant && r.ContentId==contentId && r.AllowAdvertising,ct))
+            return Results.Ok(Array.Empty<object>());
         var p = await db.AdvertisingPolicyRows.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant && x.CenterId == center, ct);
         if (p is null || !p.Enabled || p.Mode == "AdFree") return Results.Ok(Array.Empty<object>());
         var result = new List<object>();

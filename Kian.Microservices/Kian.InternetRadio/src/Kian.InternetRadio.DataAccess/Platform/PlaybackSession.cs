@@ -6,6 +6,7 @@ public sealed class PlaybackSession
     public Guid TenantId { get; set; }
     public Guid CenterId { get; set; }
     public Guid ContentId { get; set; }
+    public Guid? AssetId { get; set; }
     public long UserId { get; set; }
     public string MediaKind { get; set; } = "";
     public int DurationSeconds { get; set; }

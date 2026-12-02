@@ -19,27 +19,38 @@ public static class PlaybackEndpoints
         long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var uid) ? uid : 0;
 
     private static Task<bool> Published(LibraryDbContext db, Guid tenant, Guid center, Guid content, DateTimeOffset now, CancellationToken ct) =>
-        db.Publications.AnyAsync(p => p.TenantId == tenant && p.CenterId == center && p.ContentId == content && p.Enabled &&
-            p.StartUtc <= now && (p.EndUtc == null || p.EndUtc > now), ct);
+        PlaybackAccess.IsPublishedAsync(db,tenant,center,content,now,ct);
 
     private static async Task<IResult> Start(Guid tenant, Guid center, Guid content, LibraryDbContext db,
-        TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
+        TenantAccess access, ClaimsPrincipal user, HttpContext http, CancellationToken ct, Guid? assetId = null)
     {
         var uid = Uid(user);
         if (uid <= 0 || !await access.Centers(user, tenant).AnyAsync(x => x.PublicId == center, ct)) return Results.NotFound();
         var now = DateTimeOffset.UtcNow;
         var item = await db.Contents.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant &&
             x.Id == content && x.Status == "Published", ct);
-        if (item is null || item.DurationMilliseconds is not (> 0 and <= 86400000) ||
+        if (item is null ||
             item.MediaKind is not ("Audio" or "Video") || !await Published(db, tenant, center, content, now, ct)) return Results.NotFound();
+        var media = http.RequestServices.GetService<MediaAssetDbContext>();
+        if (media is null) return Results.StatusCode(503);
+        var mime = item.MediaKind == "Audio" ? "audio/" : "video/";
+        var candidates = media.Assets.AsNoTracking().Where(a => a.TenantId == tenant && a.ContentId == content &&
+            a.Status == "Ready" && a.ContentType.StartsWith(mime) && a.DurationMilliseconds > 0 &&
+            a.DurationMilliseconds <= 86400000 &&
+            media.Variants.Any(v => v.TenantId == tenant && v.AssetId == a.Id && v.Format == "HLS"));
+        if (assetId.HasValue) candidates = candidates.Where(a => a.Id == assetId.Value);
+        var assets = await candidates.OrderBy(a => a.CreatedUtc).ThenBy(a => a.Id).Take(2).ToListAsync(ct);
+        if (assets.Count == 0) return Results.NotFound();
+        if (assets.Count > 1) return Results.Conflict("Select a media asset explicitly.");
+        var selected = assets[0];
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
         if (await db.PlaybackSessions.CountAsync(x => x.TenantId == tenant && x.UserId == uid && x.EndedUtc == null && x.ExpiresUtc > now, ct) >= 3)
             return Results.Conflict("Concurrent session limit reached.");
         var row = new PlaybackSession { TenantId = tenant, CenterId = center, ContentId = content, UserId = uid,
-            MediaKind = item.MediaKind, DurationSeconds = (int)Math.Ceiling(item.DurationMilliseconds.Value / 1000d),
+            AssetId = selected.Id, MediaKind = item.MediaKind, DurationSeconds = (int)Math.Ceiling(selected.DurationMilliseconds!.Value / 1000d),
             StartedUtc = now, LastSeenUtc = now, ExpiresUtc = now.AddMinutes(2) };
         db.PlaybackSessions.Add(row); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
-        return Results.Ok(new { row.Id, row.ExpiresUtc, row.DurationSeconds });
+        return Results.Ok(new { row.Id, row.AssetId, row.ExpiresUtc, row.DurationSeconds });
     }
 
     public sealed record ProgressRequest(int PositionSeconds);
