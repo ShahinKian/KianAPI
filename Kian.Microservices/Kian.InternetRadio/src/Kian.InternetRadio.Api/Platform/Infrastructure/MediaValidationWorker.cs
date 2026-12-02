@@ -10,7 +10,7 @@ using RabbitMQ.Client.Events;
 namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 
 public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceScopeFactory scopes, IAmazonS3 storage,
-    PrivateMediaOptions options, HlsTranscoder transcoder, MediaPreviewGenerator previews, IConfiguration config, ILogger<MediaValidationWorker> logger) : BackgroundService
+    PrivateMediaOptions options, HlsTranscoder transcoder, MediaPreviewGenerator previews, MediaProcessingLease leases, IConfiguration config, ILogger<MediaValidationWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -31,7 +31,12 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                     {
                         var message = JsonSerializer.Deserialize<PlatformEvent>(delivery.Body.Span)
                             ?? throw new InvalidDataException("Invalid media event.");
-                        await ValidateAsync(message, stoppingToken);
+                        if (!await ProcessAsync(message, stoppingToken))
+                        {
+                            await Task.Delay(TimeSpan.FromSeconds(15), stoppingToken);
+                            await channel.BasicNackAsync(delivery.DeliveryTag,false,requeue:true,cancellationToken:stoppingToken);
+                            return;
+                        }
                         await channel.BasicAckAsync(delivery.DeliveryTag, false, stoppingToken);
                     }
                     catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
@@ -53,14 +58,39 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
         }
     }
 
-    private async Task ValidateAsync(PlatformEvent message, CancellationToken ct)
+    private async Task<bool> ProcessAsync(PlatformEvent message,CancellationToken ct)
     {
-        if (message.Type != "media.uploaded") return;
-        using var payload = JsonDocument.Parse(message.Payload);
-        var asset = payload.RootElement.GetProperty("assetId").GetGuid();
+        if (message.Type!="media.uploaded") return true;
+        Guid asset;
+        try
+        {
+            using var payload=JsonDocument.Parse(message.Payload);
+            asset=payload.RootElement.GetProperty("assetId").GetGuid();
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException or FormatException or ArgumentNullException)
+        {
+            logger.LogWarning("Discarded malformed media event {EventId}",message.Id);
+            return true;
+        }
+        var lease=await leases.AcquireAsync(message.TenantId,asset,ct);
+        if (lease is null) return !await leases.IsPendingAsync(message.TenantId,asset,ct);
+        using var job=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        job.CancelAfter(MediaProcessingLease.JobLimit);
+        try { await ValidateAsync(message.TenantId,asset,lease.Value,job.Token); }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            var error=ex.GetType().Name;
+            await leases.FailAsync(message.TenantId,asset,lease.Value,error.Length>100?error[..100]:error,ct);
+            logger.LogWarning("Media attempt failed for {AssetId}: {ErrorType}",asset,error);
+        }
+        return !await leases.IsPendingAsync(message.TenantId,asset,ct);
+    }
+
+    private async Task ValidateAsync(Guid tenant,Guid asset,Guid lease,CancellationToken ct)
+    {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<MediaAssetDbContext>();
-        var row = await db.Assets.SingleOrDefaultAsync(x => x.TenantId == message.TenantId && x.Id == asset, ct);
+        var row = await db.Assets.SingleOrDefaultAsync(x => x.TenantId == tenant && x.Id == asset && x.ProcessingLeaseId == lease, ct);
         if (row is null || row.Status != "Uploaded") return;
         var key = $"tenants/{row.TenantId:D}/assets/{row.Id:D}/original";
         if (!string.Equals(row.StorageKey, key, StringComparison.Ordinal)) throw new InvalidDataException("Invalid storage key.");
@@ -77,7 +107,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
             using var response = await storage.GetObjectAsync(new GetObjectRequest { BucketName = options.Bucket, Key = key }, downloadTimeout.Token);
             if (response.ContentLength != row.SizeBytes || response.ContentLength > 20L * 1024 * 1024 * 1024)
             {
-                row.Status = "Rejected"; await db.SaveChangesAsync(ct); return;
+                row.Status = "Rejected"; row.ProcessingLeaseId=null; row.ProcessingLeaseUntilUtc=null; await db.SaveChangesAsync(ct); return;
             }
             await using (var output = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 await response.ResponseStream.CopyToAsync(output, downloadTimeout.Token);
@@ -163,6 +193,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                     }
                 }
                 row.Status = valid ? "Ready" : "Rejected";
+                row.ProcessingLeaseId=null; row.ProcessingLeaseUntilUtc=null; row.ProcessingError=null;
                 await db.SaveChangesAsync(ct);
             }
             finally

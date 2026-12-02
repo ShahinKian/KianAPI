@@ -32,6 +32,7 @@ public static class PlatformInfrastructure
             services.AddSingleton<IPrivateMediaStore, S3MediaStore>();
             services.AddSingleton<HlsTranscoder>();
             services.AddSingleton<MediaPreviewGenerator>();
+            services.AddSingleton<MediaProcessingLease>();
             services.AddSingleton<MultipartMediaStore>();
             if (config.GetValue<bool>("MediaWorker:Enabled") && !string.IsNullOrWhiteSpace(config.GetConnectionString("Media")) && !string.IsNullOrWhiteSpace(config.GetConnectionString("RabbitMQ")))
                 services.AddHostedService<MediaValidationWorker>();

@@ -13,6 +13,10 @@ public sealed class MediaAsset
     public int? Width { get; set; }
     public int? Height { get; set; }
     public string? Sha256 { get; set; }
+    public int ProcessingAttempts { get; set; }
+    public Guid? ProcessingLeaseId { get; set; }
+    public DateTimeOffset? ProcessingLeaseUntilUtc { get; set; }
+    public string? ProcessingError { get; set; }
     public string StorageKey { get; set; } = "";
     public DateTimeOffset CreatedUtc { get; set; }
     public byte[] RowVersion { get; set; } = [];
