@@ -1,0 +1,33 @@
+using Amazon.S3;
+using Amazon.Runtime;
+using RabbitMQ.Client;
+
+namespace Kian.InternetRadio.Api.Platform.Infrastructure;
+
+public static class PlatformInfrastructure
+{
+    public static void Register(IServiceCollection services, IConfiguration config)
+    {
+        var redis = config.GetConnectionString("Redis");
+        if (string.IsNullOrWhiteSpace(redis)) services.AddDistributedMemoryCache();
+        else services.AddStackExchangeRedisCache(o => { o.Configuration = redis; o.InstanceName = "kian:"; });
+        services.AddScoped<TenantCache>();
+
+        if (config.GetConnectionString("RabbitMQ") is { Length: > 0 } broker)
+        {
+            services.AddSingleton(new ConnectionFactory { Uri = new Uri(broker) });
+            services.AddSingleton<IPlatformEventPublisher, RabbitEventPublisher>();
+        }
+
+        if (config["Storage:S3:Endpoint"] is { Length: > 0 } endpoint)
+        {
+            var key = config["Storage:S3:AccessKey"] ?? throw new InvalidOperationException("S3 access key missing.");
+            var secret = config["Storage:S3:SecretKey"] ?? throw new InvalidOperationException("S3 secret missing.");
+            var bucket = config["Storage:S3:Bucket"] ?? throw new InvalidOperationException("S3 bucket missing.");
+            services.AddSingleton<IAmazonS3>(_ => new AmazonS3Client(new BasicAWSCredentials(key, secret),
+                new AmazonS3Config { ServiceURL = endpoint, ForcePathStyle = true, AuthenticationRegion = "us-east-1" }));
+            services.AddSingleton(new PrivateMediaOptions(bucket));
+            services.AddSingleton<IPrivateMediaStore, S3MediaStore>();
+        }
+    }
+}
