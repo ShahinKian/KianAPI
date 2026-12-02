@@ -1,0 +1,59 @@
+using Microsoft.EntityFrameworkCore;
+
+namespace Kian.InternetRadio.DataAccess.Platform;
+
+public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options) : DbContext(options)
+{
+    public DbSet<Brand> Brands => Set<Brand>();
+    public DbSet<BrandCenter> BrandCenters => Set<BrandCenter>();
+    public DbSet<LibraryContent> Contents => Set<LibraryContent>();
+    public DbSet<LibraryPublication> Publications => Set<LibraryPublication>();
+    public DbSet<LibraryRelation> Relations => Set<LibraryRelation>();
+
+    protected override void OnModelCreating(ModelBuilder model)
+    {
+        model.Entity<Brand>(e =>
+        {
+            e.ToTable("Brand"); e.HasKey(x => x.Id);
+            e.HasAlternateKey(x => new { x.TenantId, x.Id });
+            e.HasIndex(x => new { x.TenantId, x.Slug }).IsUnique();
+            e.Property(x => x.Name).HasMaxLength(200);
+            e.Property(x => x.Slug).HasMaxLength(100);
+        });
+        model.Entity<BrandCenter>(e =>
+        {
+            e.ToTable("BrandCenter"); e.HasKey(x => new { x.TenantId, x.BrandId, x.CenterId });
+            e.HasOne<Brand>().WithMany().HasForeignKey(x => new { x.TenantId, x.BrandId })
+                .HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
+        model.Entity<LibraryContent>(e =>
+        {
+            e.ToTable("LibraryContent"); e.HasKey(x => x.Id);
+            e.HasAlternateKey(x => new { x.TenantId, x.Id });
+            e.HasIndex(x => new { x.TenantId, x.Status, x.CreatedUtc });
+            e.Property(x => x.Title).HasMaxLength(300);
+            e.Property(x => x.Description).HasMaxLength(4000);
+            e.Property(x => x.Kind).HasMaxLength(40);
+            e.Property(x => x.Structure).HasMaxLength(20);
+            e.Property(x => x.MediaKind).HasMaxLength(20);
+            e.Property(x => x.Language).HasMaxLength(15);
+            e.Property(x => x.Status).HasMaxLength(20);
+            e.Property(x => x.RowVersion).IsRowVersion();
+        });
+        model.Entity<LibraryPublication>(e =>
+        {
+            e.ToTable("LibraryPublication"); e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.CenterId, x.ContentId }).IsUnique();
+            e.HasOne<LibraryContent>().WithMany().HasForeignKey(x => new { x.TenantId, x.ContentId })
+                .HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
+        model.Entity<LibraryRelation>(e =>
+        {
+            e.ToTable("LibraryRelation"); e.HasKey(x => new { x.TenantId, x.ParentId, x.ChildId });
+            e.HasOne<LibraryContent>().WithMany().HasForeignKey(x => new { x.TenantId, x.ParentId })
+                .HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<LibraryContent>().WithMany().HasForeignKey(x => new { x.TenantId, x.ChildId })
+                .HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
+    }
+}

@@ -7,6 +7,8 @@ public static class PlatformModules
 {
     public static void Register(IServiceCollection services, IConfiguration configuration)
     {
+        if (configuration.GetConnectionString("Library") is { Length: > 0 } library)
+            services.AddDbContext<LibraryDbContext>(options => options.UseSqlServer(library));
         if (configuration.GetConnectionString("Advertising") is { Length: > 0 } advertising)
         {
             services.AddDbContext<AdvertisingDbContext>(options => options.UseSqlServer(advertising));
@@ -18,6 +20,8 @@ public static class PlatformModules
 
     public static void Map(WebApplication app)
     {
+        if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Library")))
+            LibraryEndpoints.Map(app);
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Advertising")))
             AdvertisingEndpoints.Map(app);
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Streaming")))
