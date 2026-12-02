@@ -7,6 +7,8 @@ public static class PlatformModules
 {
     public static void Register(IServiceCollection services, IConfiguration configuration)
     {
+        if (configuration.GetConnectionString("Commercial") is { Length: > 0 } commercial)
+            services.AddDbContext<CommercialDbContext>(options => options.UseSqlServer(commercial));
         if (configuration.GetConnectionString("Media") is { Length: > 0 } media)
             services.AddDbContext<MediaAssetDbContext>(options => options.UseSqlServer(media));
         if (configuration.GetConnectionString("Library") is { Length: > 0 } library)
@@ -34,6 +36,8 @@ public static class PlatformModules
             LibraryEndpoints.Map(app);
             PlaybackEndpoints.Map(app);
         }
+        if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Commercial")))
+            CommercialEndpoints.Map(app);
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Advertising")))
             AdvertisingEndpoints.Map(app);
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Streaming")))
