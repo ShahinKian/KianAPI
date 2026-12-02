@@ -15,6 +15,9 @@ public static partial class HlsEndpoints
     [GeneratedRegex(@"^seg[0-9]{6}\.ts$")]
     private static partial Regex SegmentPattern();
 
+    [GeneratedRegex(@"^v[0-9]{1,4}$")]
+    private static partial Regex RenditionPattern();
+
     public static void Map(WebApplication app)
     {
         app.MapGet("/api/v1/tenants/{tenant:guid}/media-assets/{asset:guid}/hls",
@@ -23,7 +26,7 @@ public static partial class HlsEndpoints
 
     private static async Task<IResult> Manifest(Guid tenant, Guid asset, MediaAssetDbContext db,
         LibraryDbContext library, TenantAccess access, ClaimsPrincipal user, IAmazonS3 storage,
-        PrivateMediaOptions options, HttpContext http, CancellationToken ct, Guid sessionId)
+        PrivateMediaOptions options, HttpContext http, CancellationToken ct, Guid sessionId, string? rendition = null)
     {
         var row = await db.Assets.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant &&
             x.Id == asset && x.Status == "Ready", ct);
@@ -42,9 +45,14 @@ public static partial class HlsEndpoints
             x.AssetId == asset && x.Format == "HLS", ct);
         if (variant is null) return Results.NotFound();
         var prefix = $"tenants/{tenant:D}/assets/{asset:D}/hls/{variant.Id:D}/";
-        if (variant.ObjectPrefix != prefix || variant.ManifestName != "index.m3u8") return Results.NotFound();
+        if (variant.ObjectPrefix != prefix || variant.ManifestName is not ("index.m3u8" or "master.m3u8")) return Results.NotFound();
+        if (rendition is not null && (variant.ManifestName != "master.m3u8" || !RenditionPattern().IsMatch(rendition)))
+            return Results.NotFound();
+        var master = variant.ManifestName == "master.m3u8" && rendition is null;
+        var segmentPrefix = prefix + (rendition is null ? "" : rendition + "/");
+        var manifestKey = master ? prefix + "master.m3u8" : segmentPrefix + "index.m3u8";
         using var response = await storage.GetObjectAsync(new GetObjectRequest { BucketName = options.Bucket,
-            Key = prefix + "index.m3u8" }, ct);
+            Key = manifestKey }, ct);
         if (response.ContentLength > 1024 * 1024) return Results.Problem("Invalid manifest.");
         using var reader = new StreamReader(response.ResponseStream);
         var content = new StringBuilder();
@@ -55,10 +63,18 @@ public static partial class HlsEndpoints
             if (line.StartsWith('#') || string.IsNullOrWhiteSpace(line)) content.AppendLine(line);
             else
             {
+                if (master)
+                {
+                    var parts = line.Split('/');
+                    if (parts.Length != 2 || !RenditionPattern().IsMatch(parts[0]) || parts[1] != "index.m3u8")
+                        return Results.Problem("Invalid rendition.");
+                    content.AppendLine($"?sessionId={sessionId:D}&rendition={parts[0]}");
+                    continue;
+                }
                 if (!SegmentPattern().IsMatch(line)) return Results.Problem("Invalid segment.");
                 content.AppendLine(storage.GetPreSignedURL(new GetPreSignedUrlRequest
                 {
-                    BucketName = options.Bucket, Key = prefix + line, Verb = HttpVerb.GET, Expires = expires
+                    BucketName = options.Bucket, Key = segmentPrefix + line, Verb = HttpVerb.GET, Expires = expires
                 }));
             }
         }
