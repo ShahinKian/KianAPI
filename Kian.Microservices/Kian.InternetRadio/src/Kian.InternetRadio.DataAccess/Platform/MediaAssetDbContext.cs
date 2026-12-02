@@ -4,12 +4,23 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 
 public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> options) : DbContext(options)
 {
+    public DbSet<MediaMultipartUpload> MultipartUploads => Set<MediaMultipartUpload>();
     public DbSet<MediaAsset> Assets => Set<MediaAsset>();
     public DbSet<MediaVariant> Variants => Set<MediaVariant>();
     public DbSet<MediaOutbox> Outbox => Set<MediaOutbox>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
+        model.Entity<MediaMultipartUpload>(e =>
+        {
+            e.ToTable("MediaMultipartUpload");
+            e.HasKey(x => new { x.TenantId, x.AssetId });
+            e.Property(x => x.UploadId).HasMaxLength(1024);
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasIndex(x => x.ExpiresUtc);
+            e.HasOne<MediaAsset>().WithMany().HasForeignKey(x => new { x.TenantId, x.AssetId })
+                .HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
         model.Entity<MediaAsset>(e =>
         {
             e.ToTable("MediaAsset"); e.HasKey(x => x.Id);

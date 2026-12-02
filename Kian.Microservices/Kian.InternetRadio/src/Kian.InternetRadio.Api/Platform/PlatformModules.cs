@@ -36,6 +36,7 @@ public static class PlatformModules
             !string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Library")))
         {
             MediaAssetEndpoints.Map(app);
+            MultipartMediaEndpoints.Map(app);
             HlsEndpoints.Map(app);
         }
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Library")))
