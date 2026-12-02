@@ -30,7 +30,10 @@ public static class PlatformModules
             HlsEndpoints.Map(app);
         }
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Library")))
+        {
             LibraryEndpoints.Map(app);
+            PlaybackEndpoints.Map(app);
+        }
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Advertising")))
             AdvertisingEndpoints.Map(app);
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Streaming")))

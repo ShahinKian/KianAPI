@@ -4,6 +4,7 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 
 public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options) : DbContext(options)
 {
+    public DbSet<PlaybackSession> PlaybackSessions => Set<PlaybackSession>();
     public DbSet<Brand> Brands => Set<Brand>();
     public DbSet<BrandCenter> BrandCenters => Set<BrandCenter>();
     public DbSet<LibraryContent> Contents => Set<LibraryContent>();
@@ -12,6 +13,15 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
 
     protected override void OnModelCreating(ModelBuilder model)
     {
+        model.Entity<PlaybackSession>(e =>
+        {
+            e.ToTable("PlaybackSession"); e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.UserId, x.ExpiresUtc });
+            e.Property(x => x.MediaKind).HasMaxLength(20);
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasOne<LibraryContent>().WithMany().HasForeignKey(x => new { x.TenantId, x.ContentId })
+                .HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
         model.Entity<Brand>(e =>
         {
             e.ToTable("Brand"); e.HasKey(x => x.Id);

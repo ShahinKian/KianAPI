@@ -72,25 +72,31 @@ public static class AdvertisingEndpoints
     }
 
     private static async Task<IResult> Decide(Guid tenant, Guid center, AdRequest request, TenantAccess access, RadioDbContext radio,
-        AdDecisionService decision, ClaimsPrincipal user, CancellationToken ct)
+        AdDecisionService decision, ClaimsPrincipal user, HttpContext http, CancellationToken ct)
     {
         if (request.SessionId == Guid.Empty || string.IsNullOrWhiteSpace(request.BreakKey) || request.BreakKey.Length > 100 ||
             !ValidPlacement(request.Placement) || request.Placement == "Live" || request.MediaKind is not ("Audio" or "Video" or "Image")) return Results.BadRequest();
         var centers = access.Centers(user, tenant).Where(x => x.PublicId == center);
         if (!await centers.AnyAsync(ct)) return Results.NotFound();
-        if (request.ContentId is Guid content &&
-            !await radio.SingleContents.AnyAsync(x => x.PublicId == content && x.IsActive && centers.Any(c => c.Id == x.VodCenterId), ct) &&
-            !await radio.SeriesContents.AnyAsync(x => x.PublicId == content && x.IsActive && centers.Any(c => c.Id == x.VodCenterId), ct))
+        var library = http.RequestServices.GetService<LibraryDbContext>();
+        if (library is null) return Results.StatusCode(503);
+        var uid = UserId(user);
+        var now = DateTimeOffset.UtcNow;
+        var session = await library.PlaybackSessions.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant &&
+            x.CenterId == center && x.Id == request.SessionId && x.UserId == uid && x.EndedUtc == null && x.ExpiresUtc > now, ct);
+        if (session is null || session.ContentId != request.ContentId || session.MediaKind != request.MediaKind) return Results.NotFound();
+        if (!await library.Publications.AnyAsync(p => p.TenantId == tenant && p.CenterId == center &&
+            p.ContentId == session.ContentId && p.Enabled && p.StartUtc <= now && (p.EndUtc == null || p.EndUtc > now), ct) ||
+            !await library.Contents.AnyAsync(x => x.TenantId == tenant && x.Id == session.ContentId && x.Status == "Published", ct))
             return Results.NotFound();
-        // Mid-roll requests must refer to an actual playable single content item.
-        // The player clock is not trusted as proof of playback or billing.
-        if (request.Placement == "Mid")
-        {
-            var duration = await radio.SingleContents.Where(x => x.PublicId == request.ContentId && x.IsActive &&
-                centers.Any(c => c.Id == x.VodCenterId)).Select(x => (TimeSpan?)x.Duration).SingleOrDefaultAsync(ct);
-            if (duration is null) return Results.BadRequest("Mid-roll requires a playable item.");
-            request = request with { ContentDurationSeconds = (int)duration.Value.TotalSeconds };
-        }
+        if (request.Placement == "Pre" && (request.BreakKey != "pre" || session.PositionSeconds > 5) ||
+            request.Placement == "Post" && (request.BreakKey != "post" || session.PositionSeconds < session.DurationSeconds - 2))
+            return Results.BadRequest();
+        if (request.Placement == "Mid" && (!request.BreakKey.StartsWith("mid-", StringComparison.Ordinal) ||
+            !int.TryParse(request.BreakKey.AsSpan(4), out var offset) || offset > session.PositionSeconds ||
+            session.PositionSeconds - offset > 15)) return Results.BadRequest();
+        if (request.Placement is not ("Pre" or "Mid" or "Post")) return Results.BadRequest("Unsupported session placement.");
+        request = request with { ContentDurationSeconds = session.DurationSeconds };
         var result = await decision.SelectAsync(tenant, center, UserId(user), request, ct);
         return result is null ? Results.NoContent() : Results.Ok(result);
     }
