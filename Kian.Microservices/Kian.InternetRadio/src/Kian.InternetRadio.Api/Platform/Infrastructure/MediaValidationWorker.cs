@@ -10,7 +10,7 @@ using RabbitMQ.Client.Events;
 namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 
 public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceScopeFactory scopes, IAmazonS3 storage,
-    PrivateMediaOptions options, ILogger<MediaValidationWorker> logger) : BackgroundService
+    PrivateMediaOptions options, HlsTranscoder transcoder, IConfiguration config, ILogger<MediaValidationWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -109,6 +109,12 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                         "image/webp" => streams.Contains("video") && formats.Contains("webp_pipe"),
                         _ => false
                     };
+                }
+                if (valid && config.GetValue<bool>("MediaWorker:HlsEnabled") &&
+                    (row.ContentType.StartsWith("audio/", StringComparison.Ordinal) || row.ContentType.StartsWith("video/", StringComparison.Ordinal)))
+                {
+                    if (!await db.Variants.AnyAsync(x => x.TenantId == row.TenantId && x.AssetId == row.Id && x.Format == "HLS", ct))
+                        db.Variants.Add(await transcoder.CreateAsync(row, file, ct));
                 }
                 row.Status = valid ? "Ready" : "Rejected";
                 await db.SaveChangesAsync(ct);

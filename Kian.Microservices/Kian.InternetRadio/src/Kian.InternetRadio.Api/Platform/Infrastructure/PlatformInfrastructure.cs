@@ -30,6 +30,7 @@ public static class PlatformInfrastructure
                 new AmazonS3Config { ServiceURL = endpoint, ForcePathStyle = true, AuthenticationRegion = "us-east-1" }));
             services.AddSingleton(new PrivateMediaOptions(bucket));
             services.AddSingleton<IPrivateMediaStore, S3MediaStore>();
+            services.AddSingleton<HlsTranscoder>();
             if (config.GetValue<bool>("MediaWorker:Enabled") && !string.IsNullOrWhiteSpace(config.GetConnectionString("Media")) && !string.IsNullOrWhiteSpace(config.GetConnectionString("RabbitMQ")))
                 services.AddHostedService<MediaValidationWorker>();
         }

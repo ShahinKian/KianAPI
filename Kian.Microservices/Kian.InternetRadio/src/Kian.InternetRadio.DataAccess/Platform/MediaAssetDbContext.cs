@@ -5,6 +5,7 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> options) : DbContext(options)
 {
     public DbSet<MediaAsset> Assets => Set<MediaAsset>();
+    public DbSet<MediaVariant> Variants => Set<MediaVariant>();
     public DbSet<MediaOutbox> Outbox => Set<MediaOutbox>();
 
     protected override void OnModelCreating(ModelBuilder model)
@@ -12,12 +13,23 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
         model.Entity<MediaAsset>(e =>
         {
             e.ToTable("MediaAsset"); e.HasKey(x => x.Id);
+            e.HasAlternateKey(x => new { x.TenantId, x.Id });
             e.HasIndex(x => new { x.TenantId, x.ContentId });
             e.Property(x => x.Name).HasMaxLength(255);
             e.Property(x => x.ContentType).HasMaxLength(100);
             e.Property(x => x.Status).HasMaxLength(20);
             e.Property(x => x.StorageKey).HasMaxLength(500);
             e.Property(x => x.RowVersion).IsRowVersion();
+        });
+        model.Entity<MediaVariant>(e =>
+        {
+            e.ToTable("MediaVariant"); e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.AssetId, x.Format }).IsUnique();
+            e.HasOne<MediaAsset>().WithMany().HasForeignKey(x => new { x.TenantId, x.AssetId })
+                .HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+            e.Property(x => x.Format).HasMaxLength(20);
+            e.Property(x => x.ObjectPrefix).HasMaxLength(500);
+            e.Property(x => x.ManifestName).HasMaxLength(100);
         });
         model.Entity<MediaOutbox>(e =>
         {
