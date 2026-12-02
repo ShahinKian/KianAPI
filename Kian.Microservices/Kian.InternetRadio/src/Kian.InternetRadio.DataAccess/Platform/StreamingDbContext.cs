@@ -4,6 +4,9 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 
 public sealed class StreamingDbContext(DbContextOptions<StreamingDbContext> options) : DbContext(options)
 {
+    public DbSet<BroadcastPlan> BroadcastPlans => Set<BroadcastPlan>();
+    public DbSet<BroadcastSlot> BroadcastSlots => Set<BroadcastSlot>();
+    public DbSet<BroadcastExecution> BroadcastExecutions => Set<BroadcastExecution>();
     public DbSet<LiveChannel> LiveChannelRows => Set<LiveChannel>();
     public DbSet<LiveSource> LiveSourceRows => Set<LiveSource>();
     public DbSet<LiveOutput> LiveOutputRows => Set<LiveOutput>();
@@ -14,6 +17,32 @@ public sealed class StreamingDbContext(DbContextOptions<StreamingDbContext> opti
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.Entity<BroadcastPlan>(e =>
+        {
+            e.ToTable("BroadcastPlan"); e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.TenantId, x.ChannelId, x.BroadcastDate, x.Revision }).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.ChannelId, x.BroadcastDate }).IsUnique().HasFilter("[Status] = 'Published'");
+            e.Property(x => x.Status).HasMaxLength(20); e.Property(x => x.TimeZoneId).HasMaxLength(100);
+            e.Property(x => x.RowVersion).IsRowVersion();
+            e.HasOne<LiveChannel>().WithMany().HasForeignKey(x => x.ChannelId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<BroadcastSlot>(e =>
+        {
+            e.ToTable("BroadcastSlot"); e.HasKey(x => x.Id);
+            e.HasAlternateKey(x => new { x.PlanId, x.Id });
+            e.HasIndex(x => new { x.PlanId, x.StartUtc }).IsUnique();
+            e.Property(x => x.Title).HasMaxLength(300); e.Property(x => x.Kind).HasMaxLength(20);
+            e.Property(x => x.TimingMode).HasMaxLength(20);
+            e.HasOne<BroadcastPlan>().WithMany().HasForeignKey(x => x.PlanId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<BroadcastExecution>(e =>
+        {
+            e.ToTable("BroadcastExecution"); e.HasKey(x => x.Id); e.HasIndex(x => x.EventId).IsUnique();
+            e.HasIndex(x => new { x.PlanId, x.RecordedUtc });
+            e.Property(x => x.EventType).HasMaxLength(20); e.Property(x => x.Detail).HasMaxLength(1000);
+            e.HasOne<BroadcastSlot>().WithMany().HasForeignKey(x => new { x.PlanId, x.SlotId })
+                .HasPrincipalKey(x => new { x.PlanId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
         modelBuilder.Entity<LiveChannel>(entity =>
         {
             entity.ToTable("LiveChannel");
