@@ -8,6 +8,7 @@ public static class PlatformModules
     public static void Register(IServiceCollection services, IConfiguration configuration)
     {
         services.AddScoped<Kian.InternetRadio.Api.Tenancy.TenantPermissionService>();
+        services.AddScoped<Kian.InternetRadio.Api.Platform.Infrastructure.MediaStorageQuota>();
         if (configuration.GetConnectionString("TenantProfile") is { Length: > 0 } tenantProfile)
             services.AddDbContext<TenantProfileDbContext>(options => options.UseSqlServer(tenantProfile));
         if (configuration.GetConnectionString("AccessControl") is { Length: > 0 } accessControl)

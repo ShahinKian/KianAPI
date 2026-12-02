@@ -32,7 +32,7 @@ public static class MultipartMediaEndpoints
 
     public sealed record StartRequest(string Name,string ContentType,long SizeBytes);
     private static async Task<IResult> Start(Guid tenant, Guid content, StartRequest input, MediaAssetDbContext db,
-        LibraryDbContext library, MultipartMediaStore store, TenantPermissionService permissions, ClaimsPrincipal user, CancellationToken ct)
+        LibraryDbContext library, MultipartMediaStore store, MediaStorageQuota quota, TenantPermissionService permissions, ClaimsPrincipal user, CancellationToken ct)
     {
         if (!await Allowed(permissions,user,tenant,ct)) return Results.NotFound();
         if (input.SizeBytes <= 20*1024*1024 || input.SizeBytes > MaxSize || string.IsNullOrWhiteSpace(input.Name) ||
@@ -42,11 +42,15 @@ public static class MultipartMediaEndpoints
         var row = new MediaAsset { TenantId=tenant,ContentId=content,Name=input.Name,ContentType=input.ContentType.ToLowerInvariant(),
             SizeBytes=input.SizeBytes,Status="Pending",CreatedUtc=DateTimeOffset.UtcNow };
         row.StorageKey = MultipartMediaStore.Key(tenant,row.Id);
+        var limit=await quota.LimitAsync(tenant,ct);
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+        if (!await quota.CanReserveAsync(db,tenant,row.SizeBytes,limit,ct))
+            return Results.Conflict("Storage quota exceeded or no paid active subscription.");
         var uploadId = await store.StartAsync(tenant,row.Id,row.ContentType,ct);
         var upload = new MediaMultipartUpload { TenantId=tenant,AssetId=row.Id,UploadId=uploadId,PartSizeBytes=PartSize,
             CreatedBy=Actor(user),ExpiresUtc=DateTimeOffset.UtcNow.AddHours(24) };
         db.Assets.Add(row); db.MultipartUploads.Add(upload);
-        try { await db.SaveChangesAsync(ct); }
+        try { await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); }
         catch
         {
             try { await store.AbortAsync(tenant,row.Id,uploadId,CancellationToken.None); } catch { /* bucket lifecycle is final cleanup */ }

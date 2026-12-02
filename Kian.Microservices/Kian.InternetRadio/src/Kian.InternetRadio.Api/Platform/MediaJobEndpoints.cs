@@ -13,6 +13,7 @@ public static class MediaJobEndpoints
         var group=app.MapGroup("/api/v1/tenants/{tenant:guid}/media-jobs")
             .RequireAuthorization().RequireRateLimiting("tenant-api");
         group.MapGet("/",List);
+        group.MapGet("/storage-usage",Usage);
         group.MapPost("/{asset:guid}/retry",Retry);
     }
 
@@ -31,6 +32,14 @@ public static class MediaJobEndpoints
         return Results.Ok(await query.OrderByDescending(x=>x.CreatedUtc).ThenBy(x=>x.Id)
             .Skip((page-1)*size).Take(size).Select(x=>new { x.Id,x.ContentId,x.Name,x.Status,x.SizeBytes,
                 x.ProcessingAttempts,x.ProcessingError,x.ProcessingLeaseUntilUtc,x.CreatedUtc,x.RowVersion }).ToListAsync(ct));
+    }
+
+    private static async Task<IResult> Usage(Guid tenant,MediaAssetDbContext db,
+        Kian.InternetRadio.Api.Platform.Infrastructure.MediaStorageQuota quota,TenantPermissionService permissions,
+        ClaimsPrincipal user,CancellationToken ct)
+    {
+        if (!await Allowed(permissions,user,tenant,ct)) return Results.NotFound();
+        return Results.Ok(await quota.UsageAsync(db,tenant,await quota.LimitAsync(tenant,ct),ct));
     }
 
     public sealed record RetryRequest(byte[] RowVersion);
