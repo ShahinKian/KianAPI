@@ -11,6 +11,7 @@ public static class BroadcastEndpoints
     {
         var g = app.MapGroup("/api/v1/tenants/{tenant:guid}/broadcast").RequireAuthorization().RequireRateLimiting("tenant-api");
         g.MapPost("/channels/{channel:guid}/plans", CreatePlan);
+        g.MapPost("/channels/{channel:guid}/ad-preview", PreviewAds);
         g.MapGet("/channels/{channel:guid}/plans", ListPlans);
         g.MapPut("/plans/{plan:guid}/slots", ReplaceSlots);
         g.MapPost("/plans/{plan:guid}/approve", Approve).RequireAuthorization("PlatformAdmin");
@@ -38,6 +39,28 @@ public static class BroadcastEndpoints
         var row = await db.BroadcastPlans.SingleOrDefaultAsync(x => x.TenantId == tenant && x.Id == plan, ct);
         if (row is null || await Channel(tenant, row.ChannelId, db, access, user, true, ct) is null) return null;
         return row;
+    }
+
+    public sealed record AdPreviewRequest(int NetSeconds, int BreakSeconds, int MaxBreaks, int AvailableSeconds);
+    private static async Task<IResult> PreviewAds(Guid tenant, Guid channel, AdPreviewRequest input,
+        StreamingDbContext db, TenantAccess access, ClaimsPrincipal user, HttpContext http, CancellationToken ct)
+    {
+        var ch = await Channel(tenant, channel, db, access, user, true, ct);
+        if (ch is null) return Results.NotFound();
+        if (input.NetSeconds is < 1 or > 86400 || input.BreakSeconds is < 1 or > 600 ||
+            input.MaxBreaks is < 0 or > 100 || input.AvailableSeconds is < 1 or > 90000)
+            return Results.BadRequest();
+        var ads = http.RequestServices.GetService<AdvertisingDbContext>();
+        if (ch.AllowAds && ads is null) return Results.StatusCode(503);
+        var policy = ads is null ? null : await ads.AdvertisingPolicyRows.AsNoTracking().SingleOrDefaultAsync(
+            x => x.TenantId == tenant && x.CenterId == ch.CenterId, ct);
+        var enabled = ch.AllowAds && policy is { Enabled: true } && policy.Mode != "AdFree";
+        var plan = BroadcastAdPlanner.Create(input.NetSeconds, enabled ? policy!.MidRollSeconds : 0,
+            input.BreakSeconds, enabled && policy!.PreRoll, enabled && policy!.PostRoll,
+            enabled ? policy!.MinContentSeconds : 0, enabled ? input.MaxBreaks : 0);
+        return Results.Ok(new { plan.NetSeconds, plan.ReservedAdSeconds, plan.GrossSeconds, plan.Segments,
+            fits = plan.GrossSeconds <= input.AvailableSeconds,
+            remainingSeconds = input.AvailableSeconds - plan.GrossSeconds });
     }
 
     public sealed record PlanRequest(DateOnly BroadcastDate);
