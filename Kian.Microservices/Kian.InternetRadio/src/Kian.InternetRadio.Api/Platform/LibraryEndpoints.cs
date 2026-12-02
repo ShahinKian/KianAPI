@@ -12,6 +12,7 @@ public static class LibraryEndpoints
         var g = app.MapGroup("/api/v1/tenants/{tenant:guid}/library").RequireAuthorization().RequireRateLimiting("tenant-api");
         ContentMetadataEndpoints.Map(g);
         ContentWorkflowEndpoints.Map(g);
+        ContentStructureEndpoints.Map(g);
         g.MapPost("/brands", CreateBrand);
         g.MapPost("/brands/{brand:guid}/centers/{center:guid}", BindCenter);
         g.MapPost("/contents", CreateContent);
@@ -55,14 +56,14 @@ public static class LibraryEndpoints
         if (!await permissions.AllowsAsync(user, tenant, TenantPermissions.ContentCreate, null, ct)) return Results.NotFound();
         if (string.IsNullOrWhiteSpace(input.Title) || input.Title.Length > 300 || input.Description is null ||
             input.Description.Length > 4000 || string.IsNullOrWhiteSpace(input.Kind) || input.Kind.Length > 40 ||
-            input.Structure is not ("Single" or "Series" or "Collection") ||
+            input.Structure is not ("Single" or "Series" or "Season" or "Episode" or "Collection") ||
             input.MediaKind is not ("Audio" or "Video" or "Image" or "Mixed") ||
             string.IsNullOrWhiteSpace(input.Language) || input.Language.Length > 15 || input.DurationMilliseconds is < 0)
             return Results.BadRequest();
         var row = new LibraryContent { TenantId = tenant, Title = input.Title.Trim(), Description = input.Description,
             Kind = input.Kind, Structure = input.Structure, MediaKind = input.MediaKind, Language = input.Language,
             DurationMilliseconds = input.DurationMilliseconds, CreatedUtc = DateTimeOffset.UtcNow };
-        db.Contents.Add(row); await db.SaveChangesAsync(ct); return Results.Ok(new { row.Id });
+        db.Contents.Add(row); await db.SaveChangesAsync(ct); return Results.Ok(new { row.Id, row.RowVersion });
     }
 
     public sealed record PublishRequest(DateTimeOffset StartUtc, DateTimeOffset? EndUtc);

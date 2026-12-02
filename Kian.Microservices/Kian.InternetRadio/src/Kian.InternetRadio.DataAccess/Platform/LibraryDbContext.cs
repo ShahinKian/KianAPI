@@ -77,6 +77,7 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
         model.Entity<LibraryRelation>(e =>
         {
             e.ToTable("LibraryRelation"); e.HasKey(x => new { x.TenantId, x.ParentId, x.ChildId });
+            e.HasIndex(x => new { x.TenantId, x.ParentId, x.Position }).IsUnique();
             e.HasOne<LibraryContent>().WithMany().HasForeignKey(x => new { x.TenantId, x.ParentId })
                 .HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<LibraryContent>().WithMany().HasForeignKey(x => new { x.TenantId, x.ChildId })
