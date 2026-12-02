@@ -92,8 +92,7 @@ public class TokenStoreService : EntityRepository<UserToken>, ITokenStoreService
             return;
         }
         await _entity.Where(t => t.RefreshTokenIdHashSource == refreshTokenIdHashSource ||
-        t.RefreshTokenIdHash == refreshTokenIdHashSource &&
-        t.RefreshTokenIdHashSource == null)
+        t.RefreshTokenIdHash == refreshTokenIdHashSource)
         .ForEachAsync(userToken => _entity.Remove(userToken));
     }
 
@@ -127,7 +126,7 @@ public class TokenStoreService : EntityRepository<UserToken>, ITokenStoreService
     public async Task RevokeUserBearerTokensAsync(string userIdValue, string refreshTokenValue)
     {
         if (!string.IsNullOrWhiteSpace(userIdValue) &&
-        int.TryParse(userIdValue, NumberStyles.Number, CultureInfo.InvariantCulture, out var userId) &&
+        long.TryParse(userIdValue, NumberStyles.Number, CultureInfo.InvariantCulture, out var userId) &&
          _configuration.Value.AllowSignoutAllUserActiveClients)
         {
             await InvalidateUserTokensAsync(userId);

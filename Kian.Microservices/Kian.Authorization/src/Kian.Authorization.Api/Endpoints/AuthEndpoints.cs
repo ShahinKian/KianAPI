@@ -52,9 +52,9 @@ public class AuthEndpoints : IEndpointDefinition
         return result.IsSuccess ? Results.Ok(result.Value) : result.ToErrorResult();
     }
 
-    private static async Task<IResult> Logout(ISender sender, string refreshToken)
+    private static async Task<IResult> Logout(ISender sender, Token model)
     {
-        var createCommand = new LogoutCommnand(refreshToken);
+        var createCommand = new LogoutCommnand(model.RefreshToken);
         var result = await sender.Send(createCommand);
         return result.IsSuccess ? Results.Ok(result.Value) : result.ToErrorResult();
     }

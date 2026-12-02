@@ -1,0 +1,19 @@
+name: Backend validation
+on:
+  push:
+    branches: [main, 'feature/multitenant-aod-vod']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+      - run: dotnet restore KianAPI.sln
+      - name: Compile baseline (legacy warnings reported)
+        run: dotnet build KianAPI.sln --no-restore -c Release -p:TreatWarningsAsErrors=false -p:CodeAnalysisTreatWarningsAsErrors=false
+      - run: dotnet test KianAPI.sln --no-build -c Release

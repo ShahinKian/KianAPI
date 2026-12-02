@@ -26,9 +26,8 @@ public class GlobalExceptionHandler(IProblemDetailsService problemDetailsService
             Exception = exception,
             ProblemDetails = new ProblemDetails
             {
-                Type = exception.GetType().Name,
-                Title = "An Error occured",
-                Detail = exception.Message
+                Title = httpContext.Response.StatusCode == 400 ? "Invalid request" : "Internal server error",
+                Status = httpContext.Response.StatusCode
             }
         });
     }

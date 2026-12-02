@@ -43,6 +43,18 @@ foreach (var path in new[] { "/tenants", "/tenants/{everything}" })
         ["DownstreamHostAndPorts"] = new JsonArray(new JsonObject { ["Host"] = radioHost, ["Port"] = radioPort })
     });
 }
+routes.Add(new JsonObject
+{
+    ["UpstreamPathTemplate"] = "/gateway/Auth/logout",
+    ["UpstreamHttpMethod"] = new JsonArray("POST"),
+    ["DownstreamPathTemplate"] = "/api/v1/Auth/logout",
+    ["DownstreamScheme"] = "http",
+    ["DownstreamHostAndPorts"] = new JsonArray(new JsonObject
+    {
+        ["Host"] = builder.Configuration["Downstream:AuthorizationHost"] ?? "localhost",
+        ["Port"] = builder.Configuration.GetValue("Downstream:AuthorizationPort", 5001)
+    })
+});
 var merged = new JsonObject { ["Routes"] = routes };
 builder.Configuration.AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(merged.ToJsonString())));
 builder.Services.AddOcelot(builder.Configuration);

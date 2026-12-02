@@ -81,6 +81,7 @@ configuration ?? throw new ArgumentNullException(nameof(configuration));
                  ValidateAudience = true,
                  IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_configuration.Value.Key)),
                  ValidateIssuerSigningKey = true,
+                 ValidAlgorithms = new[] { SecurityAlgorithms.HmacSha256 },
                  ValidateLifetime = true,
                  ClockSkew = TimeSpan.Zero
              },
