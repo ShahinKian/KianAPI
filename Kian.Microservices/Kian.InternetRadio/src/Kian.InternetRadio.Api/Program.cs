@@ -29,6 +29,7 @@ builder.Services.AddRateLimiter(options =>
         }));
 });
 Kian.InternetRadio.Api.Tenancy.TenantSecurity.AddTenantSecurity(builder.Services, builder.Configuration);
+Kian.InternetRadio.Api.Platform.PlatformModules.Register(builder.Services, builder.Configuration);
 var app = builder.Build();
 // Configure the HTTP request pipeline.
 app.AddConfigureApplication(serveStaticFiles: false);
@@ -46,6 +47,7 @@ RouteGroupBuilder versionedGroup=app.MapGroup("api/v{version:apiVersion}");
 versionedGroup.RequireAuthorization("PlatformAdmin");
 versionedGroup.RegisterEndpointDefinitions(typeof(Program).Assembly);
 Kian.InternetRadio.Api.Tenancy.TenantEndpoints.Map(app);
+Kian.InternetRadio.Api.Platform.PlatformModules.Map(app);
 ConfigureDatabase(app);
 await app.RunAsync();
 

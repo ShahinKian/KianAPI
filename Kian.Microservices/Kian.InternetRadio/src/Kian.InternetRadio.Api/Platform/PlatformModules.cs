@@ -1,0 +1,26 @@
+using Kian.InternetRadio.DataAccess.Platform;
+using Microsoft.EntityFrameworkCore;
+
+namespace Kian.InternetRadio.Api.Platform;
+
+public static class PlatformModules
+{
+    public static void Register(IServiceCollection services, IConfiguration configuration)
+    {
+        if (configuration.GetConnectionString("Advertising") is { Length: > 0 } advertising)
+        {
+            services.AddDbContext<AdvertisingDbContext>(options => options.UseSqlServer(advertising));
+            services.AddScoped<AdDecisionService>();
+        }
+        if (configuration.GetConnectionString("Streaming") is { Length: > 0 } streaming)
+            services.AddDbContext<StreamingDbContext>(options => options.UseSqlServer(streaming));
+    }
+
+    public static void Map(WebApplication app)
+    {
+        if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Advertising")))
+            AdvertisingEndpoints.Map(app);
+        if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Streaming")))
+            StreamingEndpoints.Map(app);
+    }
+}
