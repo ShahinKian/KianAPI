@@ -5,9 +5,16 @@ namespace Kian.InternetRadio.Api.Tenancy;
 
 public sealed class CentralSessionValidator(HttpClient client)
 {
-    public async Task<bool> IsValidAsync(string token, string userAgent, CancellationToken ct)
+    public Task<bool> IsValidAsync(string token, string userAgent, CancellationToken ct) =>
+        CheckAsync("internal/session/validate", token, userAgent, ct);
+
+    public Task<bool> IsActiveUserAsync(long userId, string token, string userAgent, CancellationToken ct) =>
+        userId <= 0 ? Task.FromResult(false) :
+        CheckAsync($"internal/users/{userId.ToString(System.Globalization.CultureInfo.InvariantCulture)}/active", token, userAgent, ct);
+
+    private async Task<bool> CheckAsync(string path, string token, string userAgent, CancellationToken ct)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, "internal/session/validate");
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         if (!string.IsNullOrEmpty(userAgent))
             request.Headers.TryAddWithoutValidation("User-Agent", userAgent);

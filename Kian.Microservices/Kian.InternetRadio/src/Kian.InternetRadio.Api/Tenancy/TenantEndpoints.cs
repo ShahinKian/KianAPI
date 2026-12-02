@@ -10,7 +10,7 @@ namespace Kian.InternetRadio.Api.Tenancy;
 // Membership is authorized only by the immutable UserId column.
 public static class TenantEndpoints
 {
-    private static string MemberKey(long id) => "uid:" + id.ToString(CultureInfo.InvariantCulture);
+
     public static void Map(WebApplication app)
     {
         var group = app.MapGroup("/api/v1/tenants").RequireAuthorization().WithTags("Tenant AOD/VOD").RequireRateLimiting("tenant-api");
@@ -33,35 +33,31 @@ public static class TenantEndpoints
             .Select(x => new { x.PublicId, x.Name }).ToListAsync(ct));
     }
 
-    private static async Task<IResult> GrantMembership(Guid tenant, long userId, RadioDbContext db, ClaimsPrincipal user, TenantAccess access, CancellationToken ct)
+    private static async Task<bool> ActiveUser(long userId, CentralSessionValidator identity, HttpContext http, CancellationToken ct)
     {
-        if (userId <= 0) return Results.BadRequest();
-        var company = await access.Companies(user).SingleOrDefaultAsync(x => x.PublicId == tenant, ct);
-        if (company is null) return Results.NotFound();
-        var key = MemberKey(userId);
-        var strategy = db.Database.CreateExecutionStrategy();
-        await strategy.ExecuteAsync(async () =>
-        {
-            db.ChangeTracker.Clear();
-            await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
-            if (!await db.CompanyUsers.AnyAsync(x => x.CompanyId == company.Id && x.UserId == userId, ct))
-            {
-                db.CompanyUsers.Add(new CompanyUser { PublicId = Guid.NewGuid(), CompanyId = company.Id,
-                    UserId = userId, Username = key, TenantRole = "Viewer", JoinedAtDate = DateTimeOffset.UtcNow });
-                await db.SaveChangesAsync(ct);
-            }
-            await tx.CommitAsync(ct);
-        });
-        return Results.NoContent();
+        var header = http.Request.Headers.Authorization.ToString();
+        return userId > 0 && header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) &&
+            await identity.IsActiveUserAsync(userId, header[7..].Trim(), http.Request.Headers.UserAgent.ToString(), ct);
     }
 
-    private static async Task<IResult> RevokeMembership(Guid tenant, long userId, RadioDbContext db, ClaimsPrincipal user, TenantAccess access, CancellationToken ct)
+    private static IResult MembershipResult(MembershipOutcome outcome) => outcome switch
+    {
+        MembershipOutcome.Applied => Results.NoContent(),
+        MembershipOutcome.LastOwner => Results.Conflict("Assign another owner before removing the last owner."),
+        _ => Results.NotFound()
+    };
+
+    private static async Task<IResult> GrantMembership(Guid tenant, long userId, TenantMembershipService membership,
+        CentralSessionValidator identity, HttpContext http, CancellationToken ct)
+    {
+        if (!await ActiveUser(userId, identity, http, ct)) return Results.BadRequest("Active user could not be verified.");
+        return MembershipResult(await membership.ChangeAsync(tenant, userId, null, true, ct));
+    }
+
+    private static async Task<IResult> RevokeMembership(Guid tenant, long userId, TenantMembershipService membership, CancellationToken ct)
     {
         if (userId <= 0) return Results.BadRequest();
-        var company = await access.Companies(user).SingleOrDefaultAsync(x => x.PublicId == tenant, ct);
-        if (company is null) return Results.NotFound();
-        await db.CompanyUsers.Where(x => x.CompanyId == company.Id && x.UserId == userId).ExecuteDeleteAsync(ct);
-        return Results.NoContent();
+        return MembershipResult(await membership.ChangeAsync(tenant, userId, null, false, ct));
     }
 
     private static async Task<IResult> ListCenters(Guid tenant, ClaimsPrincipal user, TenantAccess access, CancellationToken ct,
@@ -73,15 +69,17 @@ public static class TenantEndpoints
             .Select(x => new { x.PublicId, x.Name, x.Description, x.VodType }).ToListAsync(ct));
     }
 
-    public sealed record TenantRequest(string Name, string Description);
+    public sealed record TenantRequest(string Name, string Description, long OwnerUserId = 0);
 
-    private static async Task<IResult> CreateTenant(TenantRequest request, RadioDbContext db, CancellationToken ct)
+    private static async Task<IResult> CreateTenant(TenantRequest request, RadioDbContext db, CentralSessionValidator identity, HttpContext http, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(request.Name) || request.Name.Length > 100 ||
             request.Description is null || request.Description.Length > 1000)
             return Results.BadRequest();
+        if (!await ActiveUser(request.OwnerUserId, identity, http, ct)) return Results.BadRequest("Active initial owner is required.");
         var tenant = new Company { PublicId = Guid.NewGuid(), Name = request.Name.Trim(), Description = request.Description,
-            IsActive = true, Logo = "", Url = "" };
+            IsActive = true, Logo = "", Url = "",
+            CompanyUsers = new List<CompanyUser> { TenantMembershipService.NewMember(request.OwnerUserId, "Owner") } };
         db.Companies.Add(tenant);
         await db.SaveChangesAsync(ct);
         return Results.Created("/api/v1/tenants/", new { tenant.PublicId, tenant.Name });
@@ -100,15 +98,13 @@ public static class TenantEndpoints
 
     public sealed record RoleRequest(string Role);
 
-    private static async Task<IResult> SetRole(Guid tenant, long userId, RoleRequest request, RadioDbContext db,
-        ClaimsPrincipal user, TenantAccess access, CancellationToken ct)
+    private static async Task<IResult> SetRole(Guid tenant, long userId, RoleRequest request,
+        TenantMembershipService membership, CentralSessionValidator identity, HttpContext http, CancellationToken ct)
     {
-        if (request.Role is not ("Owner" or "Editor" or "Viewer")) return Results.BadRequest();
-        var company = await access.Companies(user).SingleOrDefaultAsync(x => x.PublicId == tenant, ct);
-        if (company is null) return Results.NotFound();
-        var updated = await db.CompanyUsers.Where(x => x.CompanyId == company.Id && x.UserId == userId)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.TenantRole, request.Role), ct);
-        return updated == 0 ? Results.NotFound() : Results.NoContent();
+        if (request.Role is not ("Owner" or "Editor" or "Viewer") || userId <= 0) return Results.BadRequest();
+        if (request.Role == "Owner" && !await ActiveUser(userId, identity, http, ct))
+            return Results.BadRequest("Active owner could not be verified.");
+        return MembershipResult(await membership.ChangeAsync(tenant, userId, request.Role, false, ct));
     }
 
     public sealed record CreateCenterRequest(string Name, string Description, VodType VodType);

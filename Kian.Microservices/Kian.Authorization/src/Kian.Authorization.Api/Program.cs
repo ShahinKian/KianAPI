@@ -25,6 +25,12 @@ RouteGroupBuilder versionedGroup=app.MapGroup("api/v{version:apiVersion}");
 versionedGroup.RegisterEndpointDefinitions(typeof(Program).Assembly);
 
 app.MapGet("/internal/session/validate", () => Results.NoContent()).RequireAuthorization();
+app.MapGet("/internal/users/{userId:long}/active", async (long userId,
+    Kian.Authorization.Business.Services.IUserService users) =>
+{
+    var user = await users.FindUserAsync(userId);
+    return user is { IsActive: true, IsDeleted: false } ? Results.NoContent() : Results.NotFound();
+}).RequireAuthorization("Admin");
 ConfigureDatabase(app);
 
 await app.RunAsync();

@@ -16,6 +16,7 @@ builder.Services.AddStartupServices(builder.Configuration);
 builder.Services.AddCors();
 
 builder.Services.AddScoped<TenantAccess>();
+builder.Services.AddScoped<TenantMembershipService>();
 builder.Services.AddHealthChecks();
 builder.Services.AddRateLimiter(options =>
 {
