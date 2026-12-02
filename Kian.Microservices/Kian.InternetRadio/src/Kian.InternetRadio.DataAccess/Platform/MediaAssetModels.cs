@@ -9,6 +9,10 @@ public sealed class MediaAsset
     public string ContentType { get; set; } = "";
     public long SizeBytes { get; set; }
     public string Status { get; set; } = "Pending";
+    public long? DurationMilliseconds { get; set; }
+    public int? Width { get; set; }
+    public int? Height { get; set; }
+    public string? Sha256 { get; set; }
     public string StorageKey { get; set; } = "";
     public DateTimeOffset CreatedUtc { get; set; }
     public byte[] RowVersion { get; set; } = [];

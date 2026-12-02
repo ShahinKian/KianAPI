@@ -136,8 +136,7 @@ public static class BroadcastEndpoints
                 if (!await library.Rights.AnyAsync(r => r.TenantId == plan.TenantId && r.ContentId == asset.ContentId &&
                     r.AllowLinear && r.ValidFromUtc <= s.StartUtc && (r.ValidUntilUtc == null || r.ValidUntilUtc >= s.EndUtc) &&
                     (!s.AllowAds || r.AllowAdvertising),ct)) return "Media rights do not cover the broadcast slot.";
-                var duration = await library.Contents.Where(x => x.TenantId == plan.TenantId && x.Id == asset.ContentId)
-                    .Select(x => x.DurationMilliseconds).SingleOrDefaultAsync(ct);
+                var duration = asset.DurationMilliseconds;
                 if (duration is null || duration <= 0 || (id == s.AssetId && s.InPointMilliseconds + (s.EndUtc-s.StartUtc).TotalMilliseconds > duration.Value))
                     return "Media duration unavailable or too short.";
             }

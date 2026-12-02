@@ -68,7 +68,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
         try
         {
             using var response = await storage.GetObjectAsync(new GetObjectRequest { BucketName = options.Bucket, Key = key }, ct);
-            if (response.ContentLength != row.SizeBytes || response.ContentLength > 20 * 1024 * 1024)
+            if (response.ContentLength != row.SizeBytes || response.ContentLength > 20L * 1024 * 1024 * 1024)
             {
                 row.Status = "Rejected"; await db.SaveChangesAsync(ct); return;
             }
@@ -78,7 +78,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
             {
                 UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
             };
-            foreach (var arg in new[] { "-v", "error", "-protocol_whitelist", "file,pipe", "-show_entries", "stream=codec_type:format=format_name", "-of", "json", file })
+            foreach (var arg in new[] { "-v", "error", "-protocol_whitelist", "file,pipe", "-show_entries", "stream=codec_type,width,height:format=format_name,duration", "-of", "json", file })
                 info.ArgumentList.Add(arg);
             using var process = Process.Start(info) ?? throw new InvalidOperationException("ffprobe did not start.");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -93,7 +93,8 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                 if (process.ExitCode == 0)
                 {
                     using var probe = JsonDocument.Parse(result);
-                    var streams = probe.RootElement.GetProperty("streams").EnumerateArray()
+                    var streamRows = probe.RootElement.GetProperty("streams").EnumerateArray().ToArray();
+                    var streams = streamRows
                         .Select(x => x.GetProperty("codec_type").GetString()).ToArray();
                     var format = probe.RootElement.GetProperty("format").GetProperty("format_name").GetString() ?? "";
                     var formats = format.Split(',');
@@ -109,12 +110,34 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                         "image/webp" => streams.Contains("video") && formats.Contains("webp_pipe"),
                         _ => false
                     };
+                    if (valid && !row.ContentType.StartsWith("image/", StringComparison.Ordinal))
+                    {
+                        var metadata = probe.RootElement.GetProperty("format");
+                        valid = metadata.TryGetProperty("duration", out var d) &&
+                            double.TryParse(d.GetString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var seconds) &&
+                            double.IsFinite(seconds) && seconds > 0 && seconds <= 86400;
+                        if (valid) row.DurationMilliseconds = (long)Math.Ceiling(double.Parse(d.GetString()!, System.Globalization.CultureInfo.InvariantCulture) * 1000);
+                    }
+                    if (valid)
+                    {
+                        var video = streamRows.FirstOrDefault(x => x.GetProperty("codec_type").GetString() == "video");
+                        if (video.ValueKind != JsonValueKind.Undefined)
+                        {
+                            if (video.TryGetProperty("width", out var w)) row.Width = w.GetInt32();
+                            if (video.TryGetProperty("height", out var h)) row.Height = h.GetInt32();
+                        }
+                    }
                 }
                 if (valid && config.GetValue<bool>("MediaWorker:HlsEnabled") &&
                     (row.ContentType.StartsWith("audio/", StringComparison.Ordinal) || row.ContentType.StartsWith("video/", StringComparison.Ordinal)))
                 {
                     if (!await db.Variants.AnyAsync(x => x.TenantId == row.TenantId && x.AssetId == row.Id && x.Format == "HLS", ct))
                         db.Variants.Add(await transcoder.CreateAsync(row, file, ct));
+                }
+                if (valid)
+                {
+                    await using var input = File.OpenRead(file);
+                    row.Sha256 = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(input,ct));
                 }
                 row.Status = valid ? "Ready" : "Rejected";
                 await db.SaveChangesAsync(ct);

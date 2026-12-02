@@ -30,6 +30,8 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
             e.Property(x => x.ContentType).HasMaxLength(100);
             e.Property(x => x.Status).HasMaxLength(20);
             e.Property(x => x.StorageKey).HasMaxLength(500);
+            e.Property(x => x.Sha256).HasMaxLength(64);
+            e.HasIndex(x => new { x.TenantId, x.Sha256 });
             e.Property(x => x.RowVersion).IsRowVersion();
         });
         model.Entity<MediaVariant>(e =>
