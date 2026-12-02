@@ -10,7 +10,7 @@ using RabbitMQ.Client.Events;
 namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 
 public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceScopeFactory scopes, IAmazonS3 storage,
-    PrivateMediaOptions options, HlsTranscoder transcoder, IConfiguration config, ILogger<MediaValidationWorker> logger) : BackgroundService
+    PrivateMediaOptions options, HlsTranscoder transcoder, MediaPreviewGenerator previews, IConfiguration config, ILogger<MediaValidationWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -138,6 +138,22 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                 {
                     await using var input = File.OpenRead(file);
                     row.Sha256 = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(input,ct));
+                }
+                if (valid && config.GetValue<bool>("MediaWorker:PreviewsEnabled"))
+                {
+                    var format = row.ContentType.StartsWith("video/",StringComparison.Ordinal) ? "Thumbnail" : "Waveform";
+                    if (!await db.Variants.AnyAsync(x=>x.TenantId==row.TenantId && x.AssetId==row.Id && x.Format==format,ct))
+                    {
+                        try
+                        {
+                            var preview = await previews.CreateAsync(row,file,ct);
+                            if (preview is not null) db.Variants.Add(preview);
+                        }
+                        catch (Exception ex) when (!ct.IsCancellationRequested)
+                        {
+                            logger.LogWarning("Optional preview failed for asset {AssetId}: {ErrorType}",row.Id,ex.GetType().Name);
+                        }
+                    }
                 }
                 row.Status = valid ? "Ready" : "Rejected";
                 await db.SaveChangesAsync(ct);
