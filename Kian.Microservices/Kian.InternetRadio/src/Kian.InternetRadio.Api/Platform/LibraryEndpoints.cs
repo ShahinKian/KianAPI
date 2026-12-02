@@ -13,6 +13,7 @@ public static class LibraryEndpoints
         ContentMetadataEndpoints.Map(g);
         ContentWorkflowEndpoints.Map(g);
         ContentStructureEndpoints.Map(g);
+        ContentRightsEndpoints.Map(g);
         g.MapPost("/brands", CreateBrand);
         g.MapPost("/brands/{brand:guid}/centers/{center:guid}", BindCenter);
         g.MapPost("/contents", CreateContent);
@@ -76,6 +77,10 @@ public static class LibraryEndpoints
         if (row is null) return Results.NotFound();
         if (row.Status is not ("Approved" or "Published")) return Results.Conflict("Content must be approved first.");
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+        if (!await db.Rights.AnyAsync(r => r.TenantId == tenant && r.ContentId == content &&
+            r.AllowOnDemand && r.ValidFromUtc <= input.StartUtc &&
+            (r.ValidUntilUtc == null || (input.EndUtc != null && input.EndUtc <= r.ValidUntilUtc)),ct))
+            return Results.Conflict("Publication must fit the licensed on-demand period.");
         var publication = await db.Publications.SingleOrDefaultAsync(x => x.TenantId == tenant && x.ContentId == content && x.CenterId == center, ct);
         if (publication is null)
         {

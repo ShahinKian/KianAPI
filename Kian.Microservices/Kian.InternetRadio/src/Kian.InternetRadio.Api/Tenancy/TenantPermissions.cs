@@ -6,6 +6,7 @@ namespace Kian.InternetRadio.Api.Tenancy;
 
 public static class TenantPermissions
 {
+    public const string ContentRightsManage = "content.rights.manage";
     public const string ContentEdit = "content.edit";
     public const string ContentMetadata = "content.metadata";
     public const string ContentReview = "content.review";
@@ -18,7 +19,7 @@ public static class TenantPermissions
 
     private static readonly HashSet<string> Catalog = new(StringComparer.Ordinal)
     {
-        ContentEdit, ContentMetadata, ContentReview, ContentCreate, ContentPublish, MediaUpload, BroadcastEdit, BroadcastApprove, BroadcastPublish
+        ContentRightsManage, ContentEdit, ContentMetadata, ContentReview, ContentCreate, ContentPublish, MediaUpload, BroadcastEdit, BroadcastApprove, BroadcastPublish
     };
 
     public static bool IsKnown(string? permission) => permission is not null && Catalog.Contains(permission);

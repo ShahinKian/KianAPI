@@ -4,6 +4,7 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 
 public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options) : DbContext(options)
 {
+    public DbSet<ContentRights> Rights => Set<ContentRights>();
     public DbSet<ContentRevision> Revisions => Set<ContentRevision>();
     public DbSet<ContentCategory> Categories => Set<ContentCategory>();
     public DbSet<ContentCategoryLink> CategoryLinks => Set<ContentCategoryLink>();
@@ -20,6 +21,15 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
     protected override void OnModelCreating(ModelBuilder model)
     {
         ContentMetadataConfiguration.Configure(model);
+        model.Entity<ContentRights>(e =>
+        {
+            e.ToTable("ContentRights");
+            e.HasKey(x => new { x.TenantId, x.ContentId });
+            e.Property(x => x.RightsHolder).HasMaxLength(200);
+            e.Property(x => x.LicenseReference).HasMaxLength(300);
+            e.HasOne<LibraryContent>().WithMany().HasForeignKey(x => new { x.TenantId, x.ContentId })
+                .HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
         model.Entity<ContentRevision>(e =>
         {
             e.ToTable("ContentRevision");
