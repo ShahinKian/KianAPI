@@ -55,7 +55,7 @@ public static class TenantEndpoints
         return Results.NoContent();
     }
 
-    private static async Task<IResult> RevokeMembership(Guid tenant, long userId, RadioDbContext db, CancellationToken ct)
+    private static async Task<IResult> RevokeMembership(Guid tenant, long userId, RadioDbContext db, ClaimsPrincipal user, TenantAccess access, CancellationToken ct)
     {
         if (userId <= 0) return Results.BadRequest();
         var company = await access.Companies(user).SingleOrDefaultAsync(x => x.PublicId == tenant, ct);
