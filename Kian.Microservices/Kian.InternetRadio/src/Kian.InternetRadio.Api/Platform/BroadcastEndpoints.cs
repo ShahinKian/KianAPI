@@ -90,9 +90,12 @@ public static class BroadcastEndpoints
     }
 
     private static async Task<IResult> ListPlans(Guid tenant, Guid channel, DateOnly date, StreamingDbContext db,
-        TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
+        TenantAccess access, TenantPermissionService permissions, ClaimsPrincipal user, CancellationToken ct)
     {
-        if (await Channel(tenant, channel, db, access, user, true, ct) is null) return Results.NotFound();
+        var ch = await Channel(tenant, channel, db, access, user, false, ct);
+        if (ch is null || !(await permissions.AllowsAsync(user, tenant, TenantPermissions.BroadcastEdit, ch.CenterId, ct) ||
+            await permissions.AllowsAsync(user, tenant, TenantPermissions.BroadcastApprove, ch.CenterId, ct) ||
+            await permissions.AllowsAsync(user, tenant, TenantPermissions.BroadcastPublish, ch.CenterId, ct))) return Results.NotFound();
         return Results.Ok(await db.BroadcastPlans.AsNoTracking().Where(x => x.TenantId == tenant &&
             x.ChannelId == channel && x.BroadcastDate == date).OrderByDescending(x => x.Revision).Take(100).ToListAsync(ct));
     }
@@ -215,9 +218,11 @@ public static class BroadcastEndpoints
     }
 
     private static async Task<IResult> GetSlots(Guid tenant, Guid plan, StreamingDbContext db, TenantAccess access,
-        ClaimsPrincipal user, CancellationToken ct)
+        TenantPermissionService permissions, ClaimsPrincipal user, CancellationToken ct)
     {
-        var row = await Plan(tenant, plan, db, access, user, ct);
+        var row = await Plan(tenant, plan, db, access, user, ct, TenantPermissions.BroadcastEdit, permissions)
+            ?? await Plan(tenant, plan, db, access, user, ct, TenantPermissions.BroadcastApprove, permissions)
+            ?? await Plan(tenant, plan, db, access, user, ct, TenantPermissions.BroadcastPublish, permissions);
         if (row is null) return Results.NotFound();
         var slots = await db.BroadcastSlots.AsNoTracking().Where(x => x.PlanId == plan)
             .OrderBy(x => x.StartUtc).Take(2000).ToListAsync(ct);

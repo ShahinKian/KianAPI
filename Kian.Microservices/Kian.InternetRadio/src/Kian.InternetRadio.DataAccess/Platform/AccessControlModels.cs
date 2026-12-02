@@ -22,6 +22,7 @@ public sealed class TenantRoleAssignment
     public Guid TenantId { get; set; }
     public Guid RoleId { get; set; }
     public long UserId { get; set; }
+    public Guid MembershipId { get; set; }
     public Guid? CenterId { get; set; }
 }
 

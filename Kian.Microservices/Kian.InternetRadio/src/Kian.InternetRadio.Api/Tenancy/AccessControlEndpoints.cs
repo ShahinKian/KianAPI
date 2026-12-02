@@ -84,16 +84,19 @@ public static class AccessControlEndpoints
         TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
     {
         if (!await Own(access,user,tenant,ct)) return Results.NotFound();
-        if (input.UserId <= 0 || !await radio.CompanyUsers.AnyAsync(x => x.UserId == input.UserId &&
-            x.Company.PublicId == tenant && x.Company.IsActive && !x.Company.IsDeleted,ct)) return Results.NotFound();
+        if (input.UserId <= 0) return Results.BadRequest();
+        var membership = await radio.CompanyUsers.AsNoTracking().Where(x => x.UserId == input.UserId &&
+            x.Company.PublicId == tenant && x.Company.IsActive && !x.Company.IsDeleted)
+            .Select(x => (Guid?)x.PublicId).SingleOrDefaultAsync(ct);
+        if (membership is null) return Results.NotFound();
         if (input.CenterId is Guid center && !await access.Centers(user,tenant,true).AnyAsync(x => x.PublicId == center,ct))
             return Results.NotFound();
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         if (!await db.Roles.AnyAsync(x => x.TenantId == tenant && x.Id == input.RoleId,ct)) return Results.NotFound();
         var existing = await db.Assignments.SingleOrDefaultAsync(x => x.TenantId == tenant && x.RoleId == input.RoleId &&
-            x.UserId == input.UserId && x.CenterId == input.CenterId,ct);
+            x.UserId == input.UserId && x.MembershipId == membership.Value && x.CenterId == input.CenterId,ct);
         if (existing is not null) return Results.Ok(new { existing.Id });
-        var row = new TenantRoleAssignment { TenantId = tenant, RoleId = input.RoleId, UserId = input.UserId, CenterId = input.CenterId };
+        var row = new TenantRoleAssignment { TenantId = tenant, RoleId = input.RoleId, UserId = input.UserId, MembershipId = membership.Value, CenterId = input.CenterId };
         db.Assignments.Add(row); Log(db,tenant,user,"RoleAssigned",row.Id,input.UserId);
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return Results.Ok(new { row.Id });

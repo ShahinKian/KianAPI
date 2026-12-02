@@ -33,7 +33,7 @@ public sealed class AccessControlDbContext(DbContextOptions<AccessControlDbConte
         {
             e.ToTable("TenantRoleAssignment");
             e.HasKey(x => x.Id);
-            e.HasIndex(x => new { x.TenantId, x.UserId, x.RoleId, x.CenterId }).IsUnique().HasFilter(null);
+            e.HasIndex(x => new { x.TenantId, x.UserId, x.MembershipId, x.RoleId, x.CenterId }).IsUnique().HasFilter(null);
             e.HasOne<TenantAccessRole>().WithMany()
                 .HasForeignKey(x => new { x.TenantId, x.RoleId })
                 .HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);

@@ -1,0 +1,7 @@
+# Tenant access control checkpoint
+
+Configure ConnectionStrings:AccessControl and apply database/access-control/001_initial.sql to an empty database. This initial script was revised before deployment to bind grants to membership identity. Do not apply it over an earlier installed version; a reviewed migration would be necessary.
+
+Roles and permissions are managed by tenant owners or platform admins under /api/v1/tenants/{tenant}/access. Assignments may be tenant-wide or center-specific. The current allowlist includes content.create, content.publish, media.upload, broadcast.edit, broadcast.approve and broadcast.publish. Center-specific assignments do not grant tenant-wide operations. The permission service requires current active tenant membership and matches the immutable membership public ID, so removing and re-adding a member does not reactivate old grants. Owner and platform-admin compatibility is preserved. Permissions do not confer administrative membership or role-management rights.
+
+RBAC writes include an audit entry in the same SQL transaction. Existing role and membership APIs, media delivery, commercial and advertising management and machine credentials require further integration. Owner privileges are intentionally broad; independent approval and separation of duties are not enforced. All checks require integration and concurrent-revocation tests. SQL scripts have not been executed. AI remains the last development phase.
