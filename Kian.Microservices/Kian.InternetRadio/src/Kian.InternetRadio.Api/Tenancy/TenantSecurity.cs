@@ -32,7 +32,7 @@ public static class TenantSecurity
                 OnTokenValidated = context =>
                 {
                     if (context.Principal?.FindFirst("token_use")?.Value != "access" ||
-                        !long.TryParse(context.Principal.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var id) || id <= 0)
+                        !long.TryParse(context.Principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var id) || id <= 0)
                         context.Fail("Invalid access token.");
                     return Task.CompletedTask;
                 }

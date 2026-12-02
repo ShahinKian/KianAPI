@@ -19,6 +19,8 @@ public class CompanyUserConfig:EntityDefaultConfigurationBase<CompanyUser>
         .WithMany(x => x.CompanyUsers)
         .HasForeignKey(x => x.CompanyId);
 
+        builder.Property(x => x.TenantRole).HasMaxLength(20).IsRequired().HasDefaultValue("Viewer");
+        builder.HasIndex(x => new { x.CompanyId, x.UserId }).IsUnique().HasFilter("[UserId] IS NOT NULL");
         builder.Property(x => x.Username).HasMaxLength(150).IsRequired();
         builder.Property(x => x.JoinedAtDate).IsRequired();
         builder.HasIndex(x => x.PublicId).IsUnique();

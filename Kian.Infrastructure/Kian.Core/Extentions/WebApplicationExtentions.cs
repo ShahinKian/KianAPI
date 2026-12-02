@@ -12,7 +12,7 @@ namespace Kian.Core.Extentions;
 
 public static class WebApplicationExtentions
 {
-    public static WebApplication AddConfigureApplication(this WebApplication app)
+    public static WebApplication AddConfigureApplication(this WebApplication app, bool serveStaticFiles = true)
     {
 
         ArgumentNullException.ThrowIfNull(app);
@@ -23,7 +23,7 @@ public static class WebApplicationExtentions
 
         }
         if (!app.Environment.IsDevelopment()) app.UseHsts();
-        app.UseStaticFiles();
+        if (serveStaticFiles) app.UseStaticFiles();
 
 
 

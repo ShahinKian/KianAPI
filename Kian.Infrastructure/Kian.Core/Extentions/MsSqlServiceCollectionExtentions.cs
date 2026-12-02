@@ -42,7 +42,7 @@ public static class MsSqlServiceCollectionExtentions
         string connectionString)
         where TContext : ProjectDbContext
     {
-        ArgumentNullException.ThrowIfNull(nameof(optionsBuilder));
+        ArgumentNullException.ThrowIfNull(optionsBuilder);
 
         optionsBuilder.UseSqlServer(
             connectionString,
@@ -71,7 +71,7 @@ public static class MsSqlServiceCollectionExtentions
         );
       });
 
-      optionsBuilder.EnableSensitiveDataLogging().EnableDetailedErrors();
+      optionsBuilder.EnableSensitiveDataLogging(false);
     }
 
     private static void SetCascadeOnSaveChanges<TContext>(TContext context)

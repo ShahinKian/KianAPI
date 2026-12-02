@@ -390,9 +390,13 @@ namespace Kian.InternetRadio.DataAccess.Migrations
                         .HasMaxLength(150)
                         .HasColumnType("nvarchar(150)");
 
+                    b.Property<long?>("UserId").HasColumnType("bigint");
+
+                    b.Property<string>("TenantRole").IsRequired().ValueGeneratedOnAdd().HasMaxLength(20).HasColumnType("nvarchar(20)").HasDefaultValue("Viewer");
+
                     b.HasKey("Id");
 
-                    b.HasIndex("CompanyId");
+                    b.HasIndex("CompanyId", "UserId").IsUnique().HasFilter("[UserId] IS NOT NULL");
 
                     b.HasIndex("PublicId")
                         .IsUnique();
