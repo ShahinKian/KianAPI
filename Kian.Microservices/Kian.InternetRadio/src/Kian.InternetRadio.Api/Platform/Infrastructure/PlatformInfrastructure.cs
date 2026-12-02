@@ -17,6 +17,8 @@ public static class PlatformInfrastructure
         {
             services.AddSingleton(new ConnectionFactory { Uri = new Uri(broker) });
             services.AddSingleton<IPlatformEventPublisher, RabbitEventPublisher>();
+            if (!string.IsNullOrWhiteSpace(config.GetConnectionString("Media")))
+                services.AddHostedService<MediaOutboxWorker>();
         }
 
         if (config["Storage:S3:Endpoint"] is { Length: > 0 } endpoint)

@@ -1,0 +1,58 @@
+using System.Security.Claims;
+using System.Text.Json;
+using Kian.InternetRadio.Api.Tenancy;
+using Kian.InternetRadio.Api.Platform.Infrastructure;
+using Kian.InternetRadio.DataAccess.Platform;
+using Microsoft.EntityFrameworkCore;
+
+namespace Kian.InternetRadio.Api.Platform;
+
+public static class MediaAssetEndpoints
+{
+    private static readonly HashSet<string> AllowedTypes = new(StringComparer.OrdinalIgnoreCase)
+        { "audio/mpeg", "audio/mp4", "audio/wav", "video/mp4", "video/webm", "image/jpeg", "image/png", "image/webp" };
+
+    public static void Map(WebApplication app)
+    {
+        var g = app.MapGroup("/api/v1/tenants/{tenant:guid}/media-assets").RequireAuthorization().RequireRateLimiting("tenant-api");
+        g.MapPost("/contents/{content:guid}", Upload).DisableAntiforgery();
+        g.MapGet("/{asset:guid}/read-url", ReadUrl);
+    }
+
+    private static async Task<IResult> Upload(Guid tenant, Guid content, IFormFile file, MediaAssetDbContext db,
+        LibraryDbContext library, IPrivateMediaStore storage, TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
+    {
+        if (!await access.Companies(user, true).AnyAsync(x => x.PublicId == tenant, ct) ||
+            !await library.Contents.AnyAsync(x => x.TenantId == tenant && x.Id == content, ct)) return Results.NotFound();
+        if (file.Length <= 0 || file.Length > 20 * 1024 * 1024 || !AllowedTypes.Contains(file.ContentType) ||
+            string.IsNullOrWhiteSpace(file.FileName)) return Results.BadRequest();
+        var name = Path.GetFileName(file.FileName);
+        if (name.Length > 255) return Results.BadRequest();
+        var row = new MediaAsset { TenantId = tenant, ContentId = content, Name = name,
+            SizeBytes = file.Length, ContentType = file.ContentType, CreatedUtc = DateTimeOffset.UtcNow };
+        db.Assets.Add(row); await db.SaveChangesAsync(ct);
+        await using var stream = file.OpenReadStream();
+        row.StorageKey = await storage.UploadAsync(tenant, row.Id, stream, file.ContentType, ct);
+        // Upload is not publication. A trusted media processor must validate and mark Ready.
+        row.Status = "Uploaded";
+        var now = DateTimeOffset.UtcNow;
+        db.Outbox.Add(new MediaOutbox { TenantId = tenant, Type = "media.uploaded", CreatedUtc = now,
+            NextAttemptUtc = now, Payload = JsonSerializer.Serialize(new { assetId = row.Id, contentId = content, row.StorageKey }) });
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(new { row.Id, row.Status });
+    }
+
+    private static async Task<IResult> ReadUrl(Guid tenant, Guid asset, MediaAssetDbContext db,
+        LibraryDbContext library, IPrivateMediaStore storage, TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
+    {
+        if (!await access.Companies(user).AnyAsync(x => x.PublicId == tenant, ct)) return Results.NotFound();
+        var row = await db.Assets.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant && x.Id == asset && x.Status == "Ready", ct);
+        if (row is null) return Results.NotFound();
+        var centers = await access.Centers(user, tenant).Select(x => x.PublicId).ToListAsync(ct);
+        var now = DateTimeOffset.UtcNow;
+        if (!await library.Contents.AnyAsync(x => x.TenantId == tenant && x.Id == row.ContentId && x.Status == "Published" &&
+            library.Publications.Any(p => p.TenantId == tenant && p.ContentId == x.Id && centers.Contains(p.CenterId) &&
+            p.Enabled && p.StartUtc <= now && (p.EndUtc == null || p.EndUtc > now)), ct)) return Results.NotFound();
+        return Results.Ok(new { url = storage.CreateReadUrl(tenant, asset, TimeSpan.FromMinutes(2)), expiresInSeconds = 120 });
+    }
+}

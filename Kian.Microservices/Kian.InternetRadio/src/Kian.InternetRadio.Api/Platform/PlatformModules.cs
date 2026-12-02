@@ -7,6 +7,8 @@ public static class PlatformModules
 {
     public static void Register(IServiceCollection services, IConfiguration configuration)
     {
+        if (configuration.GetConnectionString("Media") is { Length: > 0 } media)
+            services.AddDbContext<MediaAssetDbContext>(options => options.UseSqlServer(media));
         if (configuration.GetConnectionString("Library") is { Length: > 0 } library)
             services.AddDbContext<LibraryDbContext>(options => options.UseSqlServer(library));
         if (configuration.GetConnectionString("Advertising") is { Length: > 0 } advertising)
@@ -20,6 +22,10 @@ public static class PlatformModules
 
     public static void Map(WebApplication app)
     {
+        if (app.Services.GetService<Kian.InternetRadio.Api.Platform.Infrastructure.IPrivateMediaStore>() != null &&
+            !string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Media")) &&
+            !string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Library")))
+            MediaAssetEndpoints.Map(app);
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Library")))
             LibraryEndpoints.Map(app);
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Advertising")))
