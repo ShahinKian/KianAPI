@@ -2,8 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using AutoMapper;
-using AutoMapper.QueryableExtensions;
+using MapsterMapper;
+using Mapster;
 using Kian.Core;
 using Kian.Core.Extentions;
 using Kian.InternetRadio.Business.MediaFiles.Models;
@@ -35,7 +35,7 @@ Result<PagedList<MediaFileViewModel>>>
         var query = _mediaFileService
         .GetAllQueryable()
         .OrderBy(x => x.Id)
-        .ProjectTo<MediaFileViewModel>(_mapper.ConfigurationProvider);
+        .ProjectToType<MediaFileViewModel>(_mapper.Config);
 
         var resultItems = await query.ToPagedListAsync<MediaFileViewModel>(request.pageNumber, request.pageSize, cancellationToken);
 

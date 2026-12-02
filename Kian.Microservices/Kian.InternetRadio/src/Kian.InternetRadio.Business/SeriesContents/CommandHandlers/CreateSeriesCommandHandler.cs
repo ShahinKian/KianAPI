@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using AutoMapper;
+using MapsterMapper;
 using Kian.Core;
 using Kian.Core.Services.Mvc;
 using Kian.InternetRadio.Business.SeriesContents.Commands;

@@ -2,8 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using AutoMapper;
-using AutoMapper.QueryableExtensions;
+using MapsterMapper;
+using Mapster;
 using Kian.Core;
 using Kian.Core.Extentions;
 using Kian.InternetRadio.Business.Companies.Services;
@@ -40,7 +40,7 @@ IRequestHandler<ProgramListQuery, Result<PagedList<ProgramViewModel>>>
         }
 
         var resultItems = selectedItems
-        .ProjectTo<ProgramViewModel>(_mapper.ConfigurationProvider);
+        .ProjectToType<ProgramViewModel>(_mapper.Config);
 
         var pagedQuery = await resultItems.ToPagedListAsync(request.pageNumber, request.pageSize, cancellationToken);
 

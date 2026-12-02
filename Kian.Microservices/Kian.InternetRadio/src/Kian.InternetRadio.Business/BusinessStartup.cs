@@ -27,6 +27,7 @@ using Kian.InternetRadio.Business.Episodes.Services;
 using Kian.InternetRadio.Business.Seasons.Services;
 using Kian.InternetRadio.Business.SeriesContents.Services;
 using Mapster;
+using MapsterMapper;
 
 namespace Kian.InternetRadio.Business;
 
@@ -42,9 +43,11 @@ public static class BusinessStartup
         //// After: Enabling client validation only:
         services.AddFluentValidationClientsideAdapters();
         services.AddValidatorsFromAssembly(typeof(BusinessStartup).Assembly);
-        // Register existing AutoMapper profiles explicitly; Mapster is retained for existing callers.
-        services.AddAutoMapper(cfg => { }, typeof(BusinessStartup).Assembly);
-        services.AddMapster();
+        // Register all mapping configurations in one shared instance.
+        var mappingConfig = new TypeAdapterConfig();
+        mappingConfig.Scan(typeof(BusinessStartup).Assembly);
+        services.AddSingleton(mappingConfig);
+        services.AddScoped<IMapper, ServiceMapper>();
 
         //register custom services
         services.AddScoped<ICompanyService, CompanyService>();        

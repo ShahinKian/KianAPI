@@ -2,8 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using AutoMapper;
-using AutoMapper.QueryableExtensions;
+using MapsterMapper;
+using Mapster;
 using Kian.Core;
 using Kian.Core.Domain.Dtos;
 using Kian.Core.Extentions;
@@ -30,7 +30,7 @@ public class SelectListVodCenterQueryHandler : IRequestHandler<SelectListVodCent
     {
         var query =await _vodCenterService.GetAllQueryable()
         .OrderByDescending(x => x.Id)
-        .ProjectTo<SelectListItemModel>(_mapper.ConfigurationProvider)
+        .ProjectToType<SelectListItemModel>(_mapper.Config)
         .ToListAsync(cancellationToken);
         return Result.Success(query);
     }

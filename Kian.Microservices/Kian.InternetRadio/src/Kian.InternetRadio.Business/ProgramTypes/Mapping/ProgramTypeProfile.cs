@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using AutoMapper;
+using Mapster;
 using DNTPersianUtils.Core;
 using Kian.Core.Domain.Dtos;
 using Kian.InternetRadio.Business.ProgramTypes.Models;
@@ -10,17 +10,17 @@ using Kian.InternetRadio.Domain.Entities;
 
 namespace Kian.InternetRadio.Business.ProgramTypes.Mapping;
 
-public class ProgramTypeProfile : Profile
+public class ProgramTypeProfile  : IRegister
 {
-    public ProgramTypeProfile()
+    public void Register(TypeAdapterConfig config)
     {
-        CreateMap<AddProgramTypeViewModel,ProgramType>();
-        CreateMap<ProgramType, ProgramTypeViewModel>()
-        .ForMember(x=>x.DeletedOnUtc,m=>m.MapFrom(s=>
-        s.DeletedOnUtc.ToShortPersianDateTimeString(DateTimeOffsetPart.IranLocalDateTime)));
-        CreateMap<EditProgramTypeViewModel,ProgramType>();
-        CreateMap<ProgramType,SelectListItemModel>()
-        .ForMember(x=>x.Value,m=>m.MapFrom(s=>s.PublicId))
-        .ForMember(x=>x.Label,m=>m.MapFrom(s=>s.Name));
+        config.NewConfig<AddProgramTypeViewModel,ProgramType>();
+        config.NewConfig<ProgramType, ProgramTypeViewModel>()
+        .Map(x=>x.DeletedOnUtc, s=>
+        s.DeletedOnUtc.ToShortPersianDateTimeString(DateTimeOffsetPart.IranLocalDateTime));
+        config.NewConfig<EditProgramTypeViewModel,ProgramType>();
+        config.NewConfig<ProgramType,SelectListItemModel>()
+        .Map(x=>x.Value, s=>s.PublicId)
+        .Map(x=>x.Label, s=>s.Name);
     }
 }

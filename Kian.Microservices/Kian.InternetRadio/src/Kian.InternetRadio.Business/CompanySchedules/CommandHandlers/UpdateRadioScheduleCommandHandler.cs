@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using AutoMapper;
+using MapsterMapper;
 using DNTPersianUtils.Core;
 using Kian.Core;
 using Kian.InternetRadio.Business.CompanySchedules.Commands;

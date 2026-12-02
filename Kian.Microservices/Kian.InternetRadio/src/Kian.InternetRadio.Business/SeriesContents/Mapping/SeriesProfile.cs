@@ -2,21 +2,21 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using AutoMapper;
+using Mapster;
 using Kian.InternetRadio.Business.SeriesContents.Models;
 using Kian.InternetRadio.Domain.Entities;
 
 namespace Kian.InternetRadio.Business.SeriesContents.Mapping;
 
-public class SeriesProfile : Profile
+public class SeriesProfile  : IRegister
 {
-    public SeriesProfile()
+    public void Register(TypeAdapterConfig config)
     {
-        CreateMap<AddSeriesViewModel, SeriesContent>()
-        .ForMember(x => x.VodCenterId, m => m.Ignore());
+        config.NewConfig<AddSeriesViewModel, SeriesContent>()
+        .Ignore(x => x.VodCenterId);
 
-        CreateMap<SeriesContent, SeriesViewModel>();
-        CreateMap<EditSeriesViewModel, SingleContent>();
+        config.NewConfig<SeriesContent, SeriesViewModel>();
+        config.NewConfig<EditSeriesViewModel, SeriesContent>();
     }
    
 }

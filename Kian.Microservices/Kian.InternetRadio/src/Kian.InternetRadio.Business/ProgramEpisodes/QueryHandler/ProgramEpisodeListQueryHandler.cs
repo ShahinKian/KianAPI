@@ -2,8 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using AutoMapper;
-using AutoMapper.QueryableExtensions;
+using MapsterMapper;
+using Mapster;
 using Kian.Core;
 using Kian.InternetRadio.Business.ProgramEpisodes.Models;
 using Kian.InternetRadio.Business.ProgramEpisodes.Query;
@@ -36,7 +36,7 @@ IRequestHandler<ProgramEpisodListQuery, Result<List<ProgramEpisodeViewModel>>>
         var programId = await _programService.FindBaseId(request.programId);
         var resultItems=await _programEpisodeService.GetAllQueryable()
         .Where(x=>x.ProgramId==programId)
-        .ProjectTo<ProgramEpisodeViewModel>(_mapper.ConfigurationProvider)
+        .ProjectToType<ProgramEpisodeViewModel>(_mapper.Config)
         .ToListAsync(cancellationToken);
 
 

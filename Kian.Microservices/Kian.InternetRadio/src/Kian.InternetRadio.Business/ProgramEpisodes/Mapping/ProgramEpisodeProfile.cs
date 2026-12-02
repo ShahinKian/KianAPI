@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using AutoMapper;
+using Mapster;
 using DNTPersianUtils.Core;
 using Kian.Core.Extentions;
 using Kian.InternetRadio.Business.ProgramEpisodes.Models;
@@ -10,19 +10,19 @@ using Kian.InternetRadio.Domain.Entities;
 
 namespace Kian.InternetRadio.Business.ProgramEpisodes.Mapping;
 
-public class ProgramEpisodeProfile : Profile
+public class ProgramEpisodeProfile  : IRegister
 {
-    public ProgramEpisodeProfile()
+    public void Register(TypeAdapterConfig config)
     {
-        CreateMap<AddProgramEpisodeViewModel, ProgramEpisode>()
-        .ForMember(x=>x.ProgramId,m=>m.Ignore())
-        .ForMember(x=>x.Duration,m=>m.MapFrom(s=>TimeSpan.FromMinutes(s.Duration)));
+        config.NewConfig<AddProgramEpisodeViewModel, ProgramEpisode>()
+        .Ignore(x=>x.ProgramId)
+        .Map(x=>x.Duration, s=>TimeSpan.FromMinutes(s.Duration));
 
-        CreateMap<ProgramEpisode, ProgramEpisodeViewModel>()
-        .ForMember(x=>x.ProgramId,m=>m.MapFrom(s=>s.Program.PublicId))
-        .ForMember(x=>x.RealaseDate,m=>m.MapFrom(s=>s.RealaseDate.ToShortPersianDateString(true)))
-        .ForMember(x=>x.Duration,m=>m.MapFrom(s=>s.Duration.ConvertTimeSpanToString()))
-        .ForMember(x=>x.StartTime,m=>m.MapFrom(s=>s.StartTime.ToString("HH:mm:ss")))
-        .ForMember(x=>x.EndTime,m=>m.MapFrom(s=>s.EndTime.ToString("HH:mm:ss")));
+        config.NewConfig<ProgramEpisode, ProgramEpisodeViewModel>()
+        .Map(x=>x.ProgramId, s=>s.Program.PublicId)
+        .Map(x=>x.RealaseDate, s=>s.RealaseDate.ToShortPersianDateString(true))
+        .Map(x=>x.Duration, s=>s.Duration.ConvertTimeSpanToString())
+        .Map(x=>x.StartTime, s=>s.StartTime.ToString("HH:mm:ss"))
+        .Map(x=>x.EndTime, s=>s.EndTime.ToString("HH:mm:ss"));
     }
 }

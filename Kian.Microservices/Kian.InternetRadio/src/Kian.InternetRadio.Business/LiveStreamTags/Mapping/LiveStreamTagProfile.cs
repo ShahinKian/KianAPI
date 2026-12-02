@@ -2,20 +2,20 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using AutoMapper;
+using Mapster;
 using Kian.InternetRadio.Business.LiveSteamTags.Models;
 using Kian.InternetRadio.Domain.Entities;
 
 namespace Kian.InternetRadio.Business.LiveSteamTags.Mapping;
 
-public class LiveStreamTagProfile : Profile
+public class LiveStreamTagProfile  : IRegister
 {
-    public LiveStreamTagProfile()
+    public void Register(TypeAdapterConfig config)
     {
-      CreateMap<AddLiveStreamTagViewModel,LiveStream>();
-      CreateMap<LiveStreamInTag,LiveStreamTagViewModel>()
-      .ForMember(x=>x.TagId,m=>m.MapFrom(s=>s.Tag.Id.ToString()))
-      .ForMember(x=>x.TagName,m=>m.MapFrom(s=>s.Tag.Name));
+      config.NewConfig<AddLiveStreamTagViewModel,LiveStream>();
+      config.NewConfig<LiveStreamInTag,LiveStreamTagViewModel>()
+      .Map(x=>x.TagId, s=>s.Tag.Id.ToString())
+      .Map(x=>x.TagName, s=>s.Tag.Name);
     }
 }
 

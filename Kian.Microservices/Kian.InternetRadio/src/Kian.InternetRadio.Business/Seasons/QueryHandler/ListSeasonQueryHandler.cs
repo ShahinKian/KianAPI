@@ -2,8 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using AutoMapper;
-using AutoMapper.QueryableExtensions;
+using MapsterMapper;
+using Mapster;
 using Kian.Core;
 using Kian.Core.Extentions;
 using Kian.InternetRadio.Business.Seasons.Models;
@@ -33,7 +33,7 @@ Result<PagedList<SeasonViewModel>>>
         var query = _seasonService
         .GetAllQueryable()
         .OrderBy(x => x.Id)
-        .ProjectTo<SeasonViewModel>(_mapper.ConfigurationProvider);
+        .ProjectToType<SeasonViewModel>(_mapper.Config);
 
         var resultItems = await query.ToPagedListAsync<SeasonViewModel>(request.pageNumber, request.pageSize, cancellationToken);
 

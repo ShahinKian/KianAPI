@@ -3,8 +3,8 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Threading.Tasks;
-using AutoMapper;
-using AutoMapper.QueryableExtensions;
+using MapsterMapper;
+using Mapster;
 using Kian.Core;
 using Kian.InternetRadio.Business.Companies.Query;
 using Kian.InternetRadio.Business.Companies.Models;
@@ -32,7 +32,7 @@ IRequestHandler<CompanyListQuery, Result<PagedList<CompanyViewModel>>>
      CancellationToken cancellationToken)
     {
         var query = _companyService.GetAllQueryable().OrderByDescending(x=>x.Id)
-        .ProjectTo<CompanyViewModel>(_mapper.ConfigurationProvider);
+        .ProjectToType<CompanyViewModel>(_mapper.Config);
         var pagedQuery = await query.ToPagedListAsync(request.pageNumber, request.pageSize, cancellationToken);
         return Result.Success(pagedQuery);
     }

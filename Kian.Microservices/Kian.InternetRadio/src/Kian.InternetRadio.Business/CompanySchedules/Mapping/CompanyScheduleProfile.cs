@@ -2,16 +2,16 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using AutoMapper;
+using Mapster;
 using Kian.InternetRadio.Business.CompanySchedules.Models;
 using Kian.InternetRadio.Domain.Entities;
 
 namespace Kian.InternetRadio.Business.CompanySchedules.Mapping;
 
-public class CompanyScheduleProfile:Profile
+public class CompanyScheduleProfile : IRegister
 {
-    public CompanyScheduleProfile()
+    public void Register(TypeAdapterConfig config)
     {
-        CreateMap<AddCompanyScheduleViewModel, CompanySchedule>();
+        config.NewConfig<AddCompanyScheduleViewModel, CompanySchedule>();
     }
 }

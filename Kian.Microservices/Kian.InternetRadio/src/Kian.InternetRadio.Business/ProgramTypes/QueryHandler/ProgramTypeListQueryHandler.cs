@@ -2,8 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using AutoMapper;
-using AutoMapper.QueryableExtensions;
+using MapsterMapper;
+using Mapster;
 using Kian.Core;
 using Kian.InternetRadio.Business.ProgramTypes.Models;
 using Kian.InternetRadio.Business.ProgramTypes.Query;
@@ -28,7 +28,7 @@ IRequestHandler<ProgramTypeListQuery, Result<List<ProgramTypeViewModel>>>
     public async Task<Result<List<ProgramTypeViewModel>>> Handle(ProgramTypeListQuery request, CancellationToken cancellationToken)
     {
         var programTypeItems=await _programTypeService.GetAllQueryable()
-        .ProjectTo<ProgramTypeViewModel>(_mapper.ConfigurationProvider)
+        .ProjectToType<ProgramTypeViewModel>(_mapper.Config)
         .ToListAsync(cancellationToken);
         
         return Result.Success(programTypeItems);

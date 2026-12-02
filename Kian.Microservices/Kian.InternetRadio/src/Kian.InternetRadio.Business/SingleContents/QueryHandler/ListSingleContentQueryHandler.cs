@@ -2,8 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using AutoMapper;
-using AutoMapper.QueryableExtensions;
+using MapsterMapper;
+using Mapster;
 using Kian.Core;
 using Kian.Core.Extentions;
 using Kian.InternetRadio.Business.SingleContents.Models;
@@ -33,7 +33,7 @@ Result<PagedList<SingleViewModel>>>
         var query = _singleContentService
         .GetAllQueryable()
         .OrderBy(x => x.Id)
-        .ProjectTo<SingleViewModel>(_mapper.ConfigurationProvider);
+        .ProjectToType<SingleViewModel>(_mapper.Config);
 
         var resultItems = await query.ToPagedListAsync<SingleViewModel>(request.pageNumber, request.pageSize, cancellationToken);
 

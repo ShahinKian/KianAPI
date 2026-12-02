@@ -2,22 +2,22 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using AutoMapper;
+using Mapster;
 using Kian.InternetRadio.Business.MediaFiles.Models;
 using Kian.InternetRadio.Domain.Entities;
 
 namespace Kian.InternetRadio.Business.MediaFiles.Mapping;
 
-public class MediaFileProfile : Profile
+public class MediaFileProfile  : IRegister
 {
-    public MediaFileProfile()
+    public void Register(TypeAdapterConfig config)
     {
-        CreateMap<AddMediaFileViewModel, MediaFile>()
-        .ForMember(x => x.SingleContentId, m => m.Ignore())
-        .ForMember(x => x.EpisodeId, m => m.Ignore());
+        config.NewConfig<AddMediaFileViewModel, MediaFile>()
+        .Ignore(x => x.SingleContentId)
+        .Ignore(x => x.EpisodeId);
 
-        CreateMap<MediaFile, MediaFileViewModel>();
-        CreateMap<EditMediaFileViewModel, MediaFile>();
+        config.NewConfig<MediaFile, MediaFileViewModel>();
+        config.NewConfig<EditMediaFileViewModel, MediaFile>();
     }
    
 }

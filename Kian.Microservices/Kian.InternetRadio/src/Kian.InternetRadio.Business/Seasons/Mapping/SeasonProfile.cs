@@ -2,21 +2,21 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using AutoMapper;
+using Mapster;
 using Kian.InternetRadio.Business.Seasons.Models;
 using Kian.InternetRadio.Domain.Entities;
 
 namespace Kian.InternetRadio.Business.Seasons.Mapping;
 
-public class SeasonProfile : Profile
+public class SeasonProfile  : IRegister
 {
-    public SeasonProfile()
+    public void Register(TypeAdapterConfig config)
     {
-        CreateMap<AddSeasonViewModel, Season>()
-        .ForMember(x => x.SeriesContentId, m => m.Ignore());
+        config.NewConfig<AddSeasonViewModel, Season>()
+        .Ignore(x => x.SeriesContentId);
 
-        CreateMap<Season, SeasonViewModel>();
-        CreateMap<EditSeasonViewModel, Season>();
+        config.NewConfig<Season, SeasonViewModel>();
+        config.NewConfig<EditSeasonViewModel, Season>();
     }
    
 }

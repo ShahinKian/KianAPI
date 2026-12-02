@@ -2,8 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using AutoMapper;
-using AutoMapper.QueryableExtensions;
+using MapsterMapper;
+using Mapster;
 using Azure;
 using Kian.Core;
 using Kian.Core.Extentions;
@@ -35,7 +35,7 @@ IRequestHandler<LiveStreamListQuery, Result<PagedList<LiveStreamViewModel>>>
 
         var resultList= _liveStreamService.GetAllQueryable()
         .OrderBy(x=>x.RealaseDate)
-        .ProjectTo<LiveStreamViewModel>(_mapper.ConfigurationProvider);
+        .ProjectToType<LiveStreamViewModel>(_mapper.Config);
         var pagedQuery = await resultList.ToPagedListAsync(request.pageNumber, request.pageSize, cancellationToken);
 
         return Result.Success(pagedQuery);

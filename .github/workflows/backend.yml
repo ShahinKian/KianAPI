@@ -14,7 +14,22 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - name: Verify Mapster-only source and package declarations
+        run: |
+          if git grep -inE 'AutoMapper|ConfigurationProvider' -- '*.cs' '*.csproj' 'Directory.Packages.props'; then
+            echo "Unexpected legacy mapper reference"
+            exit 1
+          fi
       - run: dotnet restore KianAPI.sln
+      - name: Verify resolved package graph
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          for p in pathlib.Path('.').rglob('project.assets.json'):
+              for package in json.loads(p.read_text()).get('libraries', {}):
+                  if package.split('/')[0].lower().startswith('automapper'):
+                      raise SystemExit(f'Unexpected mapping dependency: {package} in {p}')
+          PY
       - name: Compile baseline (legacy warnings reported)
         run: dotnet build KianAPI.sln --no-restore -c Release -p:TreatWarningsAsErrors=false -p:CodeAnalysisTreatWarningsAsErrors=false
       - run: dotnet test KianAPI.sln --no-build -c Release

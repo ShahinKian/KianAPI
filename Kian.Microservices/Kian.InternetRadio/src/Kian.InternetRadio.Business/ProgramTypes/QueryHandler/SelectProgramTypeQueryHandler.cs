@@ -2,8 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using AutoMapper;
-using AutoMapper.QueryableExtensions;
+using MapsterMapper;
+using Mapster;
 using Kian.Core;
 using Kian.Core.Domain.Dtos;
 using Kian.InternetRadio.Business.ProgramTypes.Query;
@@ -27,7 +27,7 @@ public sealed record SelectProgramTypeQueryHandler : IRequestHandler<SelectProgr
     public async Task<Result<List<SelectListItemModel>>> Handle(SelectProgramTypeQuery request, CancellationToken cancellationToken)
     {
         var selectItems=await _programTypeService.GetAllQueryable()
-        .ProjectTo<SelectListItemModel>(_mapper.ConfigurationProvider)
+        .ProjectToType<SelectListItemModel>(_mapper.Config)
         .ToListAsync(cancellationToken);
         return Result.Success(selectItems);
     }

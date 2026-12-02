@@ -2,8 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using AutoMapper;
-using AutoMapper.QueryableExtensions;
+using MapsterMapper;
+using Mapster;
 using Kian.Core;
 using Kian.Core.Extentions;
 using Kian.InternetRadio.Business.CompanySchedules.Models;
@@ -29,7 +29,7 @@ public class ListCompanyScheduleQueryHandler : IRequestHandler<ListCompanySchedu
         var resultList = _scheduleService.GetAllQueryable()
         .OrderBy(x => x.BroadcastDate)
         .ThenBy(x => x.StartTime)
-        .ProjectTo<CompanyScheduleViewModel>(_mapper.ConfigurationProvider);
+        .ProjectToType<CompanyScheduleViewModel>(_mapper.Config);
 
         var pagedQuery = await resultList.ToPagedListAsync(request.searchModel.PageNumber, request.searchModel.PageSize, cancellationToken);
 

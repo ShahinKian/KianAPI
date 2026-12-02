@@ -2,17 +2,17 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using AutoMapper;
+using Mapster;
 using Kian.InternetRadio.Business.Advertisements.Models;
 using Kian.InternetRadio.Domain.Entities;
 
 namespace Kian.InternetRadio.Business.Advertisements.Mapping;
 
-public class AdvertisementProfile : Profile
+public class AdvertisementProfile  : IRegister
 {
-    public AdvertisementProfile()
+    public void Register(TypeAdapterConfig config)
     {
-        CreateMap<AddAdvertisementViewModel, Advertisement>();
+        config.NewConfig<AddAdvertisementViewModel, Advertisement>();
     }
 
 

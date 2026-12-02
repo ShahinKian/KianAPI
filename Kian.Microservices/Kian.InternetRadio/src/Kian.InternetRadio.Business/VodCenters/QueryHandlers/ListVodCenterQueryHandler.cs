@@ -2,8 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using AutoMapper;
-using AutoMapper.QueryableExtensions;
+using MapsterMapper;
+using Mapster;
 using Kian.Core;
 using Kian.Core.Extentions;
 using Kian.InternetRadio.Business.VodCenters.Models;
@@ -28,7 +28,7 @@ public class ListVodCenterQueryHandler : IRequestHandler<ListVodCenterQuery, Res
     {
         var query=_vodCenterService.GetAllQueryable()
         .OrderByDescending(x=>x.Id)
-        .ProjectTo<VodCenterViewModel>(_mapper.ConfigurationProvider);
+        .ProjectToType<VodCenterViewModel>(_mapper.Config);
         var pagedQuery = await query.ToPagedListAsync(request.pageNumber, request.pageSize, cancellationToken);
         return Result.Success(pagedQuery);
     }

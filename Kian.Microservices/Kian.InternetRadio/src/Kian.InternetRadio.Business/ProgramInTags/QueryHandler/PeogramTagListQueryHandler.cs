@@ -2,8 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using AutoMapper;
-using AutoMapper.QueryableExtensions;
+using MapsterMapper;
+using Mapster;
 using Kian.Core;
 using Kian.InternetRadio.Business.ProgramInTags.Models;
 using Kian.InternetRadio.Business.ProgramInTags.Query;
@@ -35,7 +35,7 @@ IRequestHandler<ProgramTagListQuery, Result<List<ProgramTagViewModel>>>
         .Where(x=>x.ProgramId==programId).AsQueryable();
 
         var resultProgramTag=await programTagItems
-        .ProjectTo<ProgramTagViewModel>(_mapper.ConfigurationProvider)
+        .ProjectToType<ProgramTagViewModel>(_mapper.Config)
         .ToListAsync(cancellationToken);
 
         return Result.Success(resultProgramTag);

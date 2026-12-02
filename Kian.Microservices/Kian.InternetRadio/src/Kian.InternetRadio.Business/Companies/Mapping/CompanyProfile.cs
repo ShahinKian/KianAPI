@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using AutoMapper;
+using Mapster;
 using DNTPersianUtils.Core;
 using Kian.Core.Domain.Dtos;
 using Kian.InternetRadio.Business.Companies.Models;
@@ -10,16 +10,16 @@ using Kian.InternetRadio.Domain.Entities;
 
 namespace Kian.InternetRadio.Business.Companies.Mapping;
 
-public class CompanyProfile : Profile
+public class CompanyProfile  : IRegister
 {
-    public CompanyProfile()
+    public void Register(TypeAdapterConfig config)
     {
-        CreateMap<AddCompanyViewModel,Company>();
-        CreateMap<EditCompanyViewModel,Company>();
-        CreateMap<Company,CompanyViewModel>()
-        .ForMember(x=>x.DeletedOnUtc,m=>m.MapFrom(s=>s.DeletedOnUtc.ToShortPersianDateString(DateTimeOffsetPart.IranLocalDateTime)));
-        CreateMap<Company,SelectListItemModel>()
-        .ForMember(x=>x.Value,m=>m.MapFrom(s=>s.PublicId))
-        .ForMember(x=>x.Label,m=>m.MapFrom(s=>s.Name));
+        config.NewConfig<AddCompanyViewModel,Company>();
+        config.NewConfig<EditCompanyViewModel,Company>();
+        config.NewConfig<Company,CompanyViewModel>()
+        .Map(x=>x.DeletedOnUtc, s=>s.DeletedOnUtc.ToShortPersianDateString(DateTimeOffsetPart.IranLocalDateTime));
+        config.NewConfig<Company,SelectListItemModel>()
+        .Map(x=>x.Value, s=>s.PublicId)
+        .Map(x=>x.Label, s=>s.Name);
     }
 }

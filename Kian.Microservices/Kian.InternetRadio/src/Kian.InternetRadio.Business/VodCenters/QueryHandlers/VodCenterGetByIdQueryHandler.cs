@@ -2,8 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using AutoMapper;
-using AutoMapper.QueryableExtensions;
+using MapsterMapper;
+using Mapster;
 using Kian.Core;
 using Kian.InternetRadio.Business.VodCenters.Models;
 using Kian.InternetRadio.Business.VodCenters.Query;
@@ -32,7 +32,7 @@ IRequestHandler<VodCenterGetByIdQuery, Result<VodCenterViewModel>>
 
         var resultQuery = await _vodCenterService.GetAllQueryable()
         .Include(x => x.Company)
-        .ProjectTo<VodCenterViewModel>(_mapper.ConfigurationProvider)
+        .ProjectToType<VodCenterViewModel>(_mapper.Config)
         .FirstOrDefaultAsync(x => x.PublicId == request.id);
         return Result.Success(resultQuery);
     }

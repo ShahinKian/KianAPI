@@ -2,33 +2,33 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using AutoMapper;
+using Mapster;
 using Kian.Core.Domain.Dtos;
 using Kian.InternetRadio.Business.Programs.Models;
 using Kian.InternetRadio.Domain.Entities;
 
 namespace Kian.InternetRadio.Business.Programs.Mapping;
 
-public class ProgramProfile : Profile
+public class ProgramProfile  : IRegister
 {
-    public ProgramProfile()
+    public void Register(TypeAdapterConfig config)
     {
-        CreateMap<AddProgramViewModel, Program>()
-        .ForMember(x => x.Duration, m => m.MapFrom(s => TimeSpan.FromMinutes(s.Duration)))
-        .ForMember(x => x.ProgramTypeId, m => m.Ignore());
+        config.NewConfig<AddProgramViewModel, Program>()
+        .Map(x => x.Duration, s => TimeSpan.FromMinutes(s.Duration))
+        .Ignore(x => x.ProgramTypeId);
 
-        CreateMap<EditProgramViewModel, Program>()
-        .ForMember(x=>x.Duration,m=>m.MapFrom(s=>TimeSpan.FromMinutes(s.Duration)));
+        config.NewConfig<EditProgramViewModel, Program>()
+        .Map(x=>x.Duration, s=>TimeSpan.FromMinutes(s.Duration));
 
-        CreateMap<Program, ProgramViewModel>()
-        .ForMember(x => x.Duration, m => m.MapFrom(s => s.Duration.TotalMinutes))
-        .ForMember(x => x.RadioName, m => m.MapFrom(s => s.Company.Name))
-        .ForMember(x => x.RadioId, m => m.MapFrom(s => s.Company.PublicId))
-        .ForMember(x=>x.ProgramTypeId,m=>m.MapFrom(s=>s.ProgramType.PublicId))
-        .ForMember(x=>x.ProgramTypeName,m=>m.MapFrom(s=>s.ProgramType.Name));
-        CreateMap<Program,SelectListItemModel>()
-        .ForMember(x=>x.Value,m=>m.MapFrom(s=>s.PublicId))
-        .ForMember(x=>x.Label,m=>m.MapFrom(s=>s.Title));
+        config.NewConfig<Program, ProgramViewModel>()
+        .Map(x => x.Duration, s => s.Duration.TotalMinutes)
+        .Map(x => x.RadioName, s => s.Company.Name)
+        .Map(x => x.RadioId, s => s.Company.PublicId)
+        .Map(x=>x.ProgramTypeId, s=>s.ProgramType.PublicId)
+        .Map(x=>x.ProgramTypeName, s=>s.ProgramType.Name);
+        config.NewConfig<Program,SelectListItemModel>()
+        .Map(x=>x.Value, s=>s.PublicId)
+        .Map(x=>x.Label, s=>s.Title);
     }
 
 }

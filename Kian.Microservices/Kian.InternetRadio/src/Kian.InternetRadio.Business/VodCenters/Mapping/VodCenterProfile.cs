@@ -2,30 +2,30 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using AutoMapper;
+using Mapster;
 using Kian.InternetRadio.Business.VodCenters.Models;
 using Kian.InternetRadio.Domain.Entities;
 using Microsoft.AspNetCore.Mvc.Rendering;
 
 namespace Kian.InternetRadio.Business.VodCenters.Mapping;
 
-public class VodCenterProfile : Profile
+public class VodCenterProfile  : IRegister
 {
-    public VodCenterProfile()
+    public void Register(TypeAdapterConfig config)
     {
-        CreateMap<AddVodCenterViewModel, VodCenter>()
-        .ForMember(x => x.CompanyId, m => m.Ignore());
+        config.NewConfig<AddVodCenterViewModel, VodCenter>()
+        .Ignore(x => x.CompanyId);
 
-        CreateMap<VodCenter, VodCenterViewModel>()
-        .ForMember(x => x.CompanyId, m => m.MapFrom(s => s.Company.PublicId))
-        .ForMember(x=>x.CompanyName,m=>m.MapFrom(s=>s.Company.Name));
+        config.NewConfig<VodCenter, VodCenterViewModel>()
+        .Map(x => x.CompanyId, s => s.Company.PublicId)
+        .Map(x=>x.CompanyName, s=>s.Company.Name);
          
-        CreateMap<EditVodCenterViewModel, VodCenter>()
-        .ForMember(x => x.CompanyId, m => m.Ignore());
+        config.NewConfig<EditVodCenterViewModel, VodCenter>()
+        .Ignore(x => x.CompanyId);
 
 
-        CreateMap<VodCenter, SelectListItem>()
-        .ForMember(x => x.Value, m => m.MapFrom(s => s.PublicId))
-        .ForMember(x => x.Text, m => m.MapFrom(s => s.Name));
+        config.NewConfig<VodCenter, SelectListItem>()
+        .Map(x => x.Value, s => s.PublicId)
+        .Map(x => x.Text, s => s.Name);
     }
 }

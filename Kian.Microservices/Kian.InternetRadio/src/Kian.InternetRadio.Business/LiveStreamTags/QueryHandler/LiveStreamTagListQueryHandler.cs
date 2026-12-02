@@ -2,8 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using AutoMapper;
-using AutoMapper.QueryableExtensions;
+using MapsterMapper;
+using Mapster;
 using Kian.Core;
 using Kian.InternetRadio.Business.LiveSteamTags.Commands;
 using Kian.InternetRadio.Business.LiveSteamTags.Models;
@@ -39,7 +39,7 @@ IRequestHandler<LiveStreamTagListQuery, Result<List<LiveStreamTagViewModel>>>
         .Where(x=>x.LiveStreamId==findLiveStreamId).AsQueryable();
 
         var resultProgramTag=await programTagItems
-        .ProjectTo<LiveStreamTagViewModel>(_mapper.ConfigurationProvider)
+        .ProjectToType<LiveStreamTagViewModel>(_mapper.Config)
         .ToListAsync(cancellationToken);
 
         return Result.Success(resultProgramTag);
