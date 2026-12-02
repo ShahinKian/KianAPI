@@ -1,0 +1,7 @@
+<Project>
+  <!-- All existing projects target net9.0 in their project files.
+       Override centrally during the migration; remove after project files are normalized. -->
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net9.0'">
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+</Project>
