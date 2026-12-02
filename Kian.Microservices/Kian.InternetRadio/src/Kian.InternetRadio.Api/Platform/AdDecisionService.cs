@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Kian.InternetRadio.Api.Platform;
 
-public sealed record AdRequest(Guid SessionId, string BreakKey, string Placement, Guid? ContentId, string MediaKind);
+public sealed record AdRequest(Guid SessionId, string BreakKey, string Placement, Guid? ContentId, string MediaKind, int ContentDurationSeconds = 0);
 public sealed record AdChoice(Guid DeliveryId, Guid CreativeId, int DurationSeconds, DateTimeOffset ExpiresUtc);
 
 public sealed class AdDecisionService(AdvertisingDbContext db)
@@ -22,10 +22,24 @@ public sealed class AdDecisionService(AdvertisingDbContext db)
         }
         var policy = await db.AdvertisingPolicyRows.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant && x.CenterId == center, ct);
         if (policy is null || !policy.Enabled || policy.Mode == "AdFree") return null;
+        if (request.Placement == "Mid" && (request.ContentDurationSeconds < policy.MinContentSeconds ||
+            !request.BreakKey.StartsWith("mid-", StringComparison.Ordinal) ||
+            !int.TryParse(request.BreakKey.AsSpan(4), out var offset) || offset <= 0 ||
+            offset >= request.ContentDurationSeconds || policy.MidRollSeconds <= 0 || offset % policy.MidRollSeconds != 0)) return null;
         if (request.Placement == "Pre" && !policy.PreRoll || request.Placement == "Mid" && policy.MidRollSeconds <= 0 ||
             request.Placement == "Post" && !policy.PostRoll) return null;
         var categories = await db.ContextCategoryRows.Where(x => x.TenantId == tenant && x.CenterId == center &&
             (x.ContentId == null || x.ContentId == request.ContentId)).Select(x => x.CategoryId).Distinct().ToListAsync(ct);
+        // Expand mapped child categories to their active ancestors.
+        var seen = categories.ToHashSet();
+        for (var depth = 0; depth < 32; depth++)
+        {
+            var parents = await db.AdCategoryRows.Where(x => x.Active && categories.Contains(x.Id) && x.ParentId != null)
+                .Select(x => x.ParentId!.Value).Distinct().ToListAsync(ct);
+            var added = parents.Where(seen.Add).ToList();
+            if (added.Count == 0) break;
+            categories.AddRange(added);
+        }
         var exclusive = await db.AdExclusivityRows.AsNoTracking().Where(x => x.TenantId == tenant &&
             (x.CenterId == null || x.CenterId == center) && (x.CategoryId == null || categories.Contains(x.CategoryId.Value)) &&
             (x.Placement == "Any" || x.Placement == request.Placement) && x.StartUtc <= now && x.EndUtc > now)
@@ -54,7 +68,8 @@ public sealed class AdDecisionService(AdvertisingDbContext db)
         var eligible = candidates.Where(x => policy.Mode != "PlatformExclusive" || x.Campaign.OwnerTenantId == null)
             .Where(x => policy.Mode != "TenantExclusive" || x.Campaign.OwnerTenantId == tenant)
             .OrderByDescending(x => (x.Campaign.OwnerTenantId == null) == platformFirst)
-            .ThenByDescending(x => x.Campaign.Priority);
+            .ThenByDescending(x => x.Campaign.Priority)
+            .ThenBy(x => -Math.Log((System.Security.Cryptography.RandomNumberGenerator.GetInt32(1, int.MaxValue) / (double)int.MaxValue)) / x.Campaign.Weight);
         foreach (var item in eligible)
         {
             var campaign = item.Campaign;

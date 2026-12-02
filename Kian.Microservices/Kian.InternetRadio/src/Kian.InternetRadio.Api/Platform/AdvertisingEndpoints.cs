@@ -29,6 +29,10 @@ public static class AdvertisingEndpoints
         root.MapPost("/categories", CreateCategory).RequireAuthorization("PlatformAdmin");
         root.MapPost("/centers/{center:guid}/categories", MapCategory).RequireAuthorization("PlatformAdmin");
         root.MapPost("/exclusivity", CreateExclusivity).RequireAuthorization("PlatformAdmin");
+        root.MapPost("/contracts", CreateContract).RequireAuthorization("PlatformAdmin");
+        root.MapPost("/production-orders", CreateProductionOrder);
+        root.MapGet("/campaigns/{campaign:guid}/statistics", Statistics);
+        root.MapGet("/centers/{center:guid}/break-plan", BreakPlan);
     }
 
     private static Task<bool> CenterAllowed(TenantAccess access, ClaimsPrincipal user, Guid tenant, Guid center, CancellationToken ct) =>
@@ -71,13 +75,22 @@ public static class AdvertisingEndpoints
         AdDecisionService decision, ClaimsPrincipal user, CancellationToken ct)
     {
         if (request.SessionId == Guid.Empty || string.IsNullOrWhiteSpace(request.BreakKey) || request.BreakKey.Length > 100 ||
-            !ValidPlacement(request.Placement) || request.MediaKind is not ("Audio" or "Video" or "Image")) return Results.BadRequest();
+            !ValidPlacement(request.Placement) || request.Placement == "Live" || request.MediaKind is not ("Audio" or "Video" or "Image")) return Results.BadRequest();
         var centers = access.Centers(user, tenant).Where(x => x.PublicId == center);
         if (!await centers.AnyAsync(ct)) return Results.NotFound();
         if (request.ContentId is Guid content &&
             !await radio.SingleContents.AnyAsync(x => x.PublicId == content && x.IsActive && centers.Any(c => c.Id == x.VodCenterId), ct) &&
             !await radio.SeriesContents.AnyAsync(x => x.PublicId == content && x.IsActive && centers.Any(c => c.Id == x.VodCenterId), ct))
             return Results.NotFound();
+        // Mid-roll requests must refer to an actual playable single content item.
+        // The player clock is not trusted as proof of playback or billing.
+        if (request.Placement == "Mid")
+        {
+            var duration = await radio.SingleContents.Where(x => x.PublicId == request.ContentId && x.IsActive &&
+                centers.Any(c => c.Id == x.VodCenterId)).Select(x => (TimeSpan?)x.Duration).SingleOrDefaultAsync(ct);
+            if (duration is null) return Results.BadRequest("Mid-roll requires a playable item.");
+            request = request with { ContentDurationSeconds = (int)duration.Value.TotalSeconds };
+        }
         var result = await decision.SelectAsync(tenant, center, UserId(user), request, ct);
         return result is null ? Results.NoContent() : Results.Ok(result);
     }
@@ -203,6 +216,64 @@ public static class AdvertisingEndpoints
             centers.Any(c => c.Id == x.VodCenterId), ct)) return Results.NotFound();
         input.Id = Guid.NewGuid(); input.TenantId = tenant; input.CenterId = center;
         db.ContextCategoryRows.Add(input); await db.SaveChangesAsync(ct); return Results.Ok(new { input.Id });
+    }
+
+    private static async Task<IResult> BreakPlan(Guid tenant, Guid center, Guid contentId, AdvertisingDbContext db,
+        RadioDbContext radio, TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
+    {
+        var centers = access.Centers(user, tenant).Where(x => x.PublicId == center);
+        var item = await radio.SingleContents.AsNoTracking().Where(x => x.PublicId == contentId && x.IsActive &&
+            centers.Any(c => c.Id == x.VodCenterId)).Select(x => new { x.Duration }).SingleOrDefaultAsync(ct);
+        if (item is null) return Results.NotFound();
+        var p = await db.AdvertisingPolicyRows.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant && x.CenterId == center, ct);
+        if (p is null || !p.Enabled || p.Mode == "AdFree") return Results.Ok(Array.Empty<object>());
+        var result = new List<object>();
+        var seconds = (int)item.Duration.TotalSeconds;
+        if (p.PreRoll) result.Add(new { positionSeconds = 0, placement = "Pre", breakKey = "pre" });
+        if (p.MidRollSeconds > 0 && seconds >= p.MinContentSeconds)
+            for (var i = p.MidRollSeconds; i < seconds && result.Count < 1000; i += p.MidRollSeconds)
+                result.Add(new { positionSeconds = i, placement = "Mid", breakKey = $"mid-{i}" });
+        if (p.PostRoll) result.Add(new { positionSeconds = seconds, placement = "Post", breakKey = "post" });
+        return Results.Ok(result);
+    }
+
+    private static async Task<IResult> CreateContract(Guid tenant, AdContract input, AdvertisingDbContext db,
+        TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
+    {
+        if (!await Owner(access, user, tenant, ct) || !await CampaignAllowed(db, user, tenant, input.CampaignId, ct))
+            return Results.NotFound();
+        if (input.EndUtc <= input.StartUtc || input.PlatformRevenuePercent is < 0 or > 100 || input.ContractValue < 0 ||
+            input.Currency is null || input.Currency.Length != 3) return Results.BadRequest();
+        if (!await db.AdCampaignRows.AnyAsync(x => x.Id == input.CampaignId && x.AdvertiserId == input.AdvertiserId, ct))
+            return Results.NotFound();
+        input.Id = Guid.NewGuid(); input.TenantId = tenant; input.Status = "Draft";
+        db.AdContractRows.Add(input); await db.SaveChangesAsync(ct); return Results.Ok(new { input.Id });
+    }
+
+    private static async Task<IResult> CreateProductionOrder(Guid tenant, AdProductionOrder input, AdvertisingDbContext db,
+        TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
+    {
+        if (!await Owner(access, user, tenant, ct)) return Results.NotFound();
+        if (string.IsNullOrWhiteSpace(input.Brief) || input.Brief.Length > 4000) return Results.BadRequest();
+        if (!await db.AdvertiserRows.AnyAsync(x => x.Id == input.AdvertiserId &&
+            (x.OwnerTenantId == tenant || (user.IsInRole("Admin") && x.OwnerTenantId == null)), ct)) return Results.NotFound();
+        input.Id = Guid.NewGuid(); input.TenantId = tenant; input.CreatedUtc = DateTimeOffset.UtcNow; input.Status = "Requested";
+        db.AdProductionOrderRows.Add(input); await db.SaveChangesAsync(ct); return Results.Ok(new { input.Id });
+    }
+
+    private static async Task<IResult> Statistics(Guid tenant, Guid campaign, AdvertisingDbContext db, TenantAccess access,
+        ClaimsPrincipal user, CancellationToken ct, DateTimeOffset? from = null, DateTimeOffset? to = null)
+    {
+        if (!await Owner(access, user, tenant, ct) || !await CampaignAllowed(db, user, tenant, campaign, ct))
+            return Results.NotFound();
+        var end = to ?? DateTimeOffset.UtcNow;
+        var start = from ?? end.AddDays(-30);
+        if (end <= start || end - start > TimeSpan.FromDays(366)) return Results.BadRequest();
+        var deliveries = db.AdDeliveryRows.Where(x => x.TenantId == tenant && x.CampaignId == campaign &&
+            x.CreatedUtc >= start && x.CreatedUtc < end);
+        var events = await db.AdPlaybackEventRows.Where(x => deliveries.Any(d => d.Id == x.DeliveryId))
+            .GroupBy(x => x.EventType).Select(g => new { type = g.Key, count = g.LongCount() }).ToListAsync(ct);
+        return Results.Ok(new { issued = await deliveries.LongCountAsync(ct), events, billable = false });
     }
 
     private static async Task<IResult> CreateExclusivity(Guid tenant, AdExclusivity input, AdvertisingDbContext db,
