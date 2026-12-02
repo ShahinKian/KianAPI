@@ -36,7 +36,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                     }
                     catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
                     {
-                        logger.LogError(ex, "Media validation failed");
+                        logger.LogError("Media validation failed: {ErrorType}", ex.GetType().Name);
                         await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
                         await channel.BasicNackAsync(delivery.DeliveryTag, false, requeue: true, cancellationToken: stoppingToken);
                     }
@@ -64,16 +64,23 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
         if (row is null || row.Status != "Uploaded") return;
         var key = $"tenants/{row.TenantId:D}/assets/{row.Id:D}/original";
         if (!string.Equals(row.StorageKey, key, StringComparison.Ordinal)) throw new InvalidDataException("Invalid storage key.");
-        var file = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        var workDir = Path.GetFullPath(config["MediaWorker:InputDirectory"] ?? Path.GetTempPath());
+        Directory.CreateDirectory(workDir);
+        var available = new DriveInfo(Path.GetPathRoot(workDir)!).AvailableFreeSpace;
+        if (row.SizeBytes <= 0 || available < row.SizeBytes + 1024L * 1024 * 1024)
+            throw new IOException("Insufficient media workspace.");
+        var file = Path.Combine(workDir, Guid.NewGuid().ToString("N"));
         try
         {
-            using var response = await storage.GetObjectAsync(new GetObjectRequest { BucketName = options.Bucket, Key = key }, ct);
+            using var downloadTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            downloadTimeout.CancelAfter(TimeSpan.FromMinutes(Math.Clamp(config.GetValue("MediaWorker:DownloadTimeoutMinutes",60),5,240)));
+            using var response = await storage.GetObjectAsync(new GetObjectRequest { BucketName = options.Bucket, Key = key }, downloadTimeout.Token);
             if (response.ContentLength != row.SizeBytes || response.ContentLength > 20L * 1024 * 1024 * 1024)
             {
                 row.Status = "Rejected"; await db.SaveChangesAsync(ct); return;
             }
             await using (var output = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                await response.ResponseStream.CopyToAsync(output, ct);
+                await response.ResponseStream.CopyToAsync(output, downloadTimeout.Token);
             var info = new ProcessStartInfo("ffprobe")
             {
                 UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
