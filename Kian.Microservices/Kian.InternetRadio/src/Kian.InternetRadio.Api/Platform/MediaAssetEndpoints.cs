@@ -27,12 +27,13 @@ public static class MediaAssetEndpoints
         if (file.Length <= 0 || file.Length > 20 * 1024 * 1024 || !AllowedTypes.Contains(file.ContentType) ||
             string.IsNullOrWhiteSpace(file.FileName)) return Results.BadRequest();
         var name = Path.GetFileName(file.FileName);
+        var mediaType = file.ContentType.ToLowerInvariant();
         if (name.Length > 255) return Results.BadRequest();
         var row = new MediaAsset { TenantId = tenant, ContentId = content, Name = name,
-            SizeBytes = file.Length, ContentType = file.ContentType, CreatedUtc = DateTimeOffset.UtcNow };
+            SizeBytes = file.Length, ContentType = mediaType, CreatedUtc = DateTimeOffset.UtcNow };
         db.Assets.Add(row); await db.SaveChangesAsync(ct);
         await using var stream = file.OpenReadStream();
-        row.StorageKey = await storage.UploadAsync(tenant, row.Id, stream, file.ContentType, ct);
+        row.StorageKey = await storage.UploadAsync(tenant, row.Id, stream, mediaType, ct);
         // Upload is not publication. A trusted media processor must validate and mark Ready.
         row.Status = "Uploaded";
         var now = DateTimeOffset.UtcNow;

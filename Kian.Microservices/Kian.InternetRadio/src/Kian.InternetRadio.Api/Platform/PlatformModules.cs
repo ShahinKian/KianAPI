@@ -25,7 +25,10 @@ public static class PlatformModules
         if (app.Services.GetService<Kian.InternetRadio.Api.Platform.Infrastructure.IPrivateMediaStore>() != null &&
             !string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Media")) &&
             !string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Library")))
+        {
             MediaAssetEndpoints.Map(app);
+            HlsEndpoints.Map(app);
+        }
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Library")))
             LibraryEndpoints.Map(app);
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Advertising")))
