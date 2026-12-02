@@ -4,7 +4,6 @@ using Kian.Core;
 using Kian.Core.Extentions;
 using Kian.InternetRadio.Api;
 using Kian.InternetRadio.Business;
-using Microsoft.OpenApi.Models;
 using Kian.InternetRadio.Api.Tenancy;
 using Microsoft.AspNetCore.RateLimiting;
 using System.Threading.RateLimiting;
