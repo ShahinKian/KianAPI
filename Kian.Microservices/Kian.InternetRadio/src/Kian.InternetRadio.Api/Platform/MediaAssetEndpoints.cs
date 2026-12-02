@@ -44,15 +44,20 @@ public static class MediaAssetEndpoints
     }
 
     private static async Task<IResult> ReadUrl(Guid tenant, Guid asset, MediaAssetDbContext db,
-        LibraryDbContext library, IPrivateMediaStore storage, TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
+        LibraryDbContext library, IPrivateMediaStore storage, TenantAccess access, ClaimsPrincipal user, CancellationToken ct, Guid sessionId)
     {
         if (!await access.Companies(user).AnyAsync(x => x.PublicId == tenant, ct)) return Results.NotFound();
         var row = await db.Assets.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant && x.Id == asset && x.Status == "Ready", ct);
-        if (row is null) return Results.NotFound();
+        if (row is null || !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var uid)) return Results.NotFound();
+        var session = await library.PlaybackSessions.AsNoTracking().SingleOrDefaultAsync(x => x.Id == sessionId &&
+            x.TenantId == tenant && x.UserId == uid && x.ContentId == row.ContentId && x.EndedUtc == null &&
+            x.ExpiresUtc > DateTimeOffset.UtcNow, ct);
+        if (session is null) return Results.NotFound();
         var centers = await access.Centers(user, tenant).Select(x => x.PublicId).ToListAsync(ct);
+        if (!centers.Contains(session.CenterId)) return Results.NotFound();
         var now = DateTimeOffset.UtcNow;
         if (!await library.Contents.AnyAsync(x => x.TenantId == tenant && x.Id == row.ContentId && x.Status == "Published" &&
-            library.Publications.Any(p => p.TenantId == tenant && p.ContentId == x.Id && centers.Contains(p.CenterId) &&
+            library.Publications.Any(p => p.TenantId == tenant && p.ContentId == x.Id && p.CenterId == session.CenterId &&
             p.Enabled && p.StartUtc <= now && (p.EndUtc == null || p.EndUtc > now)), ct)) return Results.NotFound();
         return Results.Ok(new { url = storage.CreateReadUrl(tenant, asset, TimeSpan.FromMinutes(2)), expiresInSeconds = 120 });
     }

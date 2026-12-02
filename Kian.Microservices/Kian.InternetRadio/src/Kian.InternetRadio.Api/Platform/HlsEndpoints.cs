@@ -23,15 +23,20 @@ public static partial class HlsEndpoints
 
     private static async Task<IResult> Manifest(Guid tenant, Guid asset, MediaAssetDbContext db,
         LibraryDbContext library, TenantAccess access, ClaimsPrincipal user, IAmazonS3 storage,
-        PrivateMediaOptions options, HttpContext http, CancellationToken ct)
+        PrivateMediaOptions options, HttpContext http, CancellationToken ct, Guid sessionId)
     {
         var row = await db.Assets.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant &&
             x.Id == asset && x.Status == "Ready", ct);
-        if (row is null) return Results.NotFound();
+        if (row is null || !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var uid)) return Results.NotFound();
+        var session = await library.PlaybackSessions.AsNoTracking().SingleOrDefaultAsync(x => x.Id == sessionId &&
+            x.TenantId == tenant && x.UserId == uid && x.ContentId == row.ContentId && x.EndedUtc == null &&
+            x.ExpiresUtc > DateTimeOffset.UtcNow, ct);
+        if (session is null) return Results.NotFound();
         var centers = await access.Centers(user, tenant).Select(x => x.PublicId).ToListAsync(ct);
+        if (!centers.Contains(session.CenterId)) return Results.NotFound();
         var now = DateTimeOffset.UtcNow;
         if (!await library.Contents.AnyAsync(x => x.TenantId == tenant && x.Id == row.ContentId && x.Status == "Published" &&
-            library.Publications.Any(p => p.TenantId == tenant && p.ContentId == x.Id && centers.Contains(p.CenterId) &&
+            library.Publications.Any(p => p.TenantId == tenant && p.ContentId == x.Id && p.CenterId == session.CenterId &&
             p.Enabled && p.StartUtc <= now && (p.EndUtc == null || p.EndUtc > now)), ct)) return Results.NotFound();
         var variant = await db.Variants.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant &&
             x.AssetId == asset && x.Format == "HLS", ct);

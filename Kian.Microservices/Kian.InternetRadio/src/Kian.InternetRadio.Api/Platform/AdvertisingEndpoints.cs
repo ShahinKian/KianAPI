@@ -46,7 +46,7 @@ public static class AdvertisingEndpoints
         if (!await CenterAllowed(access, user, tenant, center, ct)) return Results.NotFound();
         if (input.Mode is not ("PlatformExclusive" or "TenantExclusive" or "Shared" or "PlatformPriority" or "TenantPriority" or "AdFree") ||
             input.PlatformShare is < 0 or > 100 || input.MidRollSeconds is < 0 or > 86400 ||
-            input.MinContentSeconds < 0 || input.MaxAdsPerBreak is < 1 or > 5 || input.MaxAdSeconds is < 1 or > 300 ||
+            input.MinContentSeconds < 0 || input.MaxAdsPerBreak != 1 || input.MaxAdSeconds is < 1 or > 300 ||
             input.FrequencyCap is < 0 or > 10000) return Results.BadRequest();
         if (input.MidRollSeconds is > 0 and < 60) return Results.BadRequest();
         var old = await db.AdvertisingPolicyRows.SingleOrDefaultAsync(x => x.TenantId == tenant && x.CenterId == center, ct);
@@ -225,16 +225,22 @@ public static class AdvertisingEndpoints
     }
 
     private static async Task<IResult> BreakPlan(Guid tenant, Guid center, Guid contentId, AdvertisingDbContext db,
-        RadioDbContext radio, TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
+        RadioDbContext radio, TenantAccess access, ClaimsPrincipal user, HttpContext http, CancellationToken ct)
     {
         var centers = access.Centers(user, tenant).Where(x => x.PublicId == center);
-        var item = await radio.SingleContents.AsNoTracking().Where(x => x.PublicId == contentId && x.IsActive &&
-            centers.Any(c => c.Id == x.VodCenterId)).Select(x => new { x.Duration }).SingleOrDefaultAsync(ct);
-        if (item is null) return Results.NotFound();
+        if (!await centers.AnyAsync(ct)) return Results.NotFound();
+        var library = http.RequestServices.GetService<LibraryDbContext>();
+        if (library is null) return Results.StatusCode(503);
+        var now = DateTimeOffset.UtcNow;
+        var item = await library.Contents.AsNoTracking().Where(x => x.TenantId == tenant && x.Id == contentId &&
+            x.Status == "Published" && library.Publications.Any(p => p.TenantId == tenant && p.CenterId == center &&
+                p.ContentId == x.Id && p.Enabled && p.StartUtc <= now && (p.EndUtc == null || p.EndUtc > now)))
+            .Select(x => new { x.DurationMilliseconds }).SingleOrDefaultAsync(ct);
+        if (item?.DurationMilliseconds is not (> 0 and <= 86400000)) return Results.NotFound();
         var p = await db.AdvertisingPolicyRows.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant && x.CenterId == center, ct);
         if (p is null || !p.Enabled || p.Mode == "AdFree") return Results.Ok(Array.Empty<object>());
         var result = new List<object>();
-        var seconds = (int)item.Duration.TotalSeconds;
+        var seconds = (int)Math.Ceiling(item.DurationMilliseconds.Value / 1000d);
         if (p.PreRoll) result.Add(new { positionSeconds = 0, placement = "Pre", breakKey = "pre" });
         if (p.MidRollSeconds > 0 && seconds >= p.MinContentSeconds)
             for (var i = p.MidRollSeconds; i < seconds && result.Count < 1000; i += p.MidRollSeconds)
