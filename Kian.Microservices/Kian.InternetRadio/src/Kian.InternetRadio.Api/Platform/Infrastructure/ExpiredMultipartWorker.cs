@@ -39,10 +39,27 @@ public sealed class ExpiredMultipartWorker(IServiceScopeFactory scopes, Multipar
                 var asset = await db.Assets.SingleOrDefaultAsync(x => x.TenantId == upload.TenantId &&
                     x.Id == upload.AssetId && x.Status == "Pending", token);
                 if (asset is null) continue;
-                // Preserve completed objects for recovery rather than deleting potentially valid media.
-                if (await store.ObjectSizeAsync(upload.TenantId, upload.AssetId, token) is not null)
+                var actualSize = await store.ObjectSizeAsync(upload.TenantId, upload.AssetId, token);
+                if (actualSize.HasValue)
                 {
-                    logger.LogWarning("Expired upload has a completed object: {AssetId}", upload.AssetId);
+                    if (actualSize.Value != asset.SizeBytes || asset.StorageKey != MultipartMediaStore.Key(asset.TenantId,asset.Id))
+                    {
+                        asset.Status = "Rejected";
+                        asset.ProcessingError = "RecoveredObjectMismatch";
+                    }
+                    else
+                    {
+                        asset.Status = "Uploaded";
+                        var now = DateTimeOffset.UtcNow;
+                        db.Outbox.Add(new MediaOutbox
+                        {
+                            TenantId = asset.TenantId, Type = "media.uploaded", CreatedUtc = now, NextAttemptUtc = now,
+                            Payload = System.Text.Json.JsonSerializer.Serialize(new { assetId = asset.Id, contentId = asset.ContentId })
+                        });
+                    }
+                    db.MultipartUploads.Remove(upload);
+                    await db.SaveChangesAsync(token);
+                    await tx.CommitAsync(token);
                     continue;
                 }
                 try { await store.AbortAsync(upload.TenantId, upload.AssetId, upload.UploadId, token); }
