@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using Mapster;
+using MapsterMapper;
 using FluentValidation;
 using FluentValidation.AspNetCore;
 using Kian.Authorization.Business.Services;
@@ -32,8 +34,11 @@ public static class BusinessStartup
         //// After: Enabling client validation only:
         services.AddFluentValidationClientsideAdapters();
         services.AddValidatorsFromAssembly(typeof(BusinessStartup).Assembly);
-        ///Add Register Automapper
-        services.AddAutoMapper(typeof(BusinessStartup).Assembly);
+        // Register mapping configuration for this service.
+        var mappingConfig = new TypeAdapterConfig();
+        mappingConfig.Scan(typeof(BusinessStartup).Assembly);
+        services.AddSingleton(mappingConfig);
+        services.AddScoped<IMapper, ServiceMapper>();
 
         services.AddScoped<IUserService, UserService>();
         services.AddScoped<IRoleService, RoleService>();
