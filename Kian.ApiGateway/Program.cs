@@ -55,6 +55,14 @@ routes.Add(new JsonObject
         ["Port"] = builder.Configuration.GetValue("Downstream:AuthorizationPort", 5001)
     })
 });
+routes.Add(new JsonObject
+{
+    ["UpstreamPathTemplate"] = "/gateway/portal/resolve",
+    ["UpstreamHttpMethod"] = new JsonArray("GET"),
+    ["DownstreamPathTemplate"] = "/api/v1/portal/resolve",
+    ["DownstreamScheme"] = "http",
+    ["DownstreamHostAndPorts"] = new JsonArray(new JsonObject { ["Host"] = radioHost, ["Port"] = radioPort })
+});
 var merged = new JsonObject { ["Routes"] = routes };
 builder.Configuration.AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(merged.ToJsonString())));
 builder.Services.AddOcelot(builder.Configuration);

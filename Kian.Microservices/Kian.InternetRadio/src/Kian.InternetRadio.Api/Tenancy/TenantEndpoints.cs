@@ -16,6 +16,8 @@ public static class TenantEndpoints
         var group = app.MapGroup("/api/v1/tenants").RequireAuthorization().WithTags("Tenant AOD/VOD").RequireRateLimiting("tenant-api");
         group.MapGet("/", ListTenants);
         group.MapPost("/", CreateTenant).RequireAuthorization("PlatformAdmin");
+        group.MapGet("/administration", ListForAdministration).RequireAuthorization("PlatformAdmin");
+        group.MapPut("/{tenant:guid}/activation", SetActivation).RequireAuthorization("PlatformAdmin");
         group.MapGet("/{tenant:guid}/members", ListMembers).RequireAuthorization("PlatformAdmin");
         group.MapPost("/{tenant:guid}/members/{userId:long}", GrantMembership).RequireAuthorization("PlatformAdmin");
         group.MapDelete("/{tenant:guid}/members/{userId:long}", RevokeMembership).RequireAuthorization("PlatformAdmin");
@@ -23,6 +25,30 @@ public static class TenantEndpoints
         group.MapPost("/{tenant:guid}/centers", CreateCenter);
         group.MapGet("/{tenant:guid}/centers/{center:guid}/catalog", Catalog);
         group.MapPut("/{tenant:guid}/members/{userId:long}/role", SetRole).RequireAuthorization("PlatformAdmin");
+    }
+
+    private static async Task<IResult> ListForAdministration(RadioDbContext db, CancellationToken ct,
+        bool? active = null, int page = 1, int size = 25)
+    {
+        if (page is < 1 or > 100000 || size is < 1 or > 100) return Results.BadRequest();
+        var query = db.Companies.AsNoTracking().IgnoreQueryFilters().Where(x => !x.IsDeleted);
+        if (active.HasValue) query = query.Where(x => x.IsActive == active.Value);
+        return Results.Ok(await query.OrderBy(x => x.Id).Skip((page-1)*size).Take(size)
+            .Select(x => new { x.PublicId, x.Name, x.IsActive }).ToListAsync(ct));
+    }
+
+    public sealed record ActivationRequest(bool Active);
+    private static async Task<IResult> SetActivation(Guid tenant, ActivationRequest input, RadioDbContext db,
+        ILogger<TenantMembershipService> logger, ClaimsPrincipal user, CancellationToken ct)
+    {
+        var row = await db.Companies.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.PublicId == tenant && !x.IsDeleted, ct);
+        if (row is null) return Results.NotFound();
+        if (row.IsActive == input.Active) return Results.NoContent();
+        row.IsActive = input.Active;
+        await db.SaveChangesAsync(ct);
+        logger.LogInformation("Tenant activation changed: {TenantId}, {Active}, actor {ActorId}",
+            tenant, input.Active, user.FindFirst(ClaimTypes.NameIdentifier)?.Value);
+        return Results.NoContent();
     }
 
     private static async Task<IResult> ListTenants(ClaimsPrincipal user, TenantAccess access, CancellationToken ct,
