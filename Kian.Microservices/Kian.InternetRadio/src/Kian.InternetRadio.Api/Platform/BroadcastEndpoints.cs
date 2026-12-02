@@ -14,8 +14,8 @@ public static class BroadcastEndpoints
         g.MapPost("/channels/{channel:guid}/ad-preview", PreviewAds);
         g.MapGet("/channels/{channel:guid}/plans", ListPlans);
         g.MapPut("/plans/{plan:guid}/slots", ReplaceSlots);
-        g.MapPost("/plans/{plan:guid}/approve", Approve).RequireAuthorization("PlatformAdmin");
-        g.MapPost("/plans/{plan:guid}/publish", Publish).RequireAuthorization("PlatformAdmin");
+        g.MapPost("/plans/{plan:guid}/approve", Approve);
+        g.MapPost("/plans/{plan:guid}/publish", Publish);
         g.MapGet("/plans/{plan:guid}/slots", GetSlots);
         g.MapGet("/channels/{channel:guid}/epg", Epg);
         g.MapGet("/channels/{channel:guid}/rundown", Rundown).RequireAuthorization("PlatformAdmin");
@@ -34,10 +34,12 @@ public static class BroadcastEndpoints
     }
 
     private static async Task<BroadcastPlan?> Plan(Guid tenant, Guid plan, StreamingDbContext db,
-        TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
+        TenantAccess access, ClaimsPrincipal user, CancellationToken ct, string? permission = null, TenantPermissionService? permissions = null)
     {
         var row = await db.BroadcastPlans.SingleOrDefaultAsync(x => x.TenantId == tenant && x.Id == plan, ct);
-        if (row is null || await Channel(tenant, row.ChannelId, db, access, user, true, ct) is null) return null;
+        if (row is null) return null;
+        var channel = await Channel(tenant, row.ChannelId, db, access, user, permission is null, ct);
+        if (channel is null || (permission is not null && (permissions is null || !await permissions.AllowsAsync(user, tenant, permission, channel.CenterId, ct)))) return null;
         return row;
     }
 
@@ -65,10 +67,10 @@ public static class BroadcastEndpoints
 
     public sealed record PlanRequest(DateOnly BroadcastDate);
     private static async Task<IResult> CreatePlan(Guid tenant, Guid channel, PlanRequest input, StreamingDbContext db,
-        TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
+        TenantAccess access, TenantPermissionService permissions, ClaimsPrincipal user, CancellationToken ct)
     {
-        var ch = await Channel(tenant, channel, db, access, user, true, ct);
-        if (ch is null) return Results.NotFound();
+        var ch = await Channel(tenant, channel, db, access, user, false, ct);
+        if (ch is null || !await permissions.AllowsAsync(user, tenant, TenantPermissions.BroadcastEdit, ch.CenterId, ct)) return Results.NotFound();
         if (input.BroadcastDate < DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-2)) ||
             input.BroadcastDate > DateOnly.FromDateTime(DateTime.UtcNow.AddYears(1))) return Results.BadRequest();
         var zone = TimeZoneInfo.FindSystemTimeZoneById(ch.TimeZoneId);
@@ -150,13 +152,13 @@ public static class BroadcastEndpoints
     }
 
     private static async Task<IResult> ReplaceSlots(Guid tenant, Guid plan, SlotsRequest input, StreamingDbContext db,
-        TenantAccess access, ClaimsPrincipal user, HttpContext http, CancellationToken ct)
+        TenantAccess access, ClaimsPrincipal user, HttpContext http, TenantPermissionService permissions, CancellationToken ct)
     {
         if (input.Slots is null || input.Slots.Length > 2000 || input.RowVersion is null) return Results.BadRequest();
-        var row = await Plan(tenant, plan, db, access, user, ct);
+        var row = await Plan(tenant, plan, db, access, user, ct, TenantPermissions.BroadcastEdit, permissions);
         if (row is null) return Results.NotFound();
         if (row.Status != "Draft" || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
-        var ch = await Channel(tenant, row.ChannelId, db, access, user, true, ct);
+        var ch = await Channel(tenant, row.ChannelId, db, access, user, false, ct);
         if (ch is null) return Results.NotFound();
         var slots = input.Slots.Select(s => new BroadcastSlot { PlanId = plan, Title = s.Title, Kind = s.Kind,
             StartUtc = s.StartUtc.ToUniversalTime(), EndUtc = s.EndUtc.ToUniversalTime(), AssetId = s.AssetId,
@@ -177,12 +179,12 @@ public static class BroadcastEndpoints
     }
 
     private static async Task<IResult> Approve(Guid tenant, Guid plan, StreamingDbContext db, TenantAccess access,
-        ClaimsPrincipal user, HttpContext http, CancellationToken ct)
+        ClaimsPrincipal user, HttpContext http, TenantPermissionService permissions, CancellationToken ct)
     {
-        var row = await Plan(tenant, plan, db, access, user, ct);
+        var row = await Plan(tenant, plan, db, access, user, ct, TenantPermissions.BroadcastApprove, permissions);
         if (row is null) return Results.NotFound();
         if (row.Status != "Draft") return Results.Conflict();
-        var ch = await Channel(tenant, row.ChannelId, db, access, user, true, ct);
+        var ch = await Channel(tenant, row.ChannelId, db, access, user, false, ct);
         if (ch is null) return Results.NotFound();
         var slots = await db.BroadcastSlots.AsNoTracking().Where(x => x.PlanId == plan).ToListAsync(ct);
         var error = await ValidateSlots(row, ch, slots, db, http, true, ct);
@@ -193,12 +195,12 @@ public static class BroadcastEndpoints
     }
 
     private static async Task<IResult> Publish(Guid tenant, Guid plan, StreamingDbContext db, TenantAccess access,
-        ClaimsPrincipal user, HttpContext http, CancellationToken ct)
+        ClaimsPrincipal user, HttpContext http, TenantPermissionService permissions, CancellationToken ct)
     {
-        var row = await Plan(tenant, plan, db, access, user, ct);
+        var row = await Plan(tenant, plan, db, access, user, ct, TenantPermissions.BroadcastPublish, permissions);
         if (row is null) return Results.NotFound();
         if (row.Status != "Approved" || row.EndUtc <= DateTimeOffset.UtcNow) return Results.Conflict();
-        var ch = await Channel(tenant, row.ChannelId, db, access, user, true, ct);
+        var ch = await Channel(tenant, row.ChannelId, db, access, user, false, ct);
         if (ch is not { Enabled: true }) return Results.NotFound();
         var slots = await db.BroadcastSlots.AsNoTracking().Where(x => x.PlanId == plan).ToListAsync(ct);
         var error = await ValidateSlots(row, ch, slots, db, http, true, ct);

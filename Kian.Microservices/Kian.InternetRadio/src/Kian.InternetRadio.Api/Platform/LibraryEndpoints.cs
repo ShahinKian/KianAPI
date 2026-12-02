@@ -48,9 +48,9 @@ public static class LibraryEndpoints
     public sealed record ContentRequest(string Title, string Description, string Kind, string Structure,
         string MediaKind, string Language, long? DurationMilliseconds);
     private static async Task<IResult> CreateContent(Guid tenant, ContentRequest input, LibraryDbContext db,
-        TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
+        TenantPermissionService permissions, ClaimsPrincipal user, CancellationToken ct)
     {
-        if (!await Own(access, user, tenant, ct)) return Results.NotFound();
+        if (!await permissions.AllowsAsync(user, tenant, TenantPermissions.ContentCreate, null, ct)) return Results.NotFound();
         if (string.IsNullOrWhiteSpace(input.Title) || input.Title.Length > 300 || input.Description is null ||
             input.Description.Length > 4000 || string.IsNullOrWhiteSpace(input.Kind) || input.Kind.Length > 40 ||
             input.Structure is not ("Single" or "Series" or "Collection") ||
@@ -65,9 +65,9 @@ public static class LibraryEndpoints
 
     public sealed record PublishRequest(DateTimeOffset StartUtc, DateTimeOffset? EndUtc);
     private static async Task<IResult> Publish(Guid tenant, Guid content, Guid center, PublishRequest input,
-        LibraryDbContext db, TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
+        LibraryDbContext db, TenantPermissionService permissions, ClaimsPrincipal user, CancellationToken ct)
     {
-        if (!await access.Centers(user, tenant, true).AnyAsync(x => x.PublicId == center, ct)) return Results.NotFound();
+        if (!await permissions.AllowsAsync(user, tenant, TenantPermissions.ContentPublish, center, ct)) return Results.NotFound();
         if (input.EndUtc <= input.StartUtc) return Results.BadRequest();
         var row = await db.Contents.SingleOrDefaultAsync(x => x.TenantId == tenant && x.Id == content, ct);
         if (row is null) return Results.NotFound();

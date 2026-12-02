@@ -20,9 +20,9 @@ public static class MediaAssetEndpoints
     }
 
     private static async Task<IResult> Upload(Guid tenant, Guid content, IFormFile file, MediaAssetDbContext db,
-        LibraryDbContext library, IPrivateMediaStore storage, TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
+        LibraryDbContext library, IPrivateMediaStore storage, TenantPermissionService permissions, ClaimsPrincipal user, CancellationToken ct)
     {
-        if (!await access.Companies(user, true).AnyAsync(x => x.PublicId == tenant, ct) ||
+        if (!await permissions.AllowsAsync(user, tenant, TenantPermissions.MediaUpload, null, ct) ||
             !await library.Contents.AnyAsync(x => x.TenantId == tenant && x.Id == content, ct)) return Results.NotFound();
         if (file.Length <= 0 || file.Length > 20 * 1024 * 1024 || !AllowedTypes.Contains(file.ContentType) ||
             string.IsNullOrWhiteSpace(file.FileName)) return Results.BadRequest();
