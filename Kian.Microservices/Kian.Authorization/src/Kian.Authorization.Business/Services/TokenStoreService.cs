@@ -125,23 +125,18 @@ public class TokenStoreService : EntityRepository<UserToken>, ITokenStoreService
 
     public async Task RevokeUserBearerTokensAsync(string userIdValue, string refreshTokenValue)
     {
-        if (!string.IsNullOrWhiteSpace(userIdValue) &&
-        long.TryParse(userIdValue, NumberStyles.Number, CultureInfo.InvariantCulture, out var userId) &&
-         _configuration.Value.AllowSignoutAllUserActiveClients)
+        if (!long.TryParse(userIdValue, NumberStyles.None, CultureInfo.InvariantCulture, out var userId) || userId <= 0)
+            return;
+        if (_configuration.Value.AllowSignoutAllUserActiveClients)
         {
             await InvalidateUserTokensAsync(userId);
+            return;
         }
-
-        if (!string.IsNullOrWhiteSpace(refreshTokenValue))
-        {
-            var refreshTokenSerial = _tokenFactoryService.GetRefreshTokenSerial(refreshTokenValue);
-            if (!string.IsNullOrWhiteSpace(refreshTokenSerial))
-            {
-                var refreshTokenIdHashValue = _securityService.GetSha256Hash(refreshTokenSerial);
-                await DeleteTokensWithSameRefreshTokenSourceAsync(refreshTokenIdHashValue);
-            }
-        }
-
-        await DeleteExpiredTokensAsync();
+        var serial = _tokenFactoryService.GetRefreshTokenSerial(refreshTokenValue);
+        if (string.IsNullOrWhiteSpace(serial)) return;
+        var hash = _securityService.GetSha256Hash(serial);
+        var tokens = await _entity.Where(t => t.UserId == userId &&
+            (t.RefreshTokenIdHash == hash || t.RefreshTokenIdHashSource == hash)).ToListAsync();
+        _entity.RemoveRange(tokens);
     }
 }

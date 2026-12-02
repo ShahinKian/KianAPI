@@ -15,6 +15,21 @@ public static class TenantSecurity
         if (string.IsNullOrWhiteSpace(settings.Key) || Encoding.UTF8.GetByteCount(settings.Key) < 32 ||
             string.IsNullOrWhiteSpace(settings.Issuer) || string.IsNullOrWhiteSpace(settings.Audience))
             throw new InvalidOperationException("Configure a strong JWT key, issuer and audience.");
+        var endpoint = configuration["Authorization:InternalBaseUrl"];
+        if (!Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttps && !(uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)) ||
+            !string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment) ||
+            uri.AbsolutePath != "/")
+            throw new InvalidOperationException("Configure Authorization:InternalBaseUrl as HTTPS or loopback HTTP.");
+        services.AddHttpClient<CentralSessionValidator>(client =>
+        {
+            client.BaseAddress = uri;
+            client.Timeout = TimeSpan.FromSeconds(3);
+        }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false
+        });
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
         {
             options.TokenValidationParameters = new TokenValidationParameters
@@ -29,12 +44,19 @@ public static class TenantSecurity
             };
             options.Events = new JwtBearerEvents
             {
-                OnTokenValidated = context =>
+                OnTokenValidated = async context =>
                 {
                     if (context.Principal?.FindFirst("token_use")?.Value != "access" ||
                         !long.TryParse(context.Principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var id) || id <= 0)
+                    {
                         context.Fail("Invalid access token.");
-                    return Task.CompletedTask;
+                        return;
+                    }
+                    var token = (context.SecurityToken as Microsoft.IdentityModel.JsonWebTokens.JsonWebToken)?.EncodedToken;
+                    if (string.IsNullOrEmpty(token) ||
+                        !await context.HttpContext.RequestServices.GetRequiredService<CentralSessionValidator>()
+                            .IsValidAsync(token, context.Request.Headers.UserAgent.ToString(), context.HttpContext.RequestAborted))
+                        context.Fail("Session invalid or authorization unavailable.");
                 }
             };
         });

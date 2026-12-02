@@ -24,6 +24,7 @@ app.UseAuthorization();
 RouteGroupBuilder versionedGroup=app.MapGroup("api/v{version:apiVersion}");
 versionedGroup.RegisterEndpointDefinitions(typeof(Program).Assembly);
 
+app.MapGet("/internal/session/validate", () => Results.NoContent()).RequireAuthorization();
 ConfigureDatabase(app);
 
 await app.RunAsync();
