@@ -1,0 +1,226 @@
+using System.Security.Claims;
+using Kian.InternetRadio.Api.Tenancy;
+using Kian.InternetRadio.DataAccess.Context;
+using Kian.InternetRadio.DataAccess.Platform;
+using Microsoft.EntityFrameworkCore;
+
+namespace Kian.InternetRadio.Api.Platform;
+
+public static class AdvertisingEndpoints
+{
+    private static bool ValidPlacement(string value) => value is "Pre" or "Mid" or "Post" or "Banner" or "Overlay" or "Pause" or "Live";
+    private static long UserId(ClaimsPrincipal user) => long.Parse(user.FindFirst(ClaimTypes.NameIdentifier)!.Value,
+        System.Globalization.CultureInfo.InvariantCulture);
+
+    public static void Map(WebApplication app)
+    {
+        var root = app.MapGroup("/api/v1/tenants/{tenant:guid}/advertising").RequireAuthorization().RequireRateLimiting("tenant-api");
+        root.MapPut("/centers/{center:guid}/policy", SetPolicy).RequireAuthorization("PlatformAdmin");
+        root.MapGet("/centers/{center:guid}/policy", GetPolicy);
+        root.MapPost("/centers/{center:guid}/decision", Decide);
+        root.MapPost("/events/{delivery:guid}", RecordEvent);
+        root.MapPost("/advertisers", CreateAdvertiser);
+        root.MapPost("/campaigns", CreateCampaign);
+        root.MapGet("/campaigns", ListCampaigns);
+        root.MapPost("/campaigns/{campaign:guid}/creatives", CreateCreative);
+        root.MapPost("/campaigns/{campaign:guid}/targets", CreateTarget);
+        root.MapPost("/campaigns/{campaign:guid}/approve", ApproveCampaign).RequireAuthorization("PlatformAdmin");
+        root.MapPost("/creatives/{creative:guid}/approve", ApproveCreative).RequireAuthorization("PlatformAdmin");
+        root.MapPost("/categories", CreateCategory).RequireAuthorization("PlatformAdmin");
+        root.MapPost("/centers/{center:guid}/categories", MapCategory).RequireAuthorization("PlatformAdmin");
+        root.MapPost("/exclusivity", CreateExclusivity).RequireAuthorization("PlatformAdmin");
+    }
+
+    private static Task<bool> CenterAllowed(TenantAccess access, ClaimsPrincipal user, Guid tenant, Guid center, CancellationToken ct) =>
+        access.Centers(user, tenant).AnyAsync(x => x.PublicId == center, ct);
+    private static Task<bool> Owner(TenantAccess access, ClaimsPrincipal user, Guid tenant, CancellationToken ct) =>
+        access.Companies(user, true).AnyAsync(x => x.PublicId == tenant, ct);
+
+    private static async Task<IResult> SetPolicy(Guid tenant, Guid center, AdvertisingPolicy input, AdvertisingDbContext db,
+        TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
+    {
+        if (!await CenterAllowed(access, user, tenant, center, ct)) return Results.NotFound();
+        if (input.Mode is not ("PlatformExclusive" or "TenantExclusive" or "Shared" or "PlatformPriority" or "TenantPriority" or "AdFree") ||
+            input.PlatformShare is < 0 or > 100 || input.MidRollSeconds is < 0 or > 86400 ||
+            input.MinContentSeconds < 0 || input.MaxAdsPerBreak is < 1 or > 5 || input.MaxAdSeconds is < 1 or > 300 ||
+            input.FrequencyCap is < 0 or > 10000) return Results.BadRequest();
+        if (input.MidRollSeconds is > 0 and < 60) return Results.BadRequest();
+        var old = await db.AdvertisingPolicyRows.SingleOrDefaultAsync(x => x.TenantId == tenant && x.CenterId == center, ct);
+        if (old is null)
+        {
+            input.Id = Guid.NewGuid(); input.TenantId = tenant; input.CenterId = center;
+            db.AdvertisingPolicyRows.Add(input);
+        }
+        else
+        {
+            input.Id = old.Id; input.TenantId = tenant; input.CenterId = center;
+            db.Entry(old).CurrentValues.SetValues(input);
+        }
+        await db.SaveChangesAsync(ct);
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> GetPolicy(Guid tenant, Guid center, AdvertisingDbContext db, TenantAccess access,
+        ClaimsPrincipal user, CancellationToken ct)
+    {
+        if (!await CenterAllowed(access, user, tenant, center, ct)) return Results.NotFound();
+        return Results.Ok(await db.AdvertisingPolicyRows.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant && x.CenterId == center, ct));
+    }
+
+    private static async Task<IResult> Decide(Guid tenant, Guid center, AdRequest request, TenantAccess access, RadioDbContext radio,
+        AdDecisionService decision, ClaimsPrincipal user, CancellationToken ct)
+    {
+        if (request.SessionId == Guid.Empty || string.IsNullOrWhiteSpace(request.BreakKey) || request.BreakKey.Length > 100 ||
+            !ValidPlacement(request.Placement) || request.MediaKind is not ("Audio" or "Video" or "Image")) return Results.BadRequest();
+        var centers = access.Centers(user, tenant).Where(x => x.PublicId == center);
+        if (!await centers.AnyAsync(ct)) return Results.NotFound();
+        if (request.ContentId is Guid content &&
+            !await radio.SingleContents.AnyAsync(x => x.PublicId == content && x.IsActive && centers.Any(c => c.Id == x.VodCenterId), ct) &&
+            !await radio.SeriesContents.AnyAsync(x => x.PublicId == content && x.IsActive && centers.Any(c => c.Id == x.VodCenterId), ct))
+            return Results.NotFound();
+        var result = await decision.SelectAsync(tenant, center, UserId(user), request, ct);
+        return result is null ? Results.NoContent() : Results.Ok(result);
+    }
+
+    public sealed record EventRequest(string Type, int PositionSeconds);
+    private static async Task<IResult> RecordEvent(Guid tenant, Guid delivery, EventRequest request, AdvertisingDbContext db,
+        TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
+    {
+        if (request.Type is not ("Start" or "Complete" or "Skip" or "Click" or "Quartile25" or "Quartile50" or "Quartile75") ||
+            request.PositionSeconds < 0) return Results.BadRequest();
+        var uid = UserId(user);
+        var issued = await db.AdDeliveryRows.AsNoTracking().SingleOrDefaultAsync(x => x.Id == delivery && x.TenantId == tenant &&
+            x.UserId == uid && x.ExpiresUtc > DateTimeOffset.UtcNow, ct);
+        if (issued is null || !await CenterAllowed(access, user, tenant, issued.CenterId, ct)) return Results.NotFound();
+        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+        if (!await db.AdPlaybackEventRows.AnyAsync(x => x.DeliveryId == delivery && x.EventType == request.Type, ct))
+        {
+            db.AdPlaybackEventRows.Add(new AdPlaybackEvent { DeliveryId = delivery, EventType = request.Type,
+                PositionSeconds = request.PositionSeconds, CreatedUtc = DateTimeOffset.UtcNow });
+            await db.SaveChangesAsync(ct);
+        }
+        await tx.CommitAsync(ct);
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> CreateAdvertiser(Guid tenant, Advertiser input, AdvertisingDbContext db,
+        TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
+    {
+        if (!await Owner(access, user, tenant, ct)) return Results.NotFound();
+        if (string.IsNullOrWhiteSpace(input.Name) || input.Name.Length > 200 || input.Industry is null || input.Industry.Length > 100)
+            return Results.BadRequest();
+        input.Id = Guid.NewGuid(); input.OwnerTenantId = user.IsInRole("Admin") && input.OwnerTenantId == null ? null : tenant;
+        input.Active = true; db.AdvertiserRows.Add(input); await db.SaveChangesAsync(ct);
+        return Results.Ok(new { input.Id });
+    }
+
+    private static async Task<IResult> CreateCampaign(Guid tenant, AdCampaign input, AdvertisingDbContext db,
+        TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
+    {
+        if (!await Owner(access, user, tenant, ct)) return Results.NotFound();
+        var advertiser = await db.AdvertiserRows.AsNoTracking().SingleOrDefaultAsync(x => x.Id == input.AdvertiserId &&
+            (x.OwnerTenantId == tenant || (user.IsInRole("Admin") && x.OwnerTenantId == null)) && x.Active, ct);
+        if (advertiser is null) return Results.NotFound();
+        if (string.IsNullOrWhiteSpace(input.Name) || input.Name.Length > 200 || input.EndUtc <= input.StartUtc ||
+            input.Weight is < 1 or > 1000 || input.Priority is < 0 or > 1000 || input.MaxImpressions is <= 0 ||
+            input.Budget is < 0 || input.UnitPrice < 0 || input.Currency is null || input.Currency.Length != 3 ||
+            input.PricingModel is not ("CPM" or "CPC" or "CPV" or "CPCV" or "Fixed")) return Results.BadRequest();
+        input.Id = Guid.NewGuid(); input.OwnerTenantId = advertiser.OwnerTenantId; input.Approved = false;
+        input.Active = true; db.AdCampaignRows.Add(input); await db.SaveChangesAsync(ct);
+        return Results.Ok(new { input.Id });
+    }
+
+    private static async Task<IResult> ListCampaigns(Guid tenant, AdvertisingDbContext db, TenantAccess access,
+        ClaimsPrincipal user, CancellationToken ct, int page = 1, int size = 25)
+    {
+        if (page is < 1 or > 100000 || size is < 1 or > 100) return Results.BadRequest();
+        if (!await Owner(access, user, tenant, ct)) return Results.NotFound();
+        return Results.Ok(await db.AdCampaignRows.AsNoTracking().Where(x => x.OwnerTenantId == tenant ||
+            (user.IsInRole("Admin") && x.OwnerTenantId == null)).OrderBy(x => x.Id).Skip((page-1)*size).Take(size).ToListAsync(ct));
+    }
+
+    private static Task<bool> CampaignAllowed(AdvertisingDbContext db, ClaimsPrincipal user, Guid tenant, Guid campaign, CancellationToken ct) =>
+        db.AdCampaignRows.AnyAsync(x => x.Id == campaign && (x.OwnerTenantId == tenant || (user.IsInRole("Admin") && x.OwnerTenantId == null)), ct);
+
+    private static async Task<IResult> CreateCreative(Guid tenant, Guid campaign, AdCreative input, AdvertisingDbContext db,
+        TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
+    {
+        if (!await Owner(access, user, tenant, ct) || !await CampaignAllowed(db, user, tenant, campaign, ct)) return Results.NotFound();
+        if (string.IsNullOrWhiteSpace(input.Name) || input.Name.Length > 200 || string.IsNullOrWhiteSpace(input.MediaKey) ||
+            input.MediaKey.Length > 500 || !input.MediaKey.StartsWith($"tenants/{tenant:D}/", StringComparison.OrdinalIgnoreCase) ||
+            input.MediaKey.Contains("..", StringComparison.Ordinal) || input.MediaKey.Contains('\\') ||
+            input.MediaKind is not ("Audio" or "Video" or "Image") || input.DurationSeconds is < 1 or > 300) return Results.BadRequest();
+        input.Id = Guid.NewGuid(); input.CampaignId = campaign; input.Approved = false; input.Active = true;
+        db.AdCreativeRows.Add(input); await db.SaveChangesAsync(ct); return Results.Ok(new { input.Id });
+    }
+
+    private static async Task<IResult> CreateTarget(Guid tenant, Guid campaign, AdTarget input, AdvertisingDbContext db,
+        TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
+    {
+        if (!await Owner(access, user, tenant, ct) || !await CampaignAllowed(db, user, tenant, campaign, ct)) return Results.NotFound();
+        if (input.CenterId is Guid center && !await CenterAllowed(access, user, tenant, center, ct)) return Results.NotFound();
+        if (input.CategoryId is Guid category && !await db.AdCategoryRows.AnyAsync(x => x.Id == category && x.Active, ct)) return Results.NotFound();
+        if (input.Placement != "Any" && !ValidPlacement(input.Placement)) return Results.BadRequest();
+        input.Id = Guid.NewGuid(); input.CampaignId = campaign; input.TenantId = tenant;
+        db.AdTargetRows.Add(input); await db.SaveChangesAsync(ct); return Results.Ok(new { input.Id });
+    }
+
+    private static async Task<IResult> ApproveCampaign(Guid tenant, Guid campaign, AdvertisingDbContext db,
+        TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
+    {
+        if (!await Owner(access, user, tenant, ct) || !await CampaignAllowed(db, user, tenant, campaign, ct)) return Results.NotFound();
+        await db.AdCampaignRows.Where(x => x.Id == campaign).ExecuteUpdateAsync(s => s.SetProperty(x => x.Approved, true), ct);
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> ApproveCreative(Guid tenant, Guid creative, AdvertisingDbContext db,
+        TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
+    {
+        if (!await Owner(access, user, tenant, ct)) return Results.NotFound();
+        var row = await db.AdCreativeRows.SingleOrDefaultAsync(x => x.Id == creative, ct);
+        if (row is null || !await CampaignAllowed(db, user, tenant, row.CampaignId, ct)) return Results.NotFound();
+        row.Approved = true; await db.SaveChangesAsync(ct); return Results.NoContent();
+    }
+
+    private static async Task<IResult> CreateCategory(Guid tenant, AdCategory input, AdvertisingDbContext db,
+        TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
+    {
+        if (!await Owner(access, user, tenant, ct)) return Results.NotFound();
+        if (string.IsNullOrWhiteSpace(input.Name) || input.Name.Length > 150) return Results.BadRequest();
+        if (input.ParentId is Guid parent && !await db.AdCategoryRows.AnyAsync(x => x.Id == parent && x.Active, ct)) return Results.NotFound();
+        input.Id = Guid.NewGuid(); input.Active = true; db.AdCategoryRows.Add(input); await db.SaveChangesAsync(ct);
+        return Results.Ok(new { input.Id });
+    }
+
+    private static async Task<IResult> MapCategory(Guid tenant, Guid center, ContextCategory input, AdvertisingDbContext db,
+        RadioDbContext radio, TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
+    {
+        if (!await CenterAllowed(access, user, tenant, center, ct) || !await db.AdCategoryRows.AnyAsync(x => x.Id == input.CategoryId && x.Active, ct))
+            return Results.NotFound();
+        var centers = access.Centers(user, tenant).Where(x => x.PublicId == center);
+        if (input.ContentId is Guid content && !await radio.SingleContents.AnyAsync(x => x.PublicId == content &&
+            centers.Any(c => c.Id == x.VodCenterId), ct) && !await radio.SeriesContents.AnyAsync(x => x.PublicId == content &&
+            centers.Any(c => c.Id == x.VodCenterId), ct)) return Results.NotFound();
+        input.Id = Guid.NewGuid(); input.TenantId = tenant; input.CenterId = center;
+        db.ContextCategoryRows.Add(input); await db.SaveChangesAsync(ct); return Results.Ok(new { input.Id });
+    }
+
+    private static async Task<IResult> CreateExclusivity(Guid tenant, AdExclusivity input, AdvertisingDbContext db,
+        TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
+    {
+        if (!await Owner(access, user, tenant, ct)) return Results.NotFound();
+        if (input.EndUtc <= input.StartUtc || (input.Placement != "Any" && !ValidPlacement(input.Placement))) return Results.BadRequest();
+        if (input.CenterId is Guid center && !await CenterAllowed(access, user, tenant, center, ct)) return Results.NotFound();
+        if (input.CategoryId is Guid category && !await db.AdCategoryRows.AnyAsync(x => x.Id == category && x.Active, ct)) return Results.NotFound();
+        if (!await db.AdvertiserRows.AnyAsync(x => x.Id == input.AdvertiserId && x.Active &&
+            (x.OwnerTenantId == null || x.OwnerTenantId == tenant), ct)) return Results.NotFound();
+        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+        if (await db.AdExclusivityRows.AnyAsync(x => x.TenantId == tenant && x.StartUtc < input.EndUtc && x.EndUtc > input.StartUtc &&
+            (x.CenterId == null || input.CenterId == null || x.CenterId == input.CenterId) &&
+            (x.CategoryId == null || input.CategoryId == null || x.CategoryId == input.CategoryId) &&
+            (x.Placement == "Any" || input.Placement == "Any" || x.Placement == input.Placement) &&
+            x.AdvertiserId != input.AdvertiserId, ct)) return Results.Conflict("Overlapping exclusive contract.");
+        input.Id = Guid.NewGuid(); input.TenantId = tenant; db.AdExclusivityRows.Add(input);
+        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); return Results.Ok(new { input.Id });
+    }
+}

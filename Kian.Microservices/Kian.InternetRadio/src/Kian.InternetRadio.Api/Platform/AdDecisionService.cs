@@ -1,0 +1,79 @@
+using Kian.InternetRadio.DataAccess.Platform;
+using Microsoft.EntityFrameworkCore;
+
+namespace Kian.InternetRadio.Api.Platform;
+
+public sealed record AdRequest(Guid SessionId, string BreakKey, string Placement, Guid? ContentId, string MediaKind);
+public sealed record AdChoice(Guid DeliveryId, Guid CreativeId, int DurationSeconds, DateTimeOffset ExpiresUtc);
+
+public sealed class AdDecisionService(AdvertisingDbContext db)
+{
+    public async Task<AdChoice?> SelectAsync(Guid tenant, Guid center, long userId, AdRequest request, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+        var existing = await db.AdDeliveryRows.AsNoTracking().SingleOrDefaultAsync(x =>
+            x.TenantId == tenant && x.UserId == userId && x.SessionId == request.SessionId && x.BreakKey == request.BreakKey, ct);
+        if (existing is not null)
+        {
+            if (existing.CenterId != center || existing.Placement != request.Placement || existing.ExpiresUtc <= now) return null;
+            var old = await db.AdCreativeRows.AsNoTracking().SingleOrDefaultAsync(x => x.Id == existing.CreativeId, ct);
+            return old is null ? null : new(existing.Id, old.Id, old.DurationSeconds, existing.ExpiresUtc);
+        }
+        var policy = await db.AdvertisingPolicyRows.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant && x.CenterId == center, ct);
+        if (policy is null || !policy.Enabled || policy.Mode == "AdFree") return null;
+        if (request.Placement == "Pre" && !policy.PreRoll || request.Placement == "Mid" && policy.MidRollSeconds <= 0 ||
+            request.Placement == "Post" && !policy.PostRoll) return null;
+        var categories = await db.ContextCategoryRows.Where(x => x.TenantId == tenant && x.CenterId == center &&
+            (x.ContentId == null || x.ContentId == request.ContentId)).Select(x => x.CategoryId).Distinct().ToListAsync(ct);
+        var exclusive = await db.AdExclusivityRows.AsNoTracking().Where(x => x.TenantId == tenant &&
+            (x.CenterId == null || x.CenterId == center) && (x.CategoryId == null || categories.Contains(x.CategoryId.Value)) &&
+            (x.Placement == "Any" || x.Placement == request.Placement) && x.StartUtc <= now && x.EndUtc > now)
+            .Select(x => x.AdvertiserId).Distinct().ToListAsync(ct);
+        if (exclusive.Count > 1) return null;
+        var candidates = await (from campaign in db.AdCampaignRows.AsNoTracking()
+            join advertiser in db.AdvertiserRows on campaign.AdvertiserId equals advertiser.Id
+            join creative in db.AdCreativeRows on campaign.Id equals creative.CampaignId
+            where campaign.Active && campaign.Approved && advertiser.Active && creative.Active && creative.Approved
+                && advertiser.OwnerTenantId == campaign.OwnerTenantId
+                && (campaign.OwnerTenantId == null || campaign.OwnerTenantId == tenant)
+                && campaign.StartUtc <= now && campaign.EndUtc > now
+                && (exclusive.Count == 0 || exclusive.Contains(campaign.AdvertiserId))
+                && creative.MediaKind == request.MediaKind && creative.DurationSeconds <= policy.MaxAdSeconds
+                && db.AdTargetRows.Any(t => t.CampaignId == campaign.Id && t.TenantId == tenant && !t.Excluded
+                    && (t.CenterId == null || t.CenterId == center) && (t.CategoryId == null || categories.Contains(t.CategoryId.Value))
+                    && (t.Placement == "Any" || t.Placement == request.Placement))
+                && !db.AdTargetRows.Any(t => t.CampaignId == campaign.Id && t.TenantId == tenant && t.Excluded
+                    && (t.CenterId == null || t.CenterId == center) && (t.CategoryId == null || categories.Contains(t.CategoryId.Value))
+                    && (t.Placement == "Any" || t.Placement == request.Placement))
+            orderby campaign.Priority descending, campaign.Id, creative.Id
+            select new { Campaign = campaign, Creative = creative }).Take(200).ToListAsync(ct);
+        // Shared allocation is probabilistic, not a contractual guarantee of delivered inventory.
+        var platformFirst = policy.Mode == "PlatformPriority" ||
+            (policy.Mode == "Shared" && System.Security.Cryptography.RandomNumberGenerator.GetInt32(100) < policy.PlatformShare);
+        var eligible = candidates.Where(x => policy.Mode != "PlatformExclusive" || x.Campaign.OwnerTenantId == null)
+            .Where(x => policy.Mode != "TenantExclusive" || x.Campaign.OwnerTenantId == tenant)
+            .OrderByDescending(x => (x.Campaign.OwnerTenantId == null) == platformFirst)
+            .ThenByDescending(x => x.Campaign.Priority);
+        foreach (var item in eligible)
+        {
+            var campaign = item.Campaign;
+            var issued = await db.AdDeliveryRows.LongCountAsync(x => x.CampaignId == campaign.Id, ct);
+            if (campaign.MaxImpressions is long maximum && issued >= maximum) continue;
+            // Conservative reservation: issued decisions count against the cap, not billable impressions.
+            if (campaign.Budget is decimal budget && campaign.PricingModel == "CPM" &&
+                (issued + 1) * campaign.UnitPrice / 1000m > budget) continue;
+            if (campaign.Budget != null && campaign.PricingModel is not ("CPM" or "Fixed")) continue;
+            if (policy.FrequencyCap > 0 && await db.AdDeliveryRows.CountAsync(x => x.CampaignId == campaign.Id &&
+                x.TenantId == tenant && x.UserId == userId && x.CreatedUtc >= now.AddDays(-1), ct) >= policy.FrequencyCap) continue;
+            var delivery = new AdDelivery { TenantId = tenant, CenterId = center, CampaignId = campaign.Id,
+                CreativeId = item.Creative.Id, UserId = userId, SessionId = request.SessionId, BreakKey = request.BreakKey,
+                Placement = request.Placement, CreatedUtc = now, ExpiresUtc = now.AddMinutes(5) };
+            db.AdDeliveryRows.Add(delivery);
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+            return new(delivery.Id, item.Creative.Id, item.Creative.DurationSeconds, delivery.ExpiresUtc);
+        }
+        return null;
+    }
+}
