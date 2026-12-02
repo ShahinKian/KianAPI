@@ -7,15 +7,16 @@ using Microsoft.EntityFrameworkCore;
 namespace Kian.InternetRadio.Api.Tenancy;
 
 // Tenant IDs are Company.PublicId. Personal workspaces use the same Company model.
-// Membership uses an immutable identity ID, encoded in the existing membership column
-// until an explicit, reviewed database migration introduces a dedicated UserId column.
+// Membership is authorized only by the immutable UserId column.
 public static class TenantEndpoints
 {
     private static string MemberKey(long id) => "uid:" + id.ToString(CultureInfo.InvariantCulture);
     public static void Map(WebApplication app)
     {
-        var group = app.MapGroup("/api/v1/tenants").RequireAuthorization().WithTags("Tenant AOD/VOD");
+        var group = app.MapGroup("/api/v1/tenants").RequireAuthorization().WithTags("Tenant AOD/VOD").RequireRateLimiting("tenant-api");
         group.MapGet("/", ListTenants);
+        group.MapPost("/", CreateTenant).RequireAuthorization("PlatformAdmin");
+        group.MapGet("/{tenant:guid}/members", ListMembers).RequireAuthorization("PlatformAdmin");
         group.MapPost("/{tenant:guid}/members/{userId:long}", GrantMembership).RequireAuthorization("PlatformAdmin");
         group.MapDelete("/{tenant:guid}/members/{userId:long}", RevokeMembership).RequireAuthorization("PlatformAdmin");
         group.MapGet("/{tenant:guid}/centers", ListCenters);
@@ -24,7 +25,7 @@ public static class TenantEndpoints
         group.MapPut("/{tenant:guid}/members/{userId:long}/role", SetRole).RequireAuthorization("PlatformAdmin");
     }
 
-    private static async Task<IResult> ListTenants(RadioDbContext db, ClaimsPrincipal user, TenantAccess access, CancellationToken ct,
+    private static async Task<IResult> ListTenants(ClaimsPrincipal user, TenantAccess access, CancellationToken ct,
         int page = 1, int size = 25)
     {
         if (page < 1 || page > 100000 || size < 1 || size > 100) return Results.BadRequest();
@@ -63,13 +64,38 @@ public static class TenantEndpoints
         return Results.NoContent();
     }
 
-    private static async Task<IResult> ListCenters(Guid tenant, RadioDbContext db, ClaimsPrincipal user, CancellationToken ct,
+    private static async Task<IResult> ListCenters(Guid tenant, ClaimsPrincipal user, TenantAccess access, CancellationToken ct,
         int page = 1, int size = 25)
     {
         if (page < 1 || page > 100000 || size < 1 || size > 100) return Results.BadRequest();
         if (!await access.Companies(user).AnyAsync(x => x.PublicId == tenant, ct)) return Results.NotFound();
         return Results.Ok(await access.Centers(user, tenant).OrderBy(x => x.Id).Skip((page - 1) * size).Take(size)
             .Select(x => new { x.PublicId, x.Name, x.Description, x.VodType }).ToListAsync(ct));
+    }
+
+    public sealed record TenantRequest(string Name, string Description);
+
+    private static async Task<IResult> CreateTenant(TenantRequest request, RadioDbContext db, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.Name) || request.Name.Length > 100 ||
+            request.Description is null || request.Description.Length > 1000)
+            return Results.BadRequest();
+        var tenant = new Company { PublicId = Guid.NewGuid(), Name = request.Name.Trim(), Description = request.Description,
+            IsActive = true, Logo = "", Url = "" };
+        db.Companies.Add(tenant);
+        await db.SaveChangesAsync(ct);
+        return Results.Created("/api/v1/tenants/", new { tenant.PublicId, tenant.Name });
+    }
+
+    private static async Task<IResult> ListMembers(Guid tenant, RadioDbContext db, ClaimsPrincipal user,
+        TenantAccess access, CancellationToken ct, int page = 1, int size = 25)
+    {
+        if (page < 1 || page > 100000 || size < 1 || size > 100) return Results.BadRequest();
+        var company = await access.Companies(user).SingleOrDefaultAsync(x => x.PublicId == tenant, ct);
+        if (company is null) return Results.NotFound();
+        return Results.Ok(await db.CompanyUsers.AsNoTracking().Where(x => x.CompanyId == company.Id && x.UserId != null)
+            .OrderBy(x => x.Id).Skip((page - 1) * size).Take(size)
+            .Select(x => new { x.UserId, x.TenantRole, x.JoinedAtDate }).ToListAsync(ct));
     }
 
     public sealed record RoleRequest(string Role);
@@ -102,15 +128,15 @@ public static class TenantEndpoints
         return Results.Created($"/api/v1/tenants/{tenant}/centers", new { center.PublicId, center.Name, center.VodType });
     }
 
-    private static async Task<IResult> Catalog(Guid tenant, Guid center, RadioDbContext db, ClaimsPrincipal user,
+    private static async Task<IResult> Catalog(Guid tenant, Guid center, RadioDbContext db, ClaimsPrincipal user, TenantAccess access,
         CancellationToken ct, int page = 1, int size = 25)
     {
         if (page < 1 || page > 100000 || size < 1 || size > 100) return Results.BadRequest();
-        var allowed = await access.Centers(user, tenant).SingleOrDefaultAsync(x => x.PublicId == center, ct);
-        if (allowed is null) return Results.NotFound();
-        var singles = db.SingleContents.AsNoTracking().Where(x => x.VodCenterId == allowed.Id && x.IsActive && !x.IsDeleted)
+        var allowed = access.Centers(user, tenant).Where(x => x.PublicId == center);
+        if (!await allowed.AnyAsync(ct)) return Results.NotFound();
+        var singles = db.SingleContents.AsNoTracking().Where(x => allowed.Any(v => v.Id == x.VodCenterId) && x.IsActive && !x.IsDeleted)
             .Select(x => new { x.PublicId, x.Title, x.Description, x.MediaType, x.UploadDate, Kind = "single" });
-        var series = db.SeriesContents.AsNoTracking().Where(x => x.VodCenterId == allowed.Id && x.IsActive && !x.IsDeleted)
+        var series = db.SeriesContents.AsNoTracking().Where(x => allowed.Any(v => v.Id == x.VodCenterId) && x.IsActive && !x.IsDeleted)
             .Select(x => new { x.PublicId, x.Title, x.Description, x.MediaType, x.UploadDate, Kind = "series" });
         var items = await singles.Concat(series).OrderByDescending(x => x.UploadDate).ThenBy(x => x.PublicId)
             .Skip((page - 1) * size).Take(size).ToListAsync(ct);

@@ -5,13 +5,11 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Kian.InternetRadio.Api.Tenancy;
 
-public sealed class TenantAccess(RadioDbContext db, DeploymentSettings deployment)
+public sealed class TenantAccess(RadioDbContext db)
 {
     public IQueryable<Company> Companies(ClaimsPrincipal user, bool requireOwner = false)
     {
         var query = db.Companies.AsNoTracking().Where(x => x.IsActive && !x.IsDeleted);
-        if (deployment.TenantId is Guid tenantId)
-            query = query.Where(x => x.PublicId == tenantId);
         if (user.Identity?.IsAuthenticated != true ||
             !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId) || userId <= 0)
             return query.Where(x => false);

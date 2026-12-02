@@ -19,6 +19,9 @@ public static class Startup
         services.AddConfigurationSqlDbContext<RadioDbContext>(configuration);
         services.AddBussinessStartup();
         services.AddEndpoints(typeof(Program).Assembly);
+        var origins = configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();
+        services.AddCors(options => options.AddPolicy("VodCorsPolicy", policy =>
+            policy.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod()));
         services.AddScoped<IApplicationDbInitializer, RadioDbInitializer>();
         return services;
     }

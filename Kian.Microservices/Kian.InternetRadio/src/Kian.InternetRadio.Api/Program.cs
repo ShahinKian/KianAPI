@@ -8,29 +8,34 @@ using Microsoft.OpenApi.Models;
 using Kian.InternetRadio.Api.Tenancy;
 using Microsoft.AspNetCore.RateLimiting;
 using System.Threading.RateLimiting;
+using System.Security.Claims;
 
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
 builder.Services.AddStartupServices(builder.Configuration);
 builder.Services.AddCors();
-builder.Services.AddSingleton(DeploymentSettings.Read(builder.Configuration));
+
 builder.Services.AddScoped<TenantAccess>();
 builder.Services.AddHealthChecks();
-builder.Services.AddRateLimiter(options => options.AddFixedWindowLimiter("tenant-api", limiter =>
+builder.Services.AddRateLimiter(options =>
 {
-    limiter.PermitLimit = 300;
-    limiter.Window = TimeSpan.FromMinutes(1);
-    limiter.QueueLimit = 0;
-}));
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("tenant-api", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "anonymous",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 300, Window = TimeSpan.FromMinutes(1), QueueLimit = 0
+        }));
+});
 Kian.InternetRadio.Api.Tenancy.TenantSecurity.AddTenantSecurity(builder.Services, builder.Configuration);
 var app = builder.Build();
 // Configure the HTTP request pipeline.
 app.AddConfigureApplication(serveStaticFiles: false);
 
 // add CORS
-app.UseCors("VodCorsPolicy");
 app.UseRouting();
+app.UseCors("VodCorsPolicy");
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
