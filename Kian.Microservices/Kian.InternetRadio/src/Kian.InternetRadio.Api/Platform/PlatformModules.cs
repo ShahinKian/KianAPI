@@ -7,6 +7,9 @@ public static class PlatformModules
 {
     public static void Register(IServiceCollection services, IConfiguration configuration)
     {
+        services.AddScoped<Kian.InternetRadio.Api.Tenancy.TenantPermissionService>();
+        if (configuration.GetConnectionString("AccessControl") is { Length: > 0 } accessControl)
+            services.AddDbContext<AccessControlDbContext>(options => options.UseSqlServer(accessControl));
         if (configuration.GetConnectionString("Portal") is { Length: > 0 } portal)
             services.AddDbContext<PortalDbContext>(options => options.UseSqlServer(portal));
         if (configuration.GetConnectionString("Commercial") is { Length: > 0 } commercial)
@@ -38,6 +41,8 @@ public static class PlatformModules
             LibraryEndpoints.Map(app);
             PlaybackEndpoints.Map(app);
         }
+        if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("AccessControl")))
+            Kian.InternetRadio.Api.Tenancy.AccessControlEndpoints.Map(app);
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Portal")))
             PortalEndpoints.Map(app);
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Commercial")))
