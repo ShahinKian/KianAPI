@@ -4,6 +4,11 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 
 public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options) : DbContext(options)
 {
+    public DbSet<ContentCategory> Categories => Set<ContentCategory>();
+    public DbSet<ContentCategoryLink> CategoryLinks => Set<ContentCategoryLink>();
+    public DbSet<ContentPerson> People => Set<ContentPerson>();
+    public DbSet<ContentCredit> Credits => Set<ContentCredit>();
+    public DbSet<ContentKeyword> Keywords => Set<ContentKeyword>();
     public DbSet<PlaybackSession> PlaybackSessions => Set<PlaybackSession>();
     public DbSet<Brand> Brands => Set<Brand>();
     public DbSet<BrandCenter> BrandCenters => Set<BrandCenter>();
@@ -13,6 +18,7 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
 
     protected override void OnModelCreating(ModelBuilder model)
     {
+        ContentMetadataConfiguration.Configure(model);
         model.Entity<PlaybackSession>(e =>
         {
             e.ToTable("PlaybackSession"); e.HasKey(x => x.Id);
