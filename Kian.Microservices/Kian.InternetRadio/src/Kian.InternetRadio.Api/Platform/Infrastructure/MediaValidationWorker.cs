@@ -10,7 +10,7 @@ using RabbitMQ.Client.Events;
 namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 
 public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceScopeFactory scopes, IAmazonS3 storage,
-    PrivateMediaOptions options, HlsTranscoder transcoder, MediaPreviewGenerator previews, MediaProcessingLease leases, IConfiguration config, ILogger<MediaValidationWorker> logger) : BackgroundService
+    PrivateMediaOptions options, HlsTranscoder transcoder, MediaPreviewGenerator previews, MediaProcessingLease leases, DerivativeReservationService reservations, IConfiguration config, ILogger<MediaValidationWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -201,11 +201,22 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                         }
                     }
                 }
+                var budget=long.MaxValue;
+                if (valid)
+                {
+                    budget=await reservations.ReserveAsync(row.TenantId,row.Id,lease,row.DurationMilliseconds??0,
+                        row.Width,row.Height,row.ContentType,ct);
+                    // Reservation updates rowversion in a separate context. Refresh concurrency state only.
+                    var persisted=await db.Assets.AsNoTracking().SingleAsync(x=>x.TenantId==tenant && x.Id==asset && x.ProcessingLeaseId==lease,ct);
+                    db.Entry(row).Property(x=>x.RowVersion).OriginalValue=persisted.RowVersion;
+                    row.ReservedDerivativeBytes=persisted.ReservedDerivativeBytes;
+                    db.Entry(row).Property(x=>x.ReservedDerivativeBytes).OriginalValue=persisted.ReservedDerivativeBytes;
+                }
                 if (valid && config.GetValue<bool>("MediaWorker:HlsEnabled") &&
                     (row.ContentType.StartsWith("audio/", StringComparison.Ordinal) || row.ContentType.StartsWith("video/", StringComparison.Ordinal)))
                 {
                     if (!await db.Variants.AnyAsync(x => x.TenantId == row.TenantId && x.AssetId == row.Id && x.Format == "HLS", ct))
-                        db.Variants.Add(await transcoder.CreateAsync(row, file, ct));
+                        db.Variants.Add(await transcoder.CreateAsync(row, file, ct, budget==long.MaxValue?budget:Math.Max(0,budget-(config.GetValue<bool>("MediaWorker:PreviewsEnabled")?5*1024*1024:0))));
                 }
                 if (valid)
                 {
@@ -229,6 +240,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                     }
                 }
                 row.Status = valid ? "Ready" : "Rejected";
+                if (valid) row.ReservedDerivativeBytes=0;
                 row.ProcessingLeaseId=null; row.ProcessingLeaseUntilUtc=null; row.ProcessingError=null;
                 await db.SaveChangesAsync(ct);
             }

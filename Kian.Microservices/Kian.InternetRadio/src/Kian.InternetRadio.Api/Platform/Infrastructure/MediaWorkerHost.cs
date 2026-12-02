@@ -18,6 +18,9 @@ public static class MediaWorkerHost
         if (!config.GetValue<bool>("MediaWorker:Enabled"))
             throw new InvalidOperationException("Enable MediaWorker:Enabled in the worker process.");
         builder.Services.AddDbContext<MediaAssetDbContext>(options=>options.UseSqlServer(media));
+        if (config.GetConnectionString("Commercial") is { Length: > 0 } commercial)
+            builder.Services.AddDbContext<CommercialDbContext>(options=>options.UseSqlServer(commercial));
+        builder.Services.AddScoped<MediaStorageQuota>();
         PlatformInfrastructure.Register(builder.Services,config);
         using var host=builder.Build();
         await host.RunAsync();

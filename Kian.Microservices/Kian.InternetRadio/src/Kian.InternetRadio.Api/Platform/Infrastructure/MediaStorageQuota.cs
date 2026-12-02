@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 
-public sealed record StorageUsage(long OriginalBytes,long VariantBytes,long? LimitBytes,bool EnforcementEnabled);
+public sealed record StorageUsage(long OriginalBytes,long VariantBytes,long? LimitBytes,bool EnforcementEnabled,long ReservedDerivativeBytes);
 
 public sealed class MediaStorageQuota(IServiceProvider services,IConfiguration configuration)
 {
@@ -28,7 +28,8 @@ public sealed class MediaStorageQuota(IServiceProvider services,IConfiguration c
     {
         var originals=await db.Assets.Where(x=>x.TenantId==tenant).SumAsync(x=>(long?)x.SizeBytes,ct) ?? 0;
         var variants=await db.Variants.Where(x=>x.TenantId==tenant).SumAsync(x=>(long?)x.SizeBytes,ct) ?? 0;
-        return new StorageUsage(originals,variants,limit,Enabled);
+        var reserved=await db.Assets.Where(x=>x.TenantId==tenant).SumAsync(x=>(long?)x.ReservedDerivativeBytes,ct) ?? 0;
+        return new StorageUsage(originals,variants,limit,Enabled,reserved);
     }
 
     // Caller must hold a serializable transaction covering this check and the inserted reservation.
@@ -37,6 +38,7 @@ public sealed class MediaStorageQuota(IServiceProvider services,IConfiguration c
         if (!Enabled) return true;
         if (limit is not long cap || cap<=0 || bytes<=0 || bytes>cap) return false;
         var usage=await UsageAsync(db,tenant,limit,ct);
-        return usage.OriginalBytes<=cap-bytes && usage.VariantBytes<=cap-bytes-usage.OriginalBytes;
+        return usage.OriginalBytes<=cap-bytes && usage.VariantBytes<=cap-bytes-usage.OriginalBytes &&
+            usage.ReservedDerivativeBytes<=cap-bytes-usage.OriginalBytes-usage.VariantBytes;
     }
 }

@@ -1,0 +1,39 @@
+using Kian.InternetRadio.DataAccess.Platform;
+using Microsoft.EntityFrameworkCore;
+
+namespace Kian.InternetRadio.Api.Platform.Infrastructure;
+
+public sealed class DerivativeReservationService(IServiceScopeFactory scopes, IConfiguration configuration)
+{
+    public async Task<long> ReserveAsync(Guid tenant,Guid asset,Guid lease,long duration,int? width,int? height,
+        string contentType,CancellationToken ct)
+    {
+        if (!configuration.GetValue<bool>("MediaQuota:Enforce")) return long.MaxValue;
+        var budget=0L;
+        if (configuration.GetValue<bool>("MediaWorker:HlsEnabled") && duration>0)
+        {
+            var rate=contentType.StartsWith("video/",StringComparison.Ordinal)
+                ? HlsRenditionProfile.Select(width??0,height??0,
+                    Math.Clamp(configuration.GetValue("MediaWorker:MaxVideoHeight",1080),360,1080)).Sum(p=>(long)p.Bandwidth)
+                : 160000L;
+            budget=checked((long)Math.Ceiling(duration/1000d*rate/8d*1.25)+1024*1024);
+        }
+        if (configuration.GetValue<bool>("MediaWorker:PreviewsEnabled")) budget=checked(budget+5*1024*1024);
+        await using var scope=scopes.CreateAsyncScope();
+        var db=scope.ServiceProvider.GetRequiredService<MediaAssetDbContext>();
+        var quota=scope.ServiceProvider.GetRequiredService<MediaStorageQuota>();
+        var limit=await quota.LimitAsync(tenant,ct);
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+        var row=await db.Assets.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==asset &&
+            x.ProcessingLeaseId==lease && x.Status=="Uploaded",ct);
+        if (row is null) throw new InvalidOperationException("Processing lease lost.");
+        // Retain previous reservation on interrupted attempts until reconciliation.
+        var required=Math.Max(budget,row.ReservedDerivativeBytes);
+        var additional=required-row.ReservedDerivativeBytes;
+        if (additional>0 && !await quota.CanReserveAsync(db,tenant,additional,limit,ct))
+            throw new InvalidOperationException("Derivative quota exceeded.");
+        row.ReservedDerivativeBytes=required;
+        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+        return required;
+    }
+}

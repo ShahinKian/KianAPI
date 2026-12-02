@@ -33,6 +33,7 @@ public static class PlatformInfrastructure
             services.AddSingleton<HlsTranscoder>();
             services.AddSingleton<MediaPreviewGenerator>();
             services.AddSingleton<MediaProcessingLease>();
+            services.AddSingleton<DerivativeReservationService>();
             services.AddSingleton<MultipartMediaStore>();
             if (config.GetValue<bool>("MediaWorker:CleanupEnabled") && !string.IsNullOrWhiteSpace(config.GetConnectionString("Media")))
                 services.AddHostedService<ExpiredMultipartWorker>();

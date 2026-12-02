@@ -11,7 +11,7 @@ public sealed class HlsTranscoder(IAmazonS3 storage, PrivateMediaOptions options
 {
     private static string Number(int n) => n.ToString(CultureInfo.InvariantCulture);
 
-    public async Task<MediaVariant> CreateAsync(MediaAsset asset, string input, CancellationToken ct)
+    public async Task<MediaVariant> CreateAsync(MediaAsset asset, string input, CancellationToken ct, long byteBudget = long.MaxValue)
     {
         var dir = Path.Combine(Path.GetTempPath(), "kian-hls-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
@@ -31,7 +31,7 @@ public sealed class HlsTranscoder(IAmazonS3 storage, PrivateMediaOptions options
                     var output = Path.Combine(dir,folder);
                     Directory.CreateDirectory(output);
                     await EncodeAsync(input,output,profile,ct);
-                    await UploadPlaylistAsync(output,folder + "/",variant,uploaded,ct);
+                    await UploadPlaylistAsync(output,folder + "/",variant,uploaded,ct,byteBudget);
                     Directory.Delete(output,recursive:true);
                     master.Append("#EXT-X-STREAM-INF:BANDWIDTH=").Append(Number(profile.Bandwidth))
                         .Append(",RESOLUTION=").Append(Number(profile.Width)).Append('x').Append(Number(profile.Height))
@@ -83,7 +83,7 @@ public sealed class HlsTranscoder(IAmazonS3 storage, PrivateMediaOptions options
             TimeSpan.FromMinutes(Math.Clamp(config.GetValue("MediaWorker:EncodeTimeoutMinutes",120),15,720)),ct);
     }
 
-    private async Task UploadPlaylistAsync(string directory,string relative,MediaVariant variant,List<string> uploaded,CancellationToken ct)
+    private async Task UploadPlaylistAsync(string directory,string relative,MediaVariant variant,List<string> uploaded,CancellationToken ct,long byteBudget)
     {
         var files = Directory.GetFiles(directory);
         if (!File.Exists(Path.Combine(directory,"index.m3u8")) || files.Length > 20000)
@@ -99,6 +99,8 @@ public sealed class HlsTranscoder(IAmazonS3 storage, PrivateMediaOptions options
 
     private async Task UploadFileAsync(string file,string relative,MediaVariant variant,List<string> uploaded,CancellationToken ct)
     {
+        var length = new FileInfo(file).Length;
+        if (length > byteBudget - variant.SizeBytes) throw new InvalidDataException("Derivative reservation exhausted.");
         var key = variant.ObjectPrefix+relative;
         await using var stream = File.OpenRead(file);
         await storage.PutObjectAsync(new PutObjectRequest { BucketName=options.Bucket,Key=key,InputStream=stream,
