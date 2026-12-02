@@ -3,6 +3,7 @@ on:
   push:
     branches: [main, 'feature/multitenant-aod-vod']
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

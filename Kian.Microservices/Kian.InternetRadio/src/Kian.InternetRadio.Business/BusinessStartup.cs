@@ -42,7 +42,8 @@ public static class BusinessStartup
         //// After: Enabling client validation only:
         services.AddFluentValidationClientsideAdapters();
         services.AddValidatorsFromAssembly(typeof(BusinessStartup).Assembly);
-        ///Add Register Automapper
+        // Register existing AutoMapper profiles explicitly; Mapster is retained for existing callers.
+        services.AddAutoMapper(cfg => { }, typeof(BusinessStartup).Assembly);
         services.AddMapster();
 
         //register custom services
