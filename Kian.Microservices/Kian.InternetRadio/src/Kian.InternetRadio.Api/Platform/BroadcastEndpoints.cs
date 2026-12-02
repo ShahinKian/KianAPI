@@ -15,6 +15,7 @@ public static class BroadcastEndpoints
         g.MapPut("/plans/{plan:guid}/slots", ReplaceSlots);
         g.MapPost("/plans/{plan:guid}/approve", Approve).RequireAuthorization("PlatformAdmin");
         g.MapPost("/plans/{plan:guid}/publish", Publish).RequireAuthorization("PlatformAdmin");
+        g.MapGet("/plans/{plan:guid}/slots", GetSlots);
         g.MapGet("/channels/{channel:guid}/epg", Epg);
         g.MapGet("/channels/{channel:guid}/rundown", Rundown).RequireAuthorization("PlatformAdmin");
         g.MapPost("/plans/{plan:guid}/events", RecordEvent).RequireAuthorization("PlatformAdmin");
@@ -186,6 +187,16 @@ public static class BroadcastEndpoints
         try { await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); }
         catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
         return Results.NoContent();
+    }
+
+    private static async Task<IResult> GetSlots(Guid tenant, Guid plan, StreamingDbContext db, TenantAccess access,
+        ClaimsPrincipal user, CancellationToken ct)
+    {
+        var row = await Plan(tenant, plan, db, access, user, ct);
+        if (row is null) return Results.NotFound();
+        var slots = await db.BroadcastSlots.AsNoTracking().Where(x => x.PlanId == plan)
+            .OrderBy(x => x.StartUtc).Take(2000).ToListAsync(ct);
+        return Results.Ok(new { row.Id, row.Revision, row.Status, row.RowVersion, slots });
     }
 
     private static async Task<IResult> Epg(Guid tenant, Guid channel, DateOnly date, StreamingDbContext db,
