@@ -32,7 +32,11 @@ public sealed class MultipartMediaStore(IAmazonS3 client, PrivateMediaOptions op
             result.AddRange(response.Parts.Select(p => new UploadedMediaPart(p.PartNumber.GetValueOrDefault(),p.ETag,p.Size.GetValueOrDefault())));
             if (response.IsTruncated != true) return result;
             if (result.Count > 10000) throw new InvalidDataException("Too many parts.");
-            request.PartNumberMarker = response.NextPartNumberMarker;
+            if (response.NextPartNumberMarker is not int next || next <= 0 ||
+                (int.TryParse(request.PartNumberMarker, System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out var previous) && next <= previous))
+                throw new InvalidDataException("Invalid multipart pagination marker.");
+            request.PartNumberMarker = next.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
     }
 
