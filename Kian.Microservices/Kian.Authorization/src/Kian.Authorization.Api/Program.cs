@@ -6,17 +6,19 @@ var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
 builder.Services.AddStartupServices(builder.Configuration);
+var origins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
+builder.Services.AddCors(options => options.AddPolicy("TrustedFrontends", policy =>
+    policy.WithOrigins(origins).AllowAnyMethod().AllowAnyHeader()));
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.
 app.AddConfigureApplication();
 
 // add CORS
-app.UseCors(x => x
-    .SetIsOriginAllowed(origin => true)
-    .AllowAnyMethod()
-    .AllowAnyHeader()
-    .AllowCredentials());
+app.UseRouting();
+app.UseCors("TrustedFrontends");
+app.UseAuthentication();
+app.UseAuthorization();
 
 //Register all endpoints
 RouteGroupBuilder versionedGroup=app.MapGroup("api/v{version:apiVersion}");

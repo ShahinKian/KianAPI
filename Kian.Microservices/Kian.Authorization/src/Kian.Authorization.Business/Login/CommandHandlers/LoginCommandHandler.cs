@@ -43,7 +43,7 @@ public class LoginCommandHandler : IRequestHandler<LoginCommand, Result<LoginRes
         if (string.IsNullOrWhiteSpace(request.model.Username) || string.IsNullOrWhiteSpace(request.model.Password))
             return Result.Failure<LoginResultViewModel>(AuthError.Login);
         var user=await _userService.FindUserAsync(request.model.Username);
-        if (user is null || !user.IsActive)
+        if (user is null || !user.IsActive || user.IsDeleted || string.IsNullOrWhiteSpace(user.PasswordHashed))
         {
             return Result.Failure<LoginResultViewModel>(AuthError.Login);
         }

@@ -8,6 +8,7 @@ using Kian.Core.Extentions;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
 
 namespace Kian.Authorization.DataAccess.Context;
 
@@ -43,9 +44,16 @@ public class AuthDbInitializer : IApplicationDbInitializer
                 context.SaveChanges();
              }
 
-             //Seed Users
+             // Bootstrap only an empty user database, with explicitly supplied credentials.
+             if (context.Users.IgnoreQueryFilters().Any()) return;
+             using var scope = _serviceScopeFactory.CreateScope();
+             var configuration = scope.ServiceProvider.GetRequiredService<IConfiguration>();
+             var password = configuration["BootstrapAdmin:Password"];
+             var phone = configuration["BootstrapAdmin:PhoneNumber"];
+             if (string.IsNullOrWhiteSpace(password) || password.Length < 16 || string.IsNullOrWhiteSpace(phone))
+                 return;
              var passwordHasher = new PasswordHasher<object>();
-             var hashedPassword=passwordHasher.HashPassword(null,"3262148");
+             var hashedPassword=passwordHasher.HashPassword(new object(), password);
              var addUser=new User{
                 PublicId=Guid.NewGuid(),
                 Username ="admin",
@@ -53,10 +61,10 @@ public class AuthDbInitializer : IApplicationDbInitializer
                 PasswordHashed=hashedPassword,
                 FisrtName="مدیریت",
                 LastName="سایت",
-                PhoneNumberConfirmed=true,
-                Email="text@test.com",
-                PhoneNumber="09121234567",
-                EmailConfirmed=true,
+                PhoneNumberConfirmed=false,
+                Email=null,
+                PhoneNumber=phone,
+                EmailConfirmed=false,
                 IsActive=true                
              };
 

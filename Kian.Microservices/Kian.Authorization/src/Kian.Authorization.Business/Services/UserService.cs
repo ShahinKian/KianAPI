@@ -31,12 +31,12 @@ public class UserService : EntityRepository<User>, IUserService
     public async Task<bool> CheckLogin(string username, string password)
     {
         var user=await FindUserAsync(username);
-        if(user is null) return false;
+        if (user is null || !user.IsActive || user.IsDeleted || string.IsNullOrWhiteSpace(user.PasswordHashed) || string.IsNullOrWhiteSpace(password)) return false;
         var passwordHasher = new PasswordHasher<object>();
         var result=passwordHasher.VerifyHashedPassword(null,
         user.PasswordHashed,
         password);
-        if(result==PasswordVerificationResult.Success)
+        if(result is PasswordVerificationResult.Success or PasswordVerificationResult.SuccessRehashNeeded)
         {
           return true;
         }
@@ -49,7 +49,7 @@ public class UserService : EntityRepository<User>, IUserService
         return _entity.FirstOrDefaultAsync(x=>x.Username==username);
     }
 
-    public ValueTask<User> FindUserAsync(long userId)=>_entity.FindAsync(userId);
+    public async ValueTask<User> FindUserAsync(long userId) => await _entity.FirstOrDefaultAsync(x => x.Id == userId && !x.IsDeleted);
 
 
     public ValueTask<User> GetCurrentUserAsync()
@@ -62,11 +62,9 @@ public class UserService : EntityRepository<User>, IUserService
     {
         var claimIdentity=_contextAccessor.HttpContext?.User.Identity as ClaimsIdentity;
         var userDataClaim=claimIdentity?.FindFirst(ClaimTypes.UserData);
-        var userId=userDataClaim.Value;
+        var userId=userDataClaim?.Value;
 
-        return string.IsNullOrWhiteSpace(userId)
-        ?0
-        :long.Parse(userId,NumberStyles.Number,CultureInfo.InvariantCulture);
+        return long.TryParse(userId, NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id > 0 ? id : 0;
     }
 
     public async Task<string> GetSerialNumberAsync(long userId)

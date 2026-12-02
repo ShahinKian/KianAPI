@@ -86,9 +86,12 @@ public static class BusinessStartup
             })
             .AddJwtBearer(cfg =>
             {
-                cfg.RequireHttpsMetadata = false;
-                cfg.SaveToken = true;
+                cfg.RequireHttpsMetadata = true;
+                cfg.SaveToken = false;
                 var bearerTokenOption = configuration.GetSection(key: "BearerTokens").Get<BearerTokensOptions>() ?? throw new InvalidOperationException(message: "bearerTokenOption is null");
+                if (string.IsNullOrWhiteSpace(bearerTokenOption.Key) || Encoding.UTF8.GetByteCount(bearerTokenOption.Key) < 32 ||
+                    string.IsNullOrWhiteSpace(bearerTokenOption.Issuer) || string.IsNullOrWhiteSpace(bearerTokenOption.Audience))
+                    throw new InvalidOperationException("Configure a strong JWT key, issuer and audience.");
                 cfg.TokenValidationParameters = new TokenValidationParameters
                 {
                     // site that makes the token
@@ -102,6 +105,8 @@ public static class BusinessStartup
 
                     // verify signature to avoid tampering
                     ValidateIssuerSigningKey = true,
+                    ValidAlgorithms = new[] { SecurityAlgorithms.HmacSha256 },
+                    RequireExpirationTime = true,
                     ValidateLifetime = true, // validate the expiration
                     // tolerance for the expiration date
                     ClockSkew = TimeSpan.Zero
@@ -114,7 +119,7 @@ public static class BusinessStartup
                         var logger = context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>()
                             .CreateLogger(nameof(JwtBearerEvents));
 
-                        logger.LogError(context.Exception, message: "Authentication failed");
+                        logger.LogWarning("Authentication failed: {ExceptionType}", context.Exception.GetType().Name);
 
                         return Task.CompletedTask;
                     },
@@ -136,7 +141,7 @@ public static class BusinessStartup
                         var logger = context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>()
                             .CreateLogger(nameof(JwtBearerEvents));
 
-                        logger.LogError(context.Error, "OnChallenge error {Error}", context.ErrorDescription);
+                        logger.LogDebug("Authentication challenge issued.");
 
                         return Task.CompletedTask;
                     }

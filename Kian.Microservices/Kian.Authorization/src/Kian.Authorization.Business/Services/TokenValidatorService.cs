@@ -51,7 +51,7 @@ public class TokenValidatorService(
         }
 
         var userIdString=claimIdentity.FindFirst(ClaimTypes.UserData)?.Value;
-        if(!long.TryParse(userIdString,NumberStyles.Number,CultureInfo.InvariantCulture,out var userId))
+        if(!long.TryParse(userIdString,NumberStyles.Number,CultureInfo.InvariantCulture,out var userId) || userId <= 0)
         {
             context.Fail(failureMessage:"This is not our issued token.It has no user-id.");
             return ;
@@ -59,10 +59,11 @@ public class TokenValidatorService(
 
         var user=await _userService.FindUserAsync(userId);
         if(user==null || !string.Equals(user.SerialNumber,serialNumberClaim.Value,StringComparison.Ordinal)||
-        !user.IsActive)
+        !user.IsActive || user.IsDeleted)
         {
             // user has changed his/her password/roles/stat/IsActive
             context.Fail(failureMessage:"This token is expired.Please login again.");
+            return;
         }
         if(context.SecurityToken is not JsonWebToken accessToken ||
         string.IsNullOrWhiteSpace(accessToken.UnsafeToString())
@@ -71,6 +72,6 @@ public class TokenValidatorService(
             context.Fail(failureMessage:"This is not in our database.");
             return;
         }
-        await _userService.UpdateUserLastActivityDateAsync(userId);
+        // Validation is read-only. Activity tracking belongs to a separate metering flow.
     }
 }
