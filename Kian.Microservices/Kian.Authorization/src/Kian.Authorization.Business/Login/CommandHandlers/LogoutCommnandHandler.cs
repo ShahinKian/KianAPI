@@ -40,6 +40,12 @@ public class LogoutCommnandHandler : IRequestHandler<LogoutCommnand, Result<bool
         
         // The Jwt implementation does not support "revoke OAuth token" (logout) by design.
         // Delete the user's tokens from the database (revoke its bearer token)
+        if (long.TryParse(userIdValue, out var userId) && userId > 0)
+        {
+            var header = _httpContextAccessor.HttpContext?.Request.Headers.Authorization.ToString();
+            if (header != null && header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+                await _tokenStoreService.RevokeAccessTokenAsync(header[7..].Trim(), userId);
+        }
         await _tokenStoreService.RevokeUserBearerTokensAsync(userIdValue,request.refreshToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 

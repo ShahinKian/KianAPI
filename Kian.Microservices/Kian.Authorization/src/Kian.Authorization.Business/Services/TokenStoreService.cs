@@ -69,6 +69,14 @@ public class TokenStoreService : EntityRepository<UserToken>, ITokenStoreService
 
     }
 
+    public async Task RevokeAccessTokenAsync(string accessToken, long userId)
+    {
+        if (userId <= 0 || string.IsNullOrWhiteSpace(accessToken)) return;
+        var hash = _securityService.GetSha256Hash(accessToken);
+        var tokens = await _entity.Where(x => x.UserId == userId && x.AccessTokenHash == hash).ToListAsync();
+        _entity.RemoveRange(tokens);
+    }
+
     public async Task DeleteExpiredTokensAsync()
     {
         var now = DateTimeOffset.UtcNow;

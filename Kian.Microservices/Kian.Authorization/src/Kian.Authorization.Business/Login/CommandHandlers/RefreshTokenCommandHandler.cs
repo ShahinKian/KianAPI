@@ -40,7 +40,7 @@ public class RefreshTokenCommandHandler : IRequestHandler<RefreshTokenCommand, R
 
     public async Task<Result<RefreshTokenViewModel>> Handle(RefreshTokenCommand request, CancellationToken cancellationToken)
     {
-        if(request.model.RefreshToken is null) return Result.Failure<RefreshTokenViewModel>(AuthError.NullModel("اطلاعات ارسالی نمی تواند خالی باشد"));
+        if(request.model?.RefreshToken is null) return Result.Failure<RefreshTokenViewModel>(AuthError.NullModel("اطلاعات ارسالی نمی تواند خالی باشد"));
         var refreshTokenValue=request.model.RefreshToken;
 
         if(string.IsNullOrWhiteSpace(refreshTokenValue))
@@ -56,7 +56,7 @@ public class RefreshTokenCommandHandler : IRequestHandler<RefreshTokenCommand, R
         }
 
         var resultUser=await _userService.FindUserAsync(token.UserId);
-        if (resultUser is null || !resultUser.IsActive)
+        if (resultUser is null || !resultUser.IsActive || resultUser.IsDeleted)
         {
             return Result.Failure<RefreshTokenViewModel>(AuthError.NotAccess);
         }

@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Kian.Core.Services.Token;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Kian.Authorization.Business.Services;
 
@@ -63,6 +64,14 @@ public class TokenValidatorService(
         {
             // user has changed his/her password/roles/stat/IsActive
             context.Fail(failureMessage:"This token is expired.Please login again.");
+            return;
+        }
+        var roles = await context.HttpContext.RequestServices.GetRequiredService<IRoleService>().FindUserRolesAsync(userId);
+        var currentRoles = roles.Select(x => x.RoleName).ToHashSet(StringComparer.Ordinal);
+        var tokenRoles = claimIdentity.FindAll(ClaimTypes.Role).Select(x => x.Value).ToHashSet(StringComparer.Ordinal);
+        if (!currentRoles.SetEquals(tokenRoles))
+        {
+            context.Fail("User roles changed. Please login again.");
             return;
         }
         if(context.SecurityToken is not JsonWebToken accessToken ||

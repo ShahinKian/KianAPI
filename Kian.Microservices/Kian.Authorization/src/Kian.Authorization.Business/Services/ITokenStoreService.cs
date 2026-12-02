@@ -12,6 +12,7 @@ public interface ITokenStoreService:IEntityRepository<UserToken>
     Task AddUserTokenAsync(UserToken userToken);
     Task AddUserTokenAsync(User user, string refreshTokenSerial, string accessToken, string refreshTokenSourceSerial);
     Task<bool> IsValidTokenAsync(string accessToken, long userId);
+    Task RevokeAccessTokenAsync(string accessToken, long userId);
     Task DeleteExpiredTokensAsync();
     Task<UserToken> FindTokenAsync(string refreshTokenValue);
     Task DeleteTokenAsync(string refreshTokenValue);

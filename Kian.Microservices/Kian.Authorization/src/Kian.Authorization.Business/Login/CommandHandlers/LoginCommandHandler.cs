@@ -40,7 +40,7 @@ public class LoginCommandHandler : IRequestHandler<LoginCommand, Result<LoginRes
 
     public async Task<Result<LoginResultViewModel>> Handle(LoginCommand request, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(request.model.Username) || string.IsNullOrWhiteSpace(request.model.Password))
+        if (request.model is null || string.IsNullOrWhiteSpace(request.model.Username) || string.IsNullOrWhiteSpace(request.model.Password))
             return Result.Failure<LoginResultViewModel>(AuthError.Login);
         var user=await _userService.FindUserAsync(request.model.Username);
         if (user is null || !user.IsActive || user.IsDeleted || string.IsNullOrWhiteSpace(user.PasswordHashed))
