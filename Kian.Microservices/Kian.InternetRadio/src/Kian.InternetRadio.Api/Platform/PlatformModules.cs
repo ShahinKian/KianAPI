@@ -45,6 +45,9 @@ public static class PlatformModules
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Advertising")))
             AdvertisingEndpoints.Map(app);
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Streaming")))
+        {
             StreamingEndpoints.Map(app);
+            BroadcastEndpoints.Map(app);
+        }
     }
 }
