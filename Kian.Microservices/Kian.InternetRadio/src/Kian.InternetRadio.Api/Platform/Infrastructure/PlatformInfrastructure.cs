@@ -35,6 +35,7 @@ public static class PlatformInfrastructure
             services.AddSingleton<MediaProcessingLease>();
             services.AddSingleton<DerivativeReservationService>();
             services.AddSingleton<MultipartMediaStore>();
+            services.AddSingleton<MediaInventoryService>();
             if (config.GetValue<bool>("MediaWorker:CleanupEnabled") && !string.IsNullOrWhiteSpace(config.GetConnectionString("Media")))
                 services.AddHostedService<ExpiredMultipartWorker>();
             if (config.GetValue<bool>("MediaWorker:Enabled") && !string.IsNullOrWhiteSpace(config.GetConnectionString("Media")) && !string.IsNullOrWhiteSpace(config.GetConnectionString("RabbitMQ")))
