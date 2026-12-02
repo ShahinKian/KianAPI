@@ -1,0 +1,123 @@
+using System.Diagnostics;
+using System.Text.Json;
+using Amazon.S3;
+using Amazon.S3.Model;
+using Kian.InternetRadio.DataAccess.Platform;
+using Microsoft.EntityFrameworkCore;
+using RabbitMQ.Client;
+using RabbitMQ.Client.Events;
+
+namespace Kian.InternetRadio.Api.Platform.Infrastructure;
+
+public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceScopeFactory scopes, IAmazonS3 storage,
+    PrivateMediaOptions options, ILogger<MediaValidationWorker> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                await using var connection = await factory.CreateConnectionAsync(stoppingToken);
+                await using var channel = await connection.CreateChannelAsync(cancellationToken: stoppingToken);
+                await channel.ExchangeDeclareAsync("kian.events", ExchangeType.Topic, durable: true, cancellationToken: stoppingToken);
+                await channel.QueueDeclareAsync("kian.media.uploaded", durable: true, exclusive: false, autoDelete: false, cancellationToken: stoppingToken);
+                await channel.QueueBindAsync("kian.media.uploaded", "kian.events", "media.uploaded", cancellationToken: stoppingToken);
+                await channel.BasicQosAsync(0, 1, false, stoppingToken);
+                var consumer = new AsyncEventingBasicConsumer(channel);
+                consumer.ReceivedAsync += async (_, delivery) =>
+                {
+                    try
+                    {
+                        var message = JsonSerializer.Deserialize<PlatformEvent>(delivery.Body.Span)
+                            ?? throw new InvalidDataException("Invalid media event.");
+                        await ValidateAsync(message, stoppingToken);
+                        await channel.BasicAckAsync(delivery.DeliveryTag, false, stoppingToken);
+                    }
+                    catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+                    {
+                        logger.LogError(ex, "Media validation failed");
+                        await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+                        await channel.BasicNackAsync(delivery.DeliveryTag, false, requeue: true, cancellationToken: stoppingToken);
+                    }
+                };
+                await channel.BasicConsumeAsync("kian.media.uploaded", false, consumer, stoppingToken);
+                while (connection.IsOpen && channel.IsOpen)
+                    await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+            }
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            {
+                logger.LogError(ex, "Media worker disconnected");
+                await Task.Delay(TimeSpan.FromSeconds(10), stoppingToken);
+            }
+        }
+    }
+
+    private async Task ValidateAsync(PlatformEvent message, CancellationToken ct)
+    {
+        if (message.Type != "media.uploaded") return;
+        using var payload = JsonDocument.Parse(message.Payload);
+        var asset = payload.RootElement.GetProperty("assetId").GetGuid();
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<MediaAssetDbContext>();
+        var row = await db.Assets.SingleOrDefaultAsync(x => x.TenantId == message.TenantId && x.Id == asset, ct);
+        if (row is null || row.Status != "Uploaded") return;
+        var key = $"tenants/{row.TenantId:D}/assets/{row.Id:D}/original";
+        if (!string.Equals(row.StorageKey, key, StringComparison.Ordinal)) throw new InvalidDataException("Invalid storage key.");
+        var file = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        try
+        {
+            using var response = await storage.GetObjectAsync(new GetObjectRequest { BucketName = options.Bucket, Key = key }, ct);
+            if (response.ContentLength != row.SizeBytes || response.ContentLength > 20 * 1024 * 1024)
+            {
+                row.Status = "Rejected"; await db.SaveChangesAsync(ct); return;
+            }
+            await using (var output = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                await response.ResponseStream.CopyToAsync(output, ct);
+            var info = new ProcessStartInfo("ffprobe")
+            {
+                UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
+            };
+            foreach (var arg in new[] { "-v", "error", "-protocol_whitelist", "file,pipe", "-show_entries", "stream=codec_type:format=format_name", "-of", "json", file })
+                info.ArgumentList.Add(arg);
+            using var process = Process.Start(info) ?? throw new InvalidOperationException("ffprobe did not start.");
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(30));
+            try
+            {
+                var stdout = process.StandardOutput.ReadToEndAsync(timeout.Token);
+                var stderr = process.StandardError.ReadToEndAsync(timeout.Token);
+                await process.WaitForExitAsync(timeout.Token);
+                var result = await stdout; _ = await stderr;
+                var valid = false;
+                if (process.ExitCode == 0)
+                {
+                    using var probe = JsonDocument.Parse(result);
+                    var streams = probe.RootElement.GetProperty("streams").EnumerateArray()
+                        .Select(x => x.GetProperty("codec_type").GetString()).ToArray();
+                    var format = probe.RootElement.GetProperty("format").GetProperty("format_name").GetString() ?? "";
+                    var formats = format.Split(',');
+                    valid = row.ContentType switch
+                    {
+                        "audio/mpeg" => streams.Contains("audio") && formats.Contains("mp3"),
+                        "audio/wav" => streams.Contains("audio") && formats.Contains("wav"),
+                        "audio/mp4" => streams.Contains("audio") && formats.Contains("mp4") && !streams.Contains("video"),
+                        "video/mp4" => streams.Contains("video") && formats.Contains("mp4"),
+                        "video/webm" => streams.Contains("video") && formats.Contains("webm"),
+                        "image/jpeg" => streams.Contains("video") && formats.Contains("jpeg_pipe"),
+                        "image/png" => streams.Contains("video") && formats.Contains("png_pipe"),
+                        "image/webp" => streams.Contains("video") && formats.Contains("webp_pipe"),
+                        _ => false
+                    };
+                }
+                row.Status = valid ? "Ready" : "Rejected";
+                await db.SaveChangesAsync(ct);
+            }
+            finally
+            {
+                if (!process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(CancellationToken.None); }
+            }
+        }
+        finally { File.Delete(file); }
+    }
+}
