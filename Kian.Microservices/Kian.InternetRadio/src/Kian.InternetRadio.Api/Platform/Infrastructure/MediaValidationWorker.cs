@@ -19,24 +19,36 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
             try
             {
                 await using var connection = await factory.CreateConnectionAsync(stoppingToken);
-                await using var channel = await connection.CreateChannelAsync(cancellationToken: stoppingToken);
+                await using var channel = await connection.CreateChannelAsync(new CreateChannelOptions(publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true), stoppingToken);
                 await channel.ExchangeDeclareAsync("kian.events", ExchangeType.Topic, durable: true, cancellationToken: stoppingToken);
                 await channel.QueueDeclareAsync("kian.media.uploaded", durable: true, exclusive: false, autoDelete: false, cancellationToken: stoppingToken);
                 await channel.QueueBindAsync("kian.media.uploaded", "kian.events", "media.uploaded", cancellationToken: stoppingToken);
+                await channel.QueueDeclareAsync("kian.media.dead", durable:true, exclusive:false, autoDelete:false,cancellationToken:stoppingToken);
                 await channel.BasicQosAsync(0, 1, false, stoppingToken);
                 var consumer = new AsyncEventingBasicConsumer(channel);
                 consumer.ReceivedAsync += async (_, delivery) =>
                 {
                     try
                     {
-                        var message = JsonSerializer.Deserialize<PlatformEvent>(delivery.Body.Span)
-                            ?? throw new InvalidDataException("Invalid media event.");
+                        PlatformEvent? message;
+                        try { message=JsonSerializer.Deserialize<PlatformEvent>(delivery.Body.Span); }
+                        catch (JsonException) { message=null; }
+                        if (message is null || message.Type!="media.uploaded" || message.TenantId==Guid.Empty)
+                        {
+                            await channel.BasicPublishAsync("","kian.media.dead",mandatory:true,
+                                basicProperties:new BasicProperties { Persistent=true,ContentType="application/json" },
+                                body:JsonSerializer.SerializeToUtf8Bytes(new { reason="InvalidEnvelope",receivedUtc=DateTimeOffset.UtcNow }),
+                                cancellationToken:stoppingToken);
+                            await channel.BasicAckAsync(delivery.DeliveryTag,false,stoppingToken);
+                            return;
+                        }
                         if (!await ProcessAsync(message, stoppingToken))
                         {
                             await Task.Delay(TimeSpan.FromSeconds(15), stoppingToken);
                             await channel.BasicNackAsync(delivery.DeliveryTag,false,requeue:true,cancellationToken:stoppingToken);
                             return;
                         }
+                        await PublishFailureAsync(channel,message,stoppingToken);
                         await channel.BasicAckAsync(delivery.DeliveryTag, false, stoppingToken);
                     }
                     catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
@@ -56,6 +68,30 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                 await Task.Delay(TimeSpan.FromSeconds(10), stoppingToken);
             }
         }
+    }
+
+    private async Task PublishFailureAsync(IChannel channel,PlatformEvent message,CancellationToken ct)
+    {
+        Guid asset;
+        try
+        {
+            using var payload=JsonDocument.Parse(message.Payload);
+            asset=payload.RootElement.GetProperty("assetId").GetGuid();
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException or FormatException or ArgumentNullException)
+        {
+            await channel.BasicPublishAsync("","kian.media.dead",mandatory:true,
+                basicProperties:new BasicProperties { Persistent=true,MessageId=message.Id.ToString("N") },
+                body:JsonSerializer.SerializeToUtf8Bytes(new { message.Id,message.TenantId,reason="InvalidPayload" }),cancellationToken:ct);
+            return;
+        }
+        await using var scope=scopes.CreateAsyncScope();
+        var db=scope.ServiceProvider.GetRequiredService<MediaAssetDbContext>();
+        var failed=await db.Assets.AsNoTracking().AnyAsync(x=>x.TenantId==message.TenantId && x.Id==asset && x.Status=="Failed",ct);
+        if (!failed) return;
+        await channel.BasicPublishAsync("","kian.media.dead",mandatory:true,
+            basicProperties:new BasicProperties { Persistent=true,MessageId=message.Id.ToString("N") },
+            body:JsonSerializer.SerializeToUtf8Bytes(new { message.Id,message.TenantId,assetId=asset,reason="AttemptsExhausted" }),cancellationToken:ct);
     }
 
     private async Task<bool> ProcessAsync(PlatformEvent message,CancellationToken ct)
