@@ -11,6 +11,7 @@ public static class LibraryEndpoints
     {
         var g = app.MapGroup("/api/v1/tenants/{tenant:guid}/library").RequireAuthorization().RequireRateLimiting("tenant-api");
         ContentMetadataEndpoints.Map(g);
+        ContentWorkflowEndpoints.Map(g);
         g.MapPost("/brands", CreateBrand);
         g.MapPost("/brands/{brand:guid}/centers/{center:guid}", BindCenter);
         g.MapPost("/contents", CreateContent);
@@ -72,6 +73,7 @@ public static class LibraryEndpoints
         if (input.EndUtc <= input.StartUtc) return Results.BadRequest();
         var row = await db.Contents.SingleOrDefaultAsync(x => x.TenantId == tenant && x.Id == content, ct);
         if (row is null) return Results.NotFound();
+        if (row.Status is not ("Approved" or "Published")) return Results.Conflict("Content must be approved first.");
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
         var publication = await db.Publications.SingleOrDefaultAsync(x => x.TenantId == tenant && x.ContentId == content && x.CenterId == center, ct);
         if (publication is null)
@@ -81,6 +83,7 @@ public static class LibraryEndpoints
         }
         publication.StartUtc = input.StartUtc.ToUniversalTime(); publication.EndUtc = input.EndUtc?.ToUniversalTime();
         publication.Enabled = true; row.Status = "Published";
+        await ContentWorkflowService.RecordAsync(db,row,long.Parse(user.FindFirst(ClaimTypes.NameIdentifier)!.Value,System.Globalization.CultureInfo.InvariantCulture),"Publish","",ct);
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); return Results.NoContent();
     }
 

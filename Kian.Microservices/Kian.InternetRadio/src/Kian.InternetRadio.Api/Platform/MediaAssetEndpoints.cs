@@ -23,7 +23,7 @@ public static class MediaAssetEndpoints
         LibraryDbContext library, IPrivateMediaStore storage, TenantPermissionService permissions, ClaimsPrincipal user, CancellationToken ct)
     {
         if (!await permissions.AllowsAsync(user, tenant, TenantPermissions.MediaUpload, null, ct) ||
-            !await library.Contents.AnyAsync(x => x.TenantId == tenant && x.Id == content, ct)) return Results.NotFound();
+            !await library.Contents.AnyAsync(x => x.TenantId == tenant && x.Id == content && x.Status == "Draft", ct)) return Results.NotFound();
         if (file.Length <= 0 || file.Length > 20 * 1024 * 1024 || !AllowedTypes.Contains(file.ContentType) ||
             string.IsNullOrWhiteSpace(file.FileName)) return Results.BadRequest();
         var name = Path.GetFileName(file.FileName);
