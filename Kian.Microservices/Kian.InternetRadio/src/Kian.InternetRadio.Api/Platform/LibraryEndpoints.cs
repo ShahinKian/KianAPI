@@ -10,6 +10,7 @@ public static class LibraryEndpoints
     public static void Map(WebApplication app)
     {
         var g = app.MapGroup("/api/v1/tenants/{tenant:guid}/library").RequireAuthorization().RequireRateLimiting("tenant-api");
+        ContentMetadataEndpoints.Map(g);
         g.MapPost("/brands", CreateBrand);
         g.MapPost("/brands/{brand:guid}/centers/{center:guid}", BindCenter);
         g.MapPost("/contents", CreateContent);
