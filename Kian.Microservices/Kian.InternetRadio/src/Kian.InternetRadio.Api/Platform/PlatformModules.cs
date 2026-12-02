@@ -39,6 +39,7 @@ public static class PlatformModules
             MultipartMediaEndpoints.Map(app);
             HlsEndpoints.Map(app);
             MediaPreviewEndpoints.Map(app);
+            MediaCoverEndpoints.Map(app);
         }
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Library")))
         {
