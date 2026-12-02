@@ -64,7 +64,6 @@ public static class ServiceCollectionExtensions
             options.GroupNameFormat = "'v'V";
             options.SubstituteApiVersionInUrl = true;
         });
-        services.AddSingleton<SoftDeleteInterceptor>();
         services.AddScoped<IFileUpladService, FileUpladService>();
         services.AddScoped<IAntiForgeryCookieService, AntiForgeryCookieService>();
         services.AddSingleton<ISecurityService, SecurityService>();

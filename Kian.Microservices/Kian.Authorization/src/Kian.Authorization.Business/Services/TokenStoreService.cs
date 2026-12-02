@@ -60,7 +60,7 @@ public class TokenStoreService : EntityRepository<UserToken>, ITokenStoreService
             RefreshTokenIdHashSource = string.IsNullOrWhiteSpace(refreshTokenSourceSerial)
          ? null : _securityService.GetSha256Hash(refreshTokenSourceSerial),
             AccessTokenHash = _securityService.GetSha256Hash(accessToken),
-            RefreshTokenExpiresDateTime = now.AddMinutes(_configuration.Value.AccessTokenExpirationMinutes),
+            RefreshTokenExpiresDateTime = now.AddMinutes(_configuration.Value.RefreshTokenExpirationMinutes),
             AccessTokenExpiresDateTime = now.AddMinutes(_configuration.Value.AccessTokenExpirationMinutes),
             PublicId=Guid.NewGuid()
         };
@@ -109,7 +109,7 @@ public class TokenStoreService : EntityRepository<UserToken>, ITokenStoreService
             return Task.FromResult<UserToken>(result: null);
         }
         var refreshTokenIdHash = _securityService.GetSha256Hash(refreshTokenSerial);
-        return _entity.Include(x => x.User).FirstOrDefaultAsync(x => x.RefreshTokenIdHash == refreshTokenIdHash);
+        return _entity.Include(x => x.User).FirstOrDefaultAsync(x => x.RefreshTokenIdHash == refreshTokenIdHash && x.RefreshTokenExpiresDateTime > DateTimeOffset.UtcNow);
     }
 
     public async Task InvalidateUserTokensAsync(long userId) =>

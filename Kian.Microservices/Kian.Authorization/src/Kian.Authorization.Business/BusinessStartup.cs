@@ -59,7 +59,7 @@ public static class BusinessStartup
                         "http://localhost:3000") //Note:  The URL must be specified without a trailing slash (/).
                     .AllowAnyMethod()
                     .AllowAnyHeader()
-                    .SetIsOriginAllowed(host => true)
+                    
                     .AllowCredentials());
         });
     public static void AddCustomJwtBearer(this IServiceCollection services, IConfiguration configuration)
@@ -118,6 +118,11 @@ public static class BusinessStartup
                         var tokenValidatorService =
                             context.HttpContext.RequestServices.GetRequiredService<ITokenValidatorService>();
 
+                        if (context.Principal?.FindFirst("token_use")?.Value != "access")
+                        {
+                            context.Fail("Invalid token type.");
+                            return Task.CompletedTask;
+                        }
                         return tokenValidatorService.ValidateAsync(context);
                     },
                     OnMessageReceived = context => { return Task.CompletedTask; },

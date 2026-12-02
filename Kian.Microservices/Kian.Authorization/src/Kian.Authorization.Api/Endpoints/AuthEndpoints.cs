@@ -47,8 +47,6 @@ public class AuthEndpoints : IEndpointDefinition
 
     private static async Task<IResult> RefreshToken(ISender sender, Token model)
     {
-        Console.WriteLine("token is");
-        Console.WriteLine(model.RefreshToken);
         var createCommand = new RefreshTokenCommand(model);
         var result = await sender.Send(createCommand);
         return result.IsSuccess ? Results.Ok(result.Value) : result.ToErrorResult();

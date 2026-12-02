@@ -56,6 +56,10 @@ public class RefreshTokenCommandHandler : IRequestHandler<RefreshTokenCommand, R
         }
 
         var resultUser=await _userService.FindUserAsync(token.UserId);
+        if (resultUser is null || !resultUser.IsActive)
+        {
+            return Result.Failure<RefreshTokenViewModel>(AuthError.NotAccess);
+        }
         var userDtoes=new UserDto
         {
             Id=resultUser.Id,

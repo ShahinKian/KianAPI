@@ -90,8 +90,9 @@ configuration ?? throw new ArgumentNullException(nameof(configuration));
         catch (Exception ex)
         {
 
-            _logger.LogError(ex, "Failed to validate refreshTokenValue: {RefreshTokenValue}", refreshTokenValue);
+            _logger.LogWarning("Refresh token validation failed: {ExceptionType}", ex.GetType().Name);
         }
+        if (decodedRefreshTokenPrincipal?.FindFirst("token_use")?.Value != "refresh") return null;
         return decodedRefreshTokenPrincipal?.Claims
                                    ?.FirstOrDefault(c => string.Equals(
                                     c.Type, ClaimTypes.SerialNumber,
@@ -124,6 +125,7 @@ configuration ?? throw new ArgumentNullException(nameof(configuration));
         new (ClaimTypes.Name,userDto.UserName,ClaimValueTypes.String,_configuration.Value.Issuer),
         new (type:"DisplayName",userDto.DisplayName??"",ClaimValueTypes.String,_configuration.Value.Issuer),
         new (type:"UserPhoto",userDto.UserPhoto??"",ClaimValueTypes.String,_configuration.Value.Issuer),
+        new ("token_use", "access"),
         //to invalidate the cookie
         new (ClaimTypes.SerialNumber,userDto.SerialNumber??"",ClaimValueTypes.String,_configuration.Value.Issuer),
 
@@ -171,6 +173,7 @@ configuration ?? throw new ArgumentNullException(nameof(configuration));
             DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture),
             ClaimValueTypes.Integer64,_configuration.Value.Issuer),
 
+            new ("token_use", "refresh"),
             new (ClaimTypes.SerialNumber,refreshTokenSerial,ClaimValueTypes.String,_configuration.Value.Issuer),
             new (ClaimTypes.System,_deviceDetectionService.GetCurrentRequestDeviceDetailsHash(),ClaimValueTypes.String,_configuration.Value.Issuer),
 

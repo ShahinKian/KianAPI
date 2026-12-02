@@ -15,13 +15,14 @@ public static class WebApplicationExtentions
     public static WebApplication AddConfigureApplication(this WebApplication app)
     {
 
-        ArgumentNullException.ThrowIfNull(nameof(app));
+        ArgumentNullException.ThrowIfNull(app);
 
         if (app.Environment.IsDevelopment())
         {
             app.MapOpenApi("/openapi/v1.json");
-            app.UseHsts();
+
         }
+        if (!app.Environment.IsDevelopment()) app.UseHsts();
         app.UseStaticFiles();
 
 

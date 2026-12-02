@@ -41,6 +41,10 @@ public class LoginCommandHandler : IRequestHandler<LoginCommand, Result<LoginRes
     public async Task<Result<LoginResultViewModel>> Handle(LoginCommand request, CancellationToken cancellationToken)
     {
         var user=await _userService.FindUserAsync(request.model.Username);
+        if (user is null || !user.IsActive)
+        {
+            return Result.Failure<LoginResultViewModel>(AuthError.Login);
+        }
         //verify password
         var passwordHasher=new PasswordHasher<object>();
         var resultPassword=passwordHasher.VerifyHashedPassword(null,user.PasswordHashed,request.model.Password);
