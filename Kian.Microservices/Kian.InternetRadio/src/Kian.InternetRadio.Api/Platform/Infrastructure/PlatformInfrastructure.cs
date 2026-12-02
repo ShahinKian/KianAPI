@@ -34,6 +34,8 @@ public static class PlatformInfrastructure
             services.AddSingleton<MediaPreviewGenerator>();
             services.AddSingleton<MediaProcessingLease>();
             services.AddSingleton<MultipartMediaStore>();
+            if (config.GetValue<bool>("MediaWorker:CleanupEnabled") && !string.IsNullOrWhiteSpace(config.GetConnectionString("Media")))
+                services.AddHostedService<ExpiredMultipartWorker>();
             if (config.GetValue<bool>("MediaWorker:Enabled") && !string.IsNullOrWhiteSpace(config.GetConnectionString("Media")) && !string.IsNullOrWhiteSpace(config.GetConnectionString("RabbitMQ")))
                 services.AddHostedService<MediaValidationWorker>();
         }
