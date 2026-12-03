@@ -4,7 +4,7 @@ using Kian.InternetRadio.DataAccess.Platform;
 
 namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 
-public sealed class MediaPreviewGenerator(IAmazonS3 storage, PrivateMediaOptions options)
+public sealed class MediaPreviewGenerator(MediaStorageRouter router)
 {
     public async Task<MediaVariant?> CreateAsync(MediaAsset asset,string input,CancellationToken ct)
     {
@@ -29,8 +29,9 @@ public sealed class MediaPreviewGenerator(IAmazonS3 storage, PrivateMediaOptions
             var size = new FileInfo(file).Length;
             if (size <= 0 || size > 5*1024*1024) throw new InvalidDataException("Invalid media preview.");
             var row = new MediaVariant { TenantId=asset.TenantId,AssetId=asset.Id,
-                Format=video?"Thumbnail":"Waveform",ManifestName=name,CreatedUtc=DateTimeOffset.UtcNow,SizeBytes=size };
+                StorageLocationCode=asset.StorageLocationCode,Format=video?"Thumbnail":"Waveform",ManifestName=name,CreatedUtc=DateTimeOffset.UtcNow,SizeBytes=size };
             row.ObjectPrefix=$"tenants/{asset.TenantId:D}/assets/{asset.Id:D}/previews/{row.Id:D}/";
+            var (storage,options)=router.Resolve(row.StorageLocationCode);
             await using var stream=File.OpenRead(file);
             await storage.PutObjectAsync(new PutObjectRequest { BucketName=options.Bucket,Key=row.ObjectPrefix+name,
                 InputStream=stream,ContentType=video?"image/jpeg":"image/png" },ct);

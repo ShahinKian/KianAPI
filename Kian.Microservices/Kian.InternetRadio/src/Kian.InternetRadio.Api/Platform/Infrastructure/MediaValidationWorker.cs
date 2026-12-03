@@ -9,8 +9,7 @@ using RabbitMQ.Client.Events;
 
 namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 
-public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceScopeFactory scopes, IAmazonS3 storage,
-    PrivateMediaOptions options, HlsTranscoder transcoder, MediaPreviewGenerator previews, MediaProcessingLease leases, DerivativeReservationService reservations, IConfiguration config, ILogger<MediaValidationWorker> logger) : BackgroundService
+public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceScopeFactory scopes, MediaStorageRouter router, HlsTranscoder transcoder, MediaPreviewGenerator previews, MediaProcessingLease leases, DerivativeReservationService reservations, IConfiguration config, ILogger<MediaValidationWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -183,6 +182,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
         if (row is null || (row.Status != "Uploaded" && !(row.Status=="Ready" && row.ReprocessRequested))) return;
         var reprocess=row.ReprocessRequested;
         if(reprocess && !config.GetValue<bool>("MediaWorker:HlsEnabled")) throw new InvalidOperationException("HLS processing is disabled.");
+        var (storage,options)=router.Resolve(row.StorageLocationCode);
         var key = $"tenants/{row.TenantId:D}/assets/{row.Id:D}/original";
         if (!string.Equals(row.StorageKey, key, StringComparison.Ordinal)) throw new InvalidDataException("Invalid storage key.");
         var workDir = Path.GetFullPath(config["MediaWorker:InputDirectory"] ?? Path.GetTempPath());
@@ -289,7 +289,8 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                         x.Status=="Ready" && (x.ContentType=="image/png" || x.ContentType=="image/jpeg" || x.ContentType=="image/webp") &&
                         x.SizeBytes<=5*1024*1024 && x.Width>0 && x.Width<=4096 && x.Height>0 && x.Height<=4096,ct);
                     if(logo is null || logo.StorageKey!=MultipartMediaStore.Key(tenant,logoId)) throw new InvalidDataException("Watermark logo unavailable.");
-                    using var image=await storage.GetObjectAsync(new GetObjectRequest { BucketName=options.Bucket,Key=logo.StorageKey },ct);
+                    var logoTarget=router.Resolve(logo.StorageLocationCode);
+                    using var image=await logoTarget.Client.GetObjectAsync(new GetObjectRequest { BucketName=logoTarget.Options.Bucket,Key=logo.StorageKey },ct);
                     if(image.ContentLength!=logo.SizeBytes) throw new InvalidDataException("Watermark logo size changed.");
                     await using var target=File.Create(logoPath);
                     await image.ResponseStream.CopyToAsync(target,ct);

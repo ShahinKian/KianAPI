@@ -7,7 +7,7 @@ using Kian.InternetRadio.DataAccess.Platform;
 
 namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 
-public sealed class HlsTranscoder(IAmazonS3 storage, PrivateMediaOptions options, IConfiguration config)
+public sealed class HlsTranscoder(MediaStorageRouter router, IConfiguration config)
 {
     private static string Number(int n) => n.ToString(CultureInfo.InvariantCulture);
 
@@ -15,7 +15,8 @@ public sealed class HlsTranscoder(IAmazonS3 storage, PrivateMediaOptions options
     {
         var dir = Path.Combine(Path.GetTempPath(), "kian-hls-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
-        var variant = new MediaVariant { TenantId = asset.TenantId, AssetId = asset.Id, CreatedUtc = DateTimeOffset.UtcNow };
+        var variant = new MediaVariant { TenantId = asset.TenantId, AssetId = asset.Id, CreatedUtc = DateTimeOffset.UtcNow, StorageLocationCode=asset.StorageLocationCode };
+        var (storage,options)=router.Resolve(variant.StorageLocationCode);
         variant.ObjectPrefix = $"tenants/{asset.TenantId:D}/assets/{asset.Id:D}/hls/{variant.Id:D}/";
         var uploaded = new List<string>();
         try
@@ -172,6 +173,7 @@ public sealed class HlsTranscoder(IAmazonS3 storage, PrivateMediaOptions options
     {
         var length = new FileInfo(file).Length;
         if (length > byteBudget - variant.SizeBytes) throw new InvalidDataException("Derivative reservation exhausted.");
+        var (storage,options)=router.Resolve(variant.StorageLocationCode);
         var key = variant.ObjectPrefix+relative;
         await using var stream = File.OpenRead(file);
         await storage.PutObjectAsync(new PutObjectRequest { BucketName=options.Bucket,Key=key,InputStream=stream,

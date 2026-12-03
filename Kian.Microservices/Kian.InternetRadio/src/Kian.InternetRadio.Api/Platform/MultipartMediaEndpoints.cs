@@ -32,7 +32,7 @@ public static class MultipartMediaEndpoints
 
     public sealed record StartRequest(string Name,string ContentType,long SizeBytes);
     private static async Task<IResult> Start(Guid tenant, Guid content, StartRequest input, MediaAssetDbContext db,
-        LibraryDbContext library, MultipartMediaStore store, MediaStorageQuota quota, TenantPermissionService permissions, ClaimsPrincipal user, CancellationToken ct)
+        LibraryDbContext library, MediaStorageRouter router, MediaStorageQuota quota, TenantPermissionService permissions, ClaimsPrincipal user, CancellationToken ct)
     {
         if (!await Allowed(permissions,user,tenant,ct)) return Results.NotFound();
         if (input.SizeBytes <= 20*1024*1024 || input.SizeBytes > MaxSize || string.IsNullOrWhiteSpace(input.Name) ||
@@ -46,6 +46,8 @@ public static class MultipartMediaEndpoints
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         if (!await quota.CanReserveAsync(db,tenant,row.SizeBytes,limit,ct))
             return Results.Conflict("Storage quota exceeded or no paid active subscription.");
+        var target=router.Resolve(row.StorageLocationCode);
+        var store=new MultipartMediaStore(target.Client,target.Options);
         var uploadId = await store.StartAsync(tenant,row.Id,row.ContentType,ct);
         var upload = new MediaMultipartUpload { TenantId=tenant,AssetId=row.Id,UploadId=uploadId,PartSizeBytes=PartSize,
             CreatedBy=Actor(user),ExpiresUtc=DateTimeOffset.UtcNow.AddHours(24) };
@@ -69,12 +71,14 @@ public static class MultipartMediaEndpoints
         return (row,upload);
     }
 
-    private static async Task<IResult> Status(Guid tenant,Guid asset,MediaAssetDbContext db,MultipartMediaStore store,
+    private static async Task<IResult> Status(Guid tenant,Guid asset,MediaAssetDbContext db,MediaStorageRouter router,
         TenantPermissionService permissions,ClaimsPrincipal user,CancellationToken ct)
     {
         if (!await Allowed(permissions,user,tenant,ct)) return Results.NotFound();
         var (row,upload)=await Load(tenant,asset,db,user,ct);
         if (row is null || upload is null) return Results.NotFound();
+        var target=router.Resolve(row.StorageLocationCode);
+        var store=new MultipartMediaStore(target.Client,target.Options);
         if (upload.ExpiresUtc<=DateTimeOffset.UtcNow) return Results.StatusCode(410);
         if (await store.ObjectSizeAsync(tenant,asset,ct)==row.SizeBytes)
             return Results.Ok(new { assetId=asset,completedInStorage=true,upload.ExpiresUtc });
@@ -82,12 +86,14 @@ public static class MultipartMediaEndpoints
         return Results.Ok(new { assetId=asset,partSizeBytes=PartSize,partCount=Count(row.SizeBytes),parts,upload.ExpiresUtc });
     }
 
-    private static async Task<IResult> SignPart(Guid tenant,Guid asset,int number,MediaAssetDbContext db,MultipartMediaStore store,
+    private static async Task<IResult> SignPart(Guid tenant,Guid asset,int number,MediaAssetDbContext db,MediaStorageRouter router,
         TenantPermissionService permissions,ClaimsPrincipal user,CancellationToken ct)
     {
         if (!await Allowed(permissions,user,tenant,ct)) return Results.NotFound();
         var (row,upload)=await Load(tenant,asset,db,user,ct);
         if (row is null || upload is null) return Results.NotFound();
+        var target=router.Resolve(row.StorageLocationCode);
+        var store=new MultipartMediaStore(target.Client,target.Options);
         if (upload.ExpiresUtc<=DateTimeOffset.UtcNow.AddMinutes(5)) return Results.StatusCode(410);
         if (number<1 || number>Count(row.SizeBytes)) return Results.BadRequest();
         return Results.Ok(new { url=store.PartUrl(tenant,asset,upload.UploadId,number),expiresInSeconds=300,
@@ -95,12 +101,14 @@ public static class MultipartMediaEndpoints
     }
 
     private static async Task<IResult> Complete(Guid tenant,Guid asset,MediaAssetDbContext db,LibraryDbContext library,
-        MultipartMediaStore store,TenantPermissionService permissions,ClaimsPrincipal user,CancellationToken ct)
+        MediaStorageRouter router,TenantPermissionService permissions,ClaimsPrincipal user,CancellationToken ct)
     {
         if (!await Allowed(permissions,user,tenant,ct)) return Results.NotFound();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var (row,upload)=await Load(tenant,asset,db,user,ct);
         if (row is null || upload is null) return Results.NotFound();
+        var target=router.Resolve(row.StorageLocationCode);
+        var store=new MultipartMediaStore(target.Client,target.Options);
         if (!await library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==row.ContentId && x.Status=="Draft",ct)) return Results.Conflict();
         var size=await store.ObjectSizeAsync(tenant,asset,ct);
         if (size is null)
@@ -122,13 +130,15 @@ public static class MultipartMediaEndpoints
         return Results.Ok(new { assetId=asset,row.Status });
     }
 
-    private static async Task<IResult> Abort(Guid tenant,Guid asset,MediaAssetDbContext db,MultipartMediaStore store,
+    private static async Task<IResult> Abort(Guid tenant,Guid asset,MediaAssetDbContext db,MediaStorageRouter router,
         TenantPermissionService permissions,ClaimsPrincipal user,CancellationToken ct)
     {
         if (!await Allowed(permissions,user,tenant,ct)) return Results.NotFound();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var (row,upload)=await Load(tenant,asset,db,user,ct);
         if (row is null || upload is null) return Results.NotFound();
+        var target=router.Resolve(row.StorageLocationCode);
+        var store=new MultipartMediaStore(target.Client,target.Options);
         if (await store.ObjectSizeAsync(tenant,asset,ct) is not null) return Results.Conflict("Object completed; retry completion.");
         try { await store.AbortAsync(tenant,asset,upload.UploadId,ct); }
         catch (Amazon.S3.AmazonS3Exception ex) when (ex.ErrorCode=="NoSuchUpload") { }
