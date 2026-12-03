@@ -52,6 +52,17 @@ public static class PlatformInfrastructure
                     services.AddHostedService<DistributedWatermarkCacheSweeper>();
                 }
             }
+            if(config.GetValue<bool>("MediaProtection:QueuedWatermarkEnabled"))
+            {
+                if(!config.GetValue<bool>("MediaProtection:DistributedWatermarkCacheEnabled") ||
+                    !config.GetValue<bool>("MediaProtection:DistributedWatermarkAdmissionEnabled") ||
+                    string.IsNullOrWhiteSpace(config.GetConnectionString("RabbitMQ")) ||
+                    string.IsNullOrWhiteSpace(config.GetConnectionString("Library")))
+                    throw new InvalidOperationException("Queued watermark requires RabbitMQ, Library and distributed watermark cache/admission.");
+                services.AddSingleton<WatermarkJobQueue>();
+                if(config.GetValue<bool>("MediaProtection:WatermarkWorkerEnabled"))
+                    services.AddHostedService<WatermarkJobWorker>();
+            }
             if(config.GetValue<bool>("Storage:HealthMonitoringEnabled")) services.AddHostedService<StorageHealthWorker>();
             services.AddSingleton<IPrivateMediaStore, S3MediaStore>();
             services.AddSingleton<HlsTranscoder>();

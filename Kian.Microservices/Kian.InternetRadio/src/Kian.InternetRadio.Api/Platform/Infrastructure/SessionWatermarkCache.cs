@@ -15,7 +15,7 @@ public sealed class SessionWatermarkCache(IConfiguration config,SessionSegmentWa
     private readonly object gate=new();
     private readonly HashSet<string> inFlight=new(StringComparer.Ordinal);
     private readonly Dictionary<Guid,int> tenants=new();
-    public async Task<byte[]?> RenderAsync(byte[] input,PlaybackSession session,Guid variant,string? rendition,string segment,CancellationToken ct)
+    public async Task<byte[]?> RenderAsync(byte[] input,PlaybackSession session,Guid variant,string? rendition,string segment,CancellationToken ct,bool worker=false)
     {
         ct.ThrowIfCancellationRequested();
         if(session.AssetId is null || session.WatermarkCode is not {Length:32} code || !code.All(char.IsAsciiHexDigit) ||
@@ -30,6 +30,11 @@ public sealed class SessionWatermarkCache(IConfiguration config,SessionSegmentWa
         {
             var hit=await shared.GetAsync(key,ct);
             if(hit is not null) return session.ExpiresUtc>DateTimeOffset.UtcNow?hit:null;
+        }
+        if(config.GetValue<bool>("MediaProtection:QueuedWatermarkEnabled") && !worker)
+        {
+            await services.GetRequiredService<WatermarkJobQueue>().SubmitAsync(session,variant,rendition,segment,hash,ct);
+            return null;
         }
         var perTenant=Math.Clamp(config.GetValue("MediaProtection:WatermarkTenantConcurrency",1),1,8);
         var global=Math.Clamp(config.GetValue("MediaProtection:WatermarkConcurrency",2),1,8);

@@ -15,10 +15,11 @@ public sealed class SessionSegmentWatermark(IConfiguration config) : IDisposable
             input.Length is <=0 or >33554432 || !Regex.IsMatch(segment,@"^seg[0-9]{6}\.ts$"))
             throw new InvalidDataException("Invalid watermark input.");
         if(!await slots.WaitAsync(0,ct)) return null;
-        var directory=Path.Combine(Path.GetFullPath(config["MediaProtection:Workspace"]??Path.GetTempPath()),
-            "kian-session-"+Guid.NewGuid().ToString("N"));
+        string? directory=null;
         try
         {
+            directory=Path.Combine(Path.GetFullPath(config["MediaProtection:Workspace"]??Path.GetTempPath()),
+                "kian-session-"+Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);
             await File.WriteAllBytesAsync(Path.Combine(directory,"input.ts"),input,ct);
             var sequence=int.Parse(segment.AsSpan(3,6),System.Globalization.CultureInfo.InvariantCulture);
@@ -39,7 +40,7 @@ public sealed class SessionSegmentWatermark(IConfiguration config) : IDisposable
         }
         finally
         {
-            try { if(Directory.Exists(directory)) Directory.Delete(directory,true); }
+            try { if(directory is not null && Directory.Exists(directory)) Directory.Delete(directory,true); }
             finally { slots.Release(); }
         }
     }
