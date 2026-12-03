@@ -79,6 +79,7 @@ public static class MediaColdRestoreEndpoints
                 x.SizeBytes==copy.SizeBytes && x.Sha256==copy.Sha256,ct) ||
             await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==tenant && x.Kind=="Original" && x.ReplicaId==replica && x.Status=="Held",ct))
             return Results.Conflict("Cold archive replica unavailable.");
+        if(await db.ColdTransitions.AnyAsync(x=>x.TenantId==tenant && x.Kind=="Original" && x.ReplicaId==replica && (x.Status=="Queued" || x.Status=="Tagging"),ct)) return Results.Conflict("Cold transition pending.");
         var now=DateTimeOffset.UtcNow;
         await db.ColdRestores.Where(x=>x.TenantId==tenant && x.ReplicaId==replica && x.Status=="Available" &&
             x.AvailableUntilUtc<=now).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,"Expired"),ct);

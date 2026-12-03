@@ -61,6 +61,7 @@ public static partial class MediaReplicaDisposalEndpoints
     }
     private static async Task<bool> EligibleAsync(MediaAssetDbContext db,LibraryDbContext library,MediaReplicaDisposal hold,CancellationToken ct)
     {
+        if(await db.ColdTransitions.AnyAsync(x=>x.TenantId==hold.TenantId && x.Kind==hold.Kind && x.ReplicaId==hold.ReplicaId && (x.Status=="Queued" || x.Status=="Tagging"),ct)) return false;
         var asset=await db.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==hold.TenantId && x.Id==hold.AssetId &&
             x.Status=="Ready" && !x.ReprocessRequested && x.ProcessingLeaseId==null,ct);
         if(asset is null || asset.StorageLocationCode==hold.LocationCode ||

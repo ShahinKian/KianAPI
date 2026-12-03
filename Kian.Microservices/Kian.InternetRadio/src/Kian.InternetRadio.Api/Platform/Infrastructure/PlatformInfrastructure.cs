@@ -40,6 +40,8 @@ public static class PlatformInfrastructure
             services.AddSingleton<DerivativeReservationService>();
             services.AddSingleton<MultipartMediaStore>();
             services.AddSingleton<MediaInventoryService>();
+            if(config.GetValue<bool>("MediaMaintenance:ColdTransitionEnabled") && !string.IsNullOrWhiteSpace(config.GetConnectionString("Media")) && !string.IsNullOrWhiteSpace(config.GetConnectionString("Library")))
+                services.AddHostedService<ColdTransitionWorker>();
             if(config.GetValue<bool>("MediaMaintenance:HlsColdRestoreEnabled") && !string.IsNullOrWhiteSpace(config.GetConnectionString("Media")))
                 services.AddHostedService<HlsColdRestoreWorker>();
             if(config.GetValue<bool>("MediaMaintenance:ColdRestoreEnabled") && !string.IsNullOrWhiteSpace(config.GetConnectionString("Media")))

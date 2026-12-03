@@ -42,6 +42,7 @@ public static class HlsColdRestoreEndpoints
             !await db.Variants.AnyAsync(x=>x.TenantId==tenant && x.Id==copy.VariantId && x.AssetId==copy.AssetId && x.SizeBytes==copy.SizeBytes,ct) ||
             await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==tenant && x.Kind=="HLS" && x.ReplicaId==replica && x.Status=="Held",ct))
             return Results.Conflict("Archive replica unavailable or exceeds cold restore object limit.");
+        if(await db.ColdTransitions.AnyAsync(x=>x.TenantId==tenant && x.Kind=="HLS" && x.ReplicaId==replica && (x.Status=="Queued" || x.Status=="Tagging"),ct)) return Results.Conflict("Cold transition pending.");
         var now=DateTimeOffset.UtcNow;
         await db.HlsColdRestores.Where(x=>x.TenantId==tenant && x.ReplicaId==replica && x.Status=="Available" &&
             x.AvailableUntilUtc<=now).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,"Expired"),ct);

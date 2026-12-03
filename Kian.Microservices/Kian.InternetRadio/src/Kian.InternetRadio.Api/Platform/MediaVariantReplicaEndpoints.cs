@@ -62,6 +62,7 @@ public static class MediaVariantReplicaEndpoints
                 !await db.HlsColdRestores.AnyAsync(x=>x.TenantId==tenant && x.ReplicaId==archive.Id && x.VariantId==variant &&
                     x.Status=="Available" && x.ReadyObjects==x.ObjectCount && x.AvailableUntilUtc>DateTimeOffset.UtcNow.AddHours(5),ct)))
                 return Results.Conflict("Cold HLS archive requires an available restore window.");
+            if(await db.ColdTransitions.AnyAsync(x=>x.TenantId==tenant && x.Kind=="HLS" && x.ReplicaId==archive.Id && (x.Status=="Queued" || x.Status=="Tagging"),ct)) return Results.Conflict("Cold transition pending.");
             sourceCode=archive.DestinationCode;
         }
         if(sourceCode==input.DestinationCode) return Results.Conflict();
