@@ -4,6 +4,7 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 
 public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> options) : DbContext(options)
 {
+    public DbSet<MediaCaption> Captions => Set<MediaCaption>();
     public DbSet<MediaQuarantine> Quarantine => Set<MediaQuarantine>();
     public DbSet<MediaCover> Covers => Set<MediaCover>();
     public DbSet<MediaMultipartUpload> MultipartUploads => Set<MediaMultipartUpload>();
@@ -13,6 +14,16 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
 
     protected override void OnModelCreating(ModelBuilder model)
     {
+        model.Entity<MediaCaption>(e =>
+        {
+            e.ToTable("MediaCaption"); e.HasKey(x=>x.Id);
+            e.HasIndex(x=>new { x.TenantId,x.AssetId,x.Language }).IsUnique();
+            e.Property(x=>x.Language).HasMaxLength(20);
+            e.Property(x=>x.Label).HasMaxLength(80);
+            e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasOne<MediaAsset>().WithMany().HasForeignKey(x=>new { x.TenantId,x.AssetId })
+                .HasPrincipalKey(x=>new { x.TenantId,x.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
         model.Entity<MediaQuarantine>(e =>
         {
             e.ToTable("MediaQuarantine");

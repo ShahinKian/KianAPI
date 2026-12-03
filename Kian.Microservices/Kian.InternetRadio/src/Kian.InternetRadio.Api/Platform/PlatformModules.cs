@@ -42,6 +42,7 @@ public static class PlatformModules
             HlsEndpoints.Map(app);
             MediaPreviewEndpoints.Map(app);
             MediaCoverEndpoints.Map(app);
+            MediaCaptionEndpoints.Map(app);
             MediaJobEndpoints.Map(app);
             MediaInventoryEndpoints.Map(app);
             MediaQuarantineEndpoints.Map(app);
