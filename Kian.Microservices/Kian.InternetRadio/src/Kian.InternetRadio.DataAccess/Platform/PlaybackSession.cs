@@ -15,5 +15,9 @@ public sealed class PlaybackSession
     public DateTimeOffset LastSeenUtc { get; set; }
     public DateTimeOffset ExpiresUtc { get; set; }
     public DateTimeOffset? EndedUtc { get; set; }
+    public string? WatermarkCode { get; set; }
+    public Guid? WatermarkPolicyRevision { get; set; }
+    public int? WatermarkOpacityPercent { get; set; }
+    public int? WatermarkMoveIntervalSeconds { get; set; }
     public byte[] RowVersion { get; set; } = [];
 }

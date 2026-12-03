@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Kian.InternetRadio.Api.Platform.Infrastructure;
 using Kian.InternetRadio.Api.Tenancy;
 using Kian.InternetRadio.DataAccess.Platform;
 using Microsoft.EntityFrameworkCore;
@@ -37,7 +38,7 @@ public static class PlaybackEndpoints
         var candidates = media.Assets.AsNoTracking().Where(a => a.TenantId == tenant && a.ContentId == content &&
             a.Status == "Ready" && a.ContentType.StartsWith(mime) && a.DurationMilliseconds > 0 &&
             a.DurationMilliseconds <= 86400000 &&
-            media.Variants.Any(v => v.TenantId == tenant && v.AssetId == a.Id && v.Format == "HLS"));
+            media.Variants.Any(v => v.TenantId == tenant && v.AssetId == a.Id && v.Format == "HLS" && v.IsActive));
         if (assetId.HasValue) candidates = candidates.Where(a => a.Id == assetId.Value);
         var assets = await candidates.OrderBy(a => a.CreatedUtc).ThenBy(a => a.Id).Take(2).ToListAsync(ct);
         if (assets.Count == 0) return Results.NotFound();
@@ -49,8 +50,11 @@ public static class PlaybackEndpoints
         var row = new PlaybackSession { TenantId = tenant, CenterId = center, ContentId = content, UserId = uid,
             AssetId = selected.Id, MediaKind = item.MediaKind, DurationSeconds = (int)Math.Ceiling(selected.DurationMilliseconds!.Value / 1000d),
             StartedUtc = now, LastSeenUtc = now, ExpiresUtc = now.AddMinutes(2) };
+        var policy=await db.PlaybackWatermarkPolicies.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant,ct);
+        PlaybackWatermark.Assign(row,policy);
         db.PlaybackSessions.Add(row); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
-        return Results.Ok(new { row.Id, row.AssetId, row.ExpiresUtc, row.DurationSeconds });
+        http.Response.Headers.CacheControl="private, no-store";
+        return Results.Ok(new { row.Id, row.AssetId, row.ExpiresUtc, row.DurationSeconds, watermark=PlaybackWatermark.Describe(row) });
     }
 
     public sealed record ProgressRequest(int PositionSeconds);
@@ -63,6 +67,7 @@ public static class PlaybackEndpoints
         if (uid <= 0 || row is null || !await access.Centers(user, tenant).AnyAsync(x => x.PublicId == row.CenterId, ct) ||
             !await Published(db, tenant, row.CenterId, row.ContentId, now, ct) ||
             !await db.Contents.AnyAsync(x => x.TenantId == tenant && x.Id == row.ContentId && x.Status == "Published", ct)) return Results.NotFound();
+        if(!await PlaybackWatermark.IsCurrentAsync(db,row,ct)) return Results.Conflict("Restart playback for current protection policy.");
         // This is a conservative continuous-play clock, not a proof of viewing.
         if (input.PositionSeconds < row.PositionSeconds || input.PositionSeconds > row.DurationSeconds ||
             input.PositionSeconds - row.PositionSeconds > (now - row.LastSeenUtc).TotalSeconds + 2 ||

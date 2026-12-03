@@ -64,6 +64,7 @@ public static class PlatformModules
         {
             LibraryEndpoints.Map(app);
             PlaybackEndpoints.Map(app);
+            PlaybackWatermarkEndpoints.Map(app);
         }
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("TenantProfile")))
             Kian.InternetRadio.Api.Tenancy.TenantProfileEndpoints.Map(app);

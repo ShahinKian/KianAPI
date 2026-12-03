@@ -34,6 +34,7 @@ public static partial class HlsEndpoints
             x.TenantId == tenant && x.UserId == uid && x.ContentId == row.ContentId && x.AssetId == asset && x.EndedUtc == null &&
             x.ExpiresUtc > DateTimeOffset.UtcNow, ct);
         if (session is null) return Results.NotFound();
+        if(!await PlaybackWatermark.IsCurrentAsync(library,session,ct)) return Results.Conflict("Restart playback for current protection policy.");
         var centers = await access.Centers(user, tenant).Select(x => x.PublicId).ToListAsync(ct);
         if (!centers.Contains(session.CenterId)) return Results.NotFound();
         var now = DateTimeOffset.UtcNow;

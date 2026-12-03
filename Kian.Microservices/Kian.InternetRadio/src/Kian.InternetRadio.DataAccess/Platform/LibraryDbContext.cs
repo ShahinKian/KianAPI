@@ -11,6 +11,8 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
     public DbSet<ContentPerson> People => Set<ContentPerson>();
     public DbSet<ContentCredit> Credits => Set<ContentCredit>();
     public DbSet<ContentKeyword> Keywords => Set<ContentKeyword>();
+    public DbSet<PlaybackWatermarkPolicy> PlaybackWatermarkPolicies => Set<PlaybackWatermarkPolicy>();
+    public DbSet<PlaybackWatermarkAudit> PlaybackWatermarkAudits => Set<PlaybackWatermarkAudit>();
     public DbSet<PlaybackSession> PlaybackSessions => Set<PlaybackSession>();
     public DbSet<Brand> Brands => Set<Brand>();
     public DbSet<BrandCenter> BrandCenters => Set<BrandCenter>();
@@ -40,9 +42,21 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
             e.HasOne<LibraryContent>().WithMany().HasForeignKey(x => new { x.TenantId, x.ContentId })
                 .HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
         });
+        model.Entity<PlaybackWatermarkPolicy>(e =>
+        {
+            e.ToTable("PlaybackWatermarkPolicy"); e.HasKey(x=>x.TenantId);
+            e.Property(x=>x.RowVersion).IsRowVersion();
+        });
+        model.Entity<PlaybackWatermarkAudit>(e =>
+        {
+            e.ToTable("PlaybackWatermarkAudit"); e.HasKey(x=>x.Id);
+            e.HasIndex(x=>new { x.TenantId,x.SessionId,x.CreatedUtc });
+        });
         model.Entity<PlaybackSession>(e =>
         {
             e.ToTable("PlaybackSession"); e.HasKey(x => x.Id);
+            e.Property(x=>x.WatermarkCode).HasMaxLength(32).IsUnicode(false);
+            e.HasIndex(x=>new { x.TenantId,x.WatermarkCode }).IsUnique().HasFilter("[WatermarkCode] IS NOT NULL");
             e.HasIndex(x => new { x.TenantId, x.UserId, x.ExpiresUtc });
             e.Property(x => x.MediaKind).HasMaxLength(20);
             e.Property(x => x.RowVersion).IsRowVersion();
