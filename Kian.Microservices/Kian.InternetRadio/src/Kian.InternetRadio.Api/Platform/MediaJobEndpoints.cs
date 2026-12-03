@@ -58,6 +58,8 @@ public static class MediaJobEndpoints
             !(row.ContentType.StartsWith("audio/",StringComparison.Ordinal) || row.ContentType.StartsWith("video/",StringComparison.Ordinal))) return Results.Conflict();
         if(!await library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==row.ContentId && x.Status!="Archived",ct))
             return Results.Conflict();
+        if(await db.Relocations.AnyAsync(x=>x.TenantId==tenant && x.AssetId==asset && x.Status=="PendingVerification",ct))
+            return Results.Conflict("Relocation is pending.");
         row.ReprocessRequested=true; row.RequestedMaxHeight=input.MaxHeight;
         row.ProcessingAttempts=0; row.ProcessingError=null;
         var now=DateTimeOffset.UtcNow;

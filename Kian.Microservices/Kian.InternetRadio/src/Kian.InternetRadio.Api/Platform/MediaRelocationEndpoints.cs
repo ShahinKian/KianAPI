@@ -1,0 +1,131 @@
+using System.Security.Claims;
+using System.Security.Cryptography;
+using Amazon.S3;
+using Amazon.S3.Model;
+using Kian.InternetRadio.Api.Platform.Infrastructure;
+using Kian.InternetRadio.Api.Tenancy;
+using Kian.InternetRadio.DataAccess.Platform;
+using Microsoft.EntityFrameworkCore;
+
+namespace Kian.InternetRadio.Api.Platform;
+
+// Maintenance-only relocation. The destination canonical object is staged externally,
+// then verified in full before the database pointer changes. No source deletion here.
+public static class MediaRelocationEndpoints
+{
+    public static void Map(WebApplication app)
+    {
+        var g=app.MapGroup("/api/v1/tenants/{tenant:guid}/media-relocations")
+            .RequireAuthorization("PlatformAdmin").RequireRateLimiting("tenant-api");
+        g.MapGet("/",List);
+        g.MapPost("/assets/{asset:guid}",Reserve);
+        g.MapPost("/{id:guid}/promote",Promote);
+        g.MapPost("/{id:guid}/confirm-source-absence",Release);
+    }
+    private static Task<bool> Allowed(TenantAccess access,ClaimsPrincipal user,Guid tenant,CancellationToken ct)=>
+        access.Companies(user).AnyAsync(x=>x.PublicId==tenant,ct);
+    private static async Task<IResult> List(Guid tenant,MediaAssetDbContext db,TenantAccess access,ClaimsPrincipal user,
+        CancellationToken ct,int page=1,int size=25)
+    {
+        if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        if(page is <1 or >100000 || size is <1 or >100) return Results.BadRequest();
+        return Results.Ok(await db.Relocations.AsNoTracking().Where(x=>x.TenantId==tenant)
+            .OrderByDescending(x=>x.CreatedUtc).ThenBy(x=>x.Id).Skip((page-1)*size).Take(size).ToListAsync(ct));
+    }
+    public sealed record ReserveRequest(string DestinationCode);
+    private static async Task<IResult> Reserve(Guid tenant,Guid asset,ReserveRequest input,MediaAssetDbContext db,
+        MediaStorageRouter router,MediaStorageQuota quota,TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
+    {
+        if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        if(!config.GetValue<bool>("MediaMaintenance:RelocationEnabled")) return Results.StatusCode(503);
+        if(string.IsNullOrWhiteSpace(input.DestinationCode) || !router.Contains(input.DestinationCode) ||
+            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor)) return Results.BadRequest();
+        var limit=await quota.LimitAsync(tenant,ct);
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+        var row=await db.Assets.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==asset && x.Status=="Ready",ct);
+        if(row is null) return Results.NotFound();
+        if(!Eligible(row) || row.StorageLocationCode==input.DestinationCode || !router.Contains(row.StorageLocationCode) ||
+            await db.Relocations.AnyAsync(x=>x.TenantId==tenant && x.AssetId==asset && x.Status!="Released",ct) ||
+            await db.Replicas.AnyAsync(x=>x.TenantId==tenant && x.AssetId==asset && x.Status!="Verified",ct))
+            return Results.Conflict("Asset is busy or relocation already exists.");
+        if(!await quota.CanReserveAsync(db,tenant,row.SizeBytes,limit,ct) ||
+            !await StorageAdmission.FitsAsync(db,input.DestinationCode,row.SizeBytes,ct)) return Results.Conflict("Insufficient capacity.");
+        var move=new MediaRelocation { TenantId=tenant,AssetId=asset,SourceCode=row.StorageLocationCode,
+            DestinationCode=input.DestinationCode,Sha256=row.Sha256!,SizeBytes=row.SizeBytes,
+            CreatedBy=actor,CreatedUtc=DateTimeOffset.UtcNow };
+        db.Relocations.Add(move); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+        return Results.Accepted(value:move);
+    }
+    private static bool Eligible(MediaAsset row)=>row.Status=="Ready" && !row.ReprocessRequested &&
+        row.ProcessingLeaseId==null && row.ReservedDerivativeBytes==0 && row.SizeBytes>0 &&
+        row.Sha256 is {Length:64} && row.Sha256.All(char.IsAsciiHexDigit) &&
+        row.StorageKey==MultipartMediaStore.Key(row.TenantId,row.Id);
+    public sealed record ChangeRequest(byte[] RowVersion);
+    private static async Task<IResult> Promote(Guid tenant,Guid id,ChangeRequest input,MediaAssetDbContext db,
+        MediaStorageRouter router,TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
+    {
+        if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        if(!config.GetValue<bool>("MediaMaintenance:RelocationEnabled")) return Results.StatusCode(503);
+        var move=await db.Relocations.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
+        if(move is null) return Results.NotFound();
+        if(move.Status!="PendingVerification" || input.RowVersion is null || !move.RowVersion.SequenceEqual(input.RowVersion))
+            return Results.Conflict();
+        var key=MultipartMediaStore.Key(tenant,move.AssetId);
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromMinutes(10));
+        if(!await VerifyAsync(router.Resolve(move.DestinationCode),key,move.SizeBytes,move.Sha256,deadline.Token))
+            return Results.Conflict("Destination checksum mismatch or missing object.");
+        // The maintenance deployment must exclude all external writes to both canonical keys.
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+        var current=await db.Relocations.SingleAsync(x=>x.TenantId==tenant && x.Id==id,ct);
+        var row=await db.Assets.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==move.AssetId,ct);
+        if(row is null || !Eligible(row) || row.StorageLocationCode!=move.SourceCode ||
+            row.Sha256!=move.Sha256 || row.SizeBytes!=move.SizeBytes || current.Status!="PendingVerification" ||
+            !current.RowVersion.SequenceEqual(input.RowVersion) ||
+            await db.Replicas.AnyAsync(x=>x.TenantId==tenant && x.AssetId==row.Id && x.Status!="Verified",ct) ||
+            !await db.StorageLocations.AnyAsync(x=>x.Code==move.DestinationCode && x.Enabled,ct)) return Results.Conflict();
+        row.StorageLocationCode=move.DestinationCode;
+        current.Status="Promoted"; current.PromotedUtc=DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+        return Results.Ok(current);
+    }
+    private static async Task<bool> VerifyAsync(MediaStorageTarget target,string key,long size,string sha,CancellationToken ct)
+    {
+        try
+        {
+            using var obj=await target.Client.GetObjectAsync(new GetObjectRequest{BucketName=target.Options.Bucket,Key=key},ct);
+            return obj.ContentLength==size && string.Equals(Convert.ToHexString(await SHA256.HashDataAsync(obj.ResponseStream,ct)),sha,StringComparison.OrdinalIgnoreCase);
+        }
+        catch(AmazonS3Exception ex) when(ex.StatusCode==System.Net.HttpStatusCode.NotFound) { return false; }
+    }
+    private static async Task<IResult> Release(Guid tenant,Guid id,ChangeRequest input,MediaAssetDbContext db,
+        MediaStorageRouter router,TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
+    {
+        if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        if(!config.GetValue<bool>("MediaMaintenance:RelocationEnabled") ||
+            !config.GetValue<bool>("MediaMaintenance:ReconciliationEnabled")) return Results.StatusCode(503);
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+        var move=await db.Relocations.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
+        if(move is null) return Results.NotFound();
+        if(move.Status!="Promoted" || move.PromotedUtc is null || move.PromotedUtc>DateTimeOffset.UtcNow.AddDays(-7) ||
+            input.RowVersion is null || !move.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
+        if(!await db.Assets.AnyAsync(x=>x.TenantId==tenant && x.Id==move.AssetId && x.Status=="Ready" &&
+            x.StorageLocationCode==move.DestinationCode && x.Sha256==move.Sha256 && x.SizeBytes==move.SizeBytes &&
+            !x.ReprocessRequested && x.ProcessingLeaseId==null,ct)) return Results.Conflict();
+        var key=MultipartMediaStore.Key(tenant,move.AssetId);
+        var destination=router.Resolve(move.DestinationCode);
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromMinutes(10));
+        if(!await VerifyAsync(destination,key,move.SizeBytes,move.Sha256,deadline.Token)) return Results.Conflict("Destination no longer verified.");
+        var source=router.Resolve(move.SourceCode);
+        try
+        {
+            await source.Client.GetObjectMetadataAsync(new GetObjectMetadataRequest{BucketName=source.Options.Bucket,Key=key},ct);
+            return Results.Conflict("Source original still exists.");
+        }
+        catch(AmazonS3Exception ex) when(ex.StatusCode==System.Net.HttpStatusCode.NotFound) { }
+        move.Status="Released"; move.SourceReleasedUtc=DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+        return Results.NoContent();
+    }
+}

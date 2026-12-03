@@ -36,6 +36,8 @@ public static class MediaReplicaEndpoints
             !row.Sha256.All(char.IsAsciiHexDigit) || row.StorageKey!=MultipartMediaStore.Key(tenant,asset) ||
             row.StorageLocationCode==input.DestinationCode || row.ReprocessRequested || row.ProcessingLeaseId!=null)
             return Results.Conflict("Asset is not eligible for replica creation.");
+        if(await db.Relocations.AnyAsync(x=>x.TenantId==tenant && x.AssetId==asset && x.Status=="PendingVerification",ct))
+            return Results.Conflict("Relocation is pending.");
         var existing=await db.Replicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.AssetId==asset &&
             x.DestinationCode==input.DestinationCode,ct);
         if(existing is not null) return Results.Ok(existing);
