@@ -98,7 +98,7 @@ public sealed class MediaColdRestoreWorker(IServiceScopeFactory scopes,MediaStor
         {
             await target.Client.RestoreObjectAsync(new RestoreObjectRequest
             { BucketName=target.Options.Bucket,Key=job.ObjectKey,Days=job.Days,
-                GlacierJobParameters=new GlacierJobParameters{Tier=job.Tier=="Bulk"?Tier.Bulk:Tier.Standard} },ct);
+                Tier=job.Tier=="Bulk"?GlacierJobTier.Bulk:GlacierJobTier.Standard },ct);
         }
         catch(AmazonS3Exception ex) when(ex.ErrorCode=="RestoreAlreadyInProgress") { }
         await PendingAsync(db,job,ct);
