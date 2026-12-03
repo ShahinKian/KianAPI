@@ -51,6 +51,10 @@ public static partial class HlsEndpoints
         if (variant.ObjectPrefix != prefix || variant.ManifestName is not ("index.m3u8" or "master.m3u8")) return Results.NotFound();
         if (rendition is not null && (variant.ManifestName != "master.m3u8" || !RenditionPattern().IsMatch(rendition)))
             return Results.NotFound();
+        var embedded=session.MediaKind=="Video" && session.WatermarkCode!=null &&
+            configuration.GetValue<bool>("MediaProtection:EmbeddedSessionWatermarkEnabled");
+        if(embedded && !configuration.GetValue<bool>("Storage:HlsSegmentProxyEnabled"))
+            return Results.StatusCode(503);
         if(segment is not null)
         {
             if(!configuration.GetValue<bool>("Storage:HlsSegmentProxyEnabled") || !version.HasValue ||
@@ -62,6 +66,19 @@ public static partial class HlsEndpoints
             var segmentBytes=await HlsSegmentSource.ReadAsync(db,router,variant,
                 (rendition is null?"":rendition+"/")+segment,configuration,health,ct);
             if(segmentBytes is null) return Results.StatusCode(503);
+            if(embedded && segment.EndsWith(".ts",StringComparison.Ordinal) &&
+                (rendition is null || rendition.StartsWith("v",StringComparison.Ordinal)))
+            {
+                var renderer=http.RequestServices.GetRequiredService<SessionSegmentWatermark>();
+                try
+                {
+                    var protectedBytes=await renderer.RenderAsync(segmentBytes,session,segment,ct);
+                    if(protectedBytes is null) return Results.StatusCode(429);
+                    segmentBytes=protectedBytes;
+                }
+                catch(Exception) when(!ct.IsCancellationRequested)
+                { return Results.StatusCode(503); }
+            }
             http.Response.Headers.CacheControl="private, no-store";
             return Results.Bytes(segmentBytes,segment.EndsWith(".vtt",StringComparison.Ordinal)?"text/vtt":"video/mp2t");
         }

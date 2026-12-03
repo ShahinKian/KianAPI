@@ -32,6 +32,7 @@ public static class PlatformInfrastructure
             services.AddSingleton<MediaStorageRouter>();
             services.AddSingleton<StorageHealthRegistry>();
             services.AddSingleton<HlsSegmentConcurrency>();
+            services.AddSingleton<SessionSegmentWatermark>();
             if(config.GetValue<bool>("Storage:HealthMonitoringEnabled")) services.AddHostedService<StorageHealthWorker>();
             services.AddSingleton<IPrivateMediaStore, S3MediaStore>();
             services.AddSingleton<HlsTranscoder>();
