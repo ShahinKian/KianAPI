@@ -4,6 +4,7 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 
 public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> options) : DbContext(options)
 {
+    public DbSet<MediaRelocation> Relocations => Set<MediaRelocation>();
     public DbSet<MediaVariantDisposal> VariantDisposals => Set<MediaVariantDisposal>();
     public DbSet<MediaVariantReplica> VariantReplicas => Set<MediaVariantReplica>();
     public DbSet<MediaReplica> Replicas => Set<MediaReplica>();
@@ -21,6 +22,21 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
 
     protected override void OnModelCreating(ModelBuilder model)
     {
+        model.Entity<MediaRelocation>(e =>
+        {
+            e.ToTable("MediaRelocation"); e.HasKey(x=>x.Id);
+            e.Property(x=>x.SourceCode).HasMaxLength(40);
+            e.Property(x=>x.DestinationCode).HasMaxLength(40);
+            e.Property(x=>x.Sha256).HasMaxLength(64);
+            e.Property(x=>x.Status).HasMaxLength(30);
+            e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasIndex(x=>new { x.TenantId,x.AssetId }).IsUnique().HasFilter("[Status]<>'Released'");
+            e.HasIndex(x=>new { x.Status,x.DestinationCode });
+            e.HasOne<MediaAsset>().WithMany().HasForeignKey(x=>new { x.TenantId,x.AssetId })
+                .HasPrincipalKey(x=>new { x.TenantId,x.Id }).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<MediaStorageLocation>().WithMany().HasForeignKey(x=>x.SourceCode).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<MediaStorageLocation>().WithMany().HasForeignKey(x=>x.DestinationCode).OnDelete(DeleteBehavior.Restrict);
+        });
         model.Entity<MediaVariantDisposal>(e =>
         {
             e.ToTable("MediaVariantDisposal"); e.HasKey(x=>x.Id);

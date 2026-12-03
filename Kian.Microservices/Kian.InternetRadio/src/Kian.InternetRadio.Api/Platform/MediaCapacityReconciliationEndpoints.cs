@@ -33,6 +33,7 @@ public static class MediaCapacityReconciliationEndpoints
         if (await db.MultipartUploads.AnyAsync(x=>x.TenantId==tenant && x.AssetId==asset,ct) ||
             await db.Covers.AnyAsync(x=>x.TenantId==tenant && x.AssetId==asset,ct) ||
             await db.WatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.LogoAssetId==asset,ct) ||
+            await db.Relocations.AnyAsync(x=>x.TenantId==tenant && x.AssetId==asset && x.Status!="Released",ct) ||
             await db.Replicas.AnyAsync(x=>x.TenantId==tenant && x.AssetId==asset,ct) ||
             await db.Captions.AnyAsync(x=>x.TenantId==tenant && x.AssetId==asset,ct) ||
             await db.Variants.AnyAsync(x=>x.TenantId==tenant && x.AssetId==asset,ct)) return Results.Conflict("Asset has dependencies.");

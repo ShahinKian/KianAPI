@@ -19,6 +19,8 @@ public static class StorageAdmission
             .SumAsync(x=>(long?)x.SizeBytes,ct)??0;
         var replicas=await db.Replicas.Where(x=>x.DestinationCode==code).SumAsync(x=>(long?)x.SizeBytes,ct)??0;
         replicas+=await db.VariantReplicas.Where(x=>x.DestinationCode==code).SumAsync(x=>(long?)x.SizeBytes,ct)??0;
+        replicas+=await db.Relocations.Where(x=> (x.Status=="PendingVerification" && x.DestinationCode==code) ||
+            (x.Status=="Promoted" && x.SourceCode==code)).SumAsync(x=>(long?)x.SizeBytes,ct)??0;
         return bytes<=location.CapacityBytes && originals<=location.CapacityBytes-bytes &&
             reserved<=location.CapacityBytes-bytes-originals && variants<=location.CapacityBytes-bytes-originals-reserved && replicas<=location.CapacityBytes-bytes-originals-reserved-variants;
     }
@@ -42,9 +44,12 @@ public static class StorageAdmission
             .Select(g=>new { Code=g.Key,Bytes=g.Sum(x=>x.SizeBytes) }).ToListAsync(ct);
         var variantCopies=await db.VariantReplicas.GroupBy(x=>x.DestinationCode)
             .Select(g=>new { Code=g.Key,Bytes=g.Sum(x=>x.SizeBytes) }).ToListAsync(ct);
+        var moves=await db.Relocations.Where(x=>x.Status!="Released")
+            .GroupBy(x=>x.Status=="Promoted"?x.SourceCode:x.DestinationCode)
+            .Select(g=>new { Code=g.Key,Bytes=g.Sum(x=>x.SizeBytes) }).ToListAsync(ct);
         var ranked=candidates.Where(x=>router.Contains(x.Code)).Select(x=>new {
             x.Code, Free=(decimal)x.CapacityBytes-(originals.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0)
-                -(reservations.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0)-(variants.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0)-(copies.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0)-(variantCopies.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0)
+                -(reservations.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0)-(variants.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0)-(copies.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0)-(variantCopies.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0)-(moves.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0)
         }).Where(x=>x.Free>=bytes).OrderByDescending(x=>x.Free).ThenBy(x=>x.Code,StringComparer.Ordinal);
         foreach(var candidate in ranked)
             if(await FitsAsync(db,candidate.Code,bytes,ct)) return candidate.Code;
