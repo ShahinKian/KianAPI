@@ -16,7 +16,7 @@ public sealed class MediaProcessingLease(IServiceScopeFactory scopes)
         var db=scope.ServiceProvider.GetRequiredService<MediaAssetDbContext>();
         var now=DateTimeOffset.UtcNow;
         var id=Guid.NewGuid();
-        var count=await db.Assets.Where(x=>x.TenantId==tenant && x.Id==asset && x.Status=="Uploaded" &&
+        var count=await db.Assets.Where(x=>x.TenantId==tenant && x.Id==asset && (x.Status=="Uploaded" || (x.Status=="Ready" && x.ReprocessRequested)) &&
             x.ProcessingAttempts<MaxAttempts && (x.ProcessingLeaseUntilUtc==null || x.ProcessingLeaseUntilUtc<=now))
             .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.ProcessingLeaseId,(Guid?)id)
                 .SetProperty(x=>x.ProcessingLeaseUntilUtc,(DateTimeOffset?)now.Add(LeaseLimit))
@@ -29,7 +29,7 @@ public sealed class MediaProcessingLease(IServiceScopeFactory scopes)
         await using var scope=scopes.CreateAsyncScope();
         var db=scope.ServiceProvider.GetRequiredService<MediaAssetDbContext>();
         var now=DateTimeOffset.UtcNow;
-        return await db.Assets.Where(x=>x.TenantId==tenant && x.Id==asset && x.Status=="Uploaded" &&
+        return await db.Assets.Where(x=>x.TenantId==tenant && x.Id==asset && (x.Status=="Uploaded" || (x.Status=="Ready" && x.ReprocessRequested)) &&
             x.ProcessingLeaseId==lease && x.ProcessingLeaseUntilUtc>now)
             .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.ProcessingLeaseUntilUtc,(DateTimeOffset?)now.Add(LeaseLimit)),ct)==1;
     }
@@ -39,20 +39,20 @@ public sealed class MediaProcessingLease(IServiceScopeFactory scopes)
         await using var scope=scopes.CreateAsyncScope();
         var db=scope.ServiceProvider.GetRequiredService<MediaAssetDbContext>();
         var now=DateTimeOffset.UtcNow;
-        await db.Assets.Where(x=>x.TenantId==tenant && x.Id==asset && x.Status=="Uploaded" &&
+        await db.Assets.Where(x=>x.TenantId==tenant && x.Id==asset && (x.Status=="Uploaded" || (x.Status=="Ready" && x.ReprocessRequested)) &&
             x.ProcessingAttempts>=MaxAttempts && (x.ProcessingLeaseUntilUtc==null || x.ProcessingLeaseUntilUtc<=now))
-            .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,"Failed").SetProperty(x=>x.ProcessingError,"AttemptsExhausted")
+            .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,x=>x.ReprocessRequested?"Ready":"Failed").SetProperty(x=>x.ReprocessRequested,false).SetProperty(x=>x.ProcessingError,"AttemptsExhausted")
                 .SetProperty(x=>x.ProcessingLeaseId,(Guid?)null).SetProperty(x=>x.ProcessingLeaseUntilUtc,(DateTimeOffset?)null),ct);
-        return await db.Assets.AnyAsync(x=>x.TenantId==tenant && x.Id==asset && x.Status=="Uploaded",ct);
+        return await db.Assets.AnyAsync(x=>x.TenantId==tenant && x.Id==asset && (x.Status=="Uploaded" || (x.Status=="Ready" && x.ReprocessRequested)),ct);
     }
 
     public async Task FailAsync(Guid tenant,Guid asset,Guid lease,string error,CancellationToken ct)
     {
         await using var scope=scopes.CreateAsyncScope();
         var db=scope.ServiceProvider.GetRequiredService<MediaAssetDbContext>();
-        await db.Assets.Where(x=>x.TenantId==tenant && x.Id==asset && x.Status=="Uploaded" && x.ProcessingLeaseId==lease)
-            .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,x=>x.ProcessingAttempts>=MaxAttempts?"Failed":"Uploaded")
-                .SetProperty(x=>x.ProcessingError,error).SetProperty(x=>x.ProcessingLeaseId,(Guid?)null)
+        await db.Assets.Where(x=>x.TenantId==tenant && x.Id==asset && (x.Status=="Uploaded" || (x.Status=="Ready" && x.ReprocessRequested)) && x.ProcessingLeaseId==lease)
+            .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,x=>x.ReprocessRequested?"Ready":x.ProcessingAttempts>=MaxAttempts?"Failed":"Uploaded")
+                .SetProperty(x=>x.ReprocessRequested,x=>x.ReprocessRequested && x.ProcessingAttempts<MaxAttempts).SetProperty(x=>x.ProcessingError,error).SetProperty(x=>x.ProcessingLeaseId,(Guid?)null)
                 .SetProperty(x=>x.ProcessingLeaseUntilUtc,(DateTimeOffset?)null),ct);
     }
 }

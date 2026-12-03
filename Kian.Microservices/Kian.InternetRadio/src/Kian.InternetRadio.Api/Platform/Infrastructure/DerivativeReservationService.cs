@@ -27,7 +27,7 @@ public sealed class DerivativeReservationService(IServiceScopeFactory scopes, IC
         var limit=await quota.LimitAsync(tenant,ct);
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await db.Assets.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==asset &&
-            x.ProcessingLeaseId==lease && x.Status=="Uploaded",ct);
+            x.ProcessingLeaseId==lease && (x.Status=="Uploaded" || (x.Status=="Ready" && x.ReprocessRequested)),ct);
         if (row is null) throw new InvalidOperationException("Processing lease lost.");
         // Retain previous reservation on interrupted attempts until reconciliation.
         var required=Math.Max(budget,row.ReservedDerivativeBytes);

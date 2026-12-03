@@ -25,7 +25,7 @@ public sealed class HlsTranscoder(IAmazonS3 storage, PrivateMediaOptions options
             if (asset.ContentType.StartsWith("video/", StringComparison.Ordinal))
             {
                 var profiles = HlsRenditionProfile.Select(asset.Width ?? 0, asset.Height ?? 0,
-                    Math.Clamp(config.GetValue("MediaWorker:MaxVideoHeight",1080),360,1080));
+                    Math.Min(asset.RequestedMaxHeight??1080,Math.Clamp(config.GetValue("MediaWorker:MaxVideoHeight",1080),360,1080)));
                 var master = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-INDEPENDENT-SEGMENTS\n");
                 if (separateAudio)
                 {

@@ -87,7 +87,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
         }
         await using var scope=scopes.CreateAsyncScope();
         var db=scope.ServiceProvider.GetRequiredService<MediaAssetDbContext>();
-        var failed=await db.Assets.AsNoTracking().AnyAsync(x=>x.TenantId==message.TenantId && x.Id==asset && x.Status=="Failed",ct);
+        var failed=await db.Assets.AsNoTracking().AnyAsync(x=>x.TenantId==message.TenantId && x.Id==asset && (x.Status=="Failed" || (x.Status=="Ready" && !x.ReprocessRequested && x.ProcessingError!=null)),ct);
         if (!failed) return;
         await channel.BasicPublishAsync("","kian.media.dead",mandatory:true,
             basicProperties:new BasicProperties { Persistent=true,MessageId=message.Id.ToString("N") },
@@ -158,13 +158,19 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var now=DateTimeOffset.UtcNow;
         var persisted=await db.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==row.TenantId &&
-            x.Id==row.Id && x.Status=="Uploaded" && x.ProcessingLeaseId==lease &&
+            x.Id==row.Id && (x.Status=="Uploaded" || (x.Status=="Ready" && x.ReprocessRequested)) && x.ProcessingLeaseId==lease &&
             x.ProcessingLeaseUntilUtc>now,ct);
         if (persisted is null) throw new InvalidOperationException("Processing lease lost.");
         db.Entry(row).Property(x=>x.RowVersion).OriginalValue=persisted.RowVersion;
         // Force clearing lease fields even when their tracked values were stale.
         db.Entry(row).Property(x=>x.ProcessingLeaseId).IsModified=true;
         db.Entry(row).Property(x=>x.ProcessingLeaseUntilUtc).IsModified=true;
+        var replacements=db.ChangeTracker.Entries<MediaVariant>().Where(e=>e.State==EntityState.Added && e.Entity.Format=="HLS").ToArray();
+        if (replacements.Length>0)
+        {
+            await db.Variants.Where(x=>x.TenantId==row.TenantId && x.AssetId==row.Id && x.Format=="HLS" && x.IsActive)
+                .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.IsActive,false).SetProperty(x=>x.RetiredUtc,(DateTimeOffset?)now),ct);
+        }
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
     }
@@ -174,7 +180,9 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<MediaAssetDbContext>();
         var row = await db.Assets.SingleOrDefaultAsync(x => x.TenantId == tenant && x.Id == asset && x.ProcessingLeaseId == lease, ct);
-        if (row is null || row.Status != "Uploaded") return;
+        if (row is null || (row.Status != "Uploaded" && !(row.Status=="Ready" && row.ReprocessRequested))) return;
+        var reprocess=row.ReprocessRequested;
+        if(reprocess && !config.GetValue<bool>("MediaWorker:HlsEnabled")) throw new InvalidOperationException("HLS processing is disabled.");
         var key = $"tenants/{row.TenantId:D}/assets/{row.Id:D}/original";
         if (!string.Equals(row.StorageKey, key, StringComparison.Ordinal)) throw new InvalidDataException("Invalid storage key.");
         var workDir = Path.GetFullPath(config["MediaWorker:InputDirectory"] ?? Path.GetTempPath());
@@ -190,6 +198,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
             using var response = await storage.GetObjectAsync(new GetObjectRequest { BucketName = options.Bucket, Key = key }, downloadTimeout.Token);
             if (response.ContentLength != row.SizeBytes || response.ContentLength > 20L * 1024 * 1024 * 1024)
             {
+                if(reprocess) throw new InvalidDataException("Original size mismatch.");
                 row.Status = "Rejected"; row.ProcessingLeaseId=null; row.ProcessingLeaseUntilUtc=null; await SaveFencedAsync(db,row,lease,ct); return;
             }
             await using (var output = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -257,6 +266,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                         }
                     }
                 }
+                if(reprocess && !valid) throw new InvalidDataException("Original validation failed.");
                 var budget=long.MaxValue;
                 if (valid)
                 {
@@ -275,7 +285,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                 if (valid && config.GetValue<bool>("MediaWorker:HlsEnabled") &&
                     (row.ContentType.StartsWith("audio/", StringComparison.Ordinal) || row.ContentType.StartsWith("video/", StringComparison.Ordinal)))
                 {
-                    if (!await db.Variants.AnyAsync(x => x.TenantId == row.TenantId && x.AssetId == row.Id && x.Format == "HLS", ct))
+                    if (reprocess || !await db.Variants.AnyAsync(x => x.TenantId == row.TenantId && x.AssetId == row.Id && x.Format == "HLS" && x.IsActive, ct))
                         db.Variants.Add(await transcoder.CreateAsync(row, file, ct, budget==long.MaxValue?budget:Math.Max(0,budget-(config.GetValue<bool>("MediaWorker:PreviewsEnabled")?5*1024*1024:0)),tracks,watermark));
                 }
                 if (valid)
@@ -300,6 +310,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                     }
                 }
                 row.Status = valid ? "Ready" : "Rejected";
+                row.ReprocessRequested=false; row.RequestedMaxHeight=null;
                 if (valid) row.ReservedDerivativeBytes=0;
                 row.ProcessingLeaseId=null; row.ProcessingLeaseUntilUtc=null; row.ProcessingError=null;
                 await SaveFencedAsync(db,row,lease,ct);
