@@ -112,6 +112,8 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
         if (lease is null) return !await leases.IsPendingAsync(message.TenantId,asset,ct);
         using var job=CancellationTokenSource.CreateLinkedTokenSource(ct);
         job.CancelAfter(MediaProcessingLease.JobLimit);
+        using var heartbeatStop=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var heartbeat=HeartbeatAsync(message.TenantId,asset,lease.Value,job,heartbeatStop.Token);
         try { await ValidateAsync(message.TenantId,asset,lease.Value,job.Token); }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -119,7 +121,52 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
             await leases.FailAsync(message.TenantId,asset,lease.Value,error.Length>100?error[..100]:error,ct);
             logger.LogWarning("Media attempt failed for {AssetId}: {ErrorType}",asset,error);
         }
+        finally
+        {
+            await heartbeatStop.CancelAsync();
+            await heartbeat;
+        }
         return !await leases.IsPendingAsync(message.TenantId,asset,ct);
+    }
+
+    private async Task HeartbeatAsync(Guid tenant,Guid asset,Guid lease,CancellationTokenSource job,CancellationToken ct)
+    {
+        using var timer=new PeriodicTimer(TimeSpan.FromSeconds(45));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct))
+            {
+                if (!await leases.RenewAsync(tenant,asset,lease,ct))
+                {
+                    await job.CancelAsync();
+                    return;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            logger.LogWarning("Media lease renewal failed for {AssetId}: {ErrorType}",asset,ex.GetType().Name);
+            await job.CancelAsync();
+        }
+    }
+
+    private static async Task SaveFencedAsync(MediaAssetDbContext db,MediaAsset row,Guid lease,CancellationToken ct)
+    {
+        // Acquire the row under a serializable transaction so heartbeat cannot change
+        // its rowversion between the ownership check and the final SaveChanges.
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+        var now=DateTimeOffset.UtcNow;
+        var persisted=await db.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==row.TenantId &&
+            x.Id==row.Id && x.Status=="Uploaded" && x.ProcessingLeaseId==lease &&
+            x.ProcessingLeaseUntilUtc>now,ct);
+        if (persisted is null) throw new InvalidOperationException("Processing lease lost.");
+        db.Entry(row).Property(x=>x.RowVersion).OriginalValue=persisted.RowVersion;
+        // Force clearing lease fields even when their tracked values were stale.
+        db.Entry(row).Property(x=>x.ProcessingLeaseId).IsModified=true;
+        db.Entry(row).Property(x=>x.ProcessingLeaseUntilUtc).IsModified=true;
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
     }
 
     private async Task ValidateAsync(Guid tenant,Guid asset,Guid lease,CancellationToken ct)
@@ -143,7 +190,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
             using var response = await storage.GetObjectAsync(new GetObjectRequest { BucketName = options.Bucket, Key = key }, downloadTimeout.Token);
             if (response.ContentLength != row.SizeBytes || response.ContentLength > 20L * 1024 * 1024 * 1024)
             {
-                row.Status = "Rejected"; row.ProcessingLeaseId=null; row.ProcessingLeaseUntilUtc=null; await db.SaveChangesAsync(ct); return;
+                row.Status = "Rejected"; row.ProcessingLeaseId=null; row.ProcessingLeaseUntilUtc=null; await SaveFencedAsync(db,row,lease,ct); return;
             }
             await using (var output = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 await response.ResponseStream.CopyToAsync(output, downloadTimeout.Token);
@@ -242,7 +289,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                 row.Status = valid ? "Ready" : "Rejected";
                 if (valid) row.ReservedDerivativeBytes=0;
                 row.ProcessingLeaseId=null; row.ProcessingLeaseUntilUtc=null; row.ProcessingError=null;
-                await db.SaveChangesAsync(ct);
+                await SaveFencedAsync(db,row,lease,ct);
             }
             finally
             {

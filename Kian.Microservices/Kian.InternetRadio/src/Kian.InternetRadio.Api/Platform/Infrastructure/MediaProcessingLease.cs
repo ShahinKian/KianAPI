@@ -6,9 +6,9 @@ namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 public sealed class MediaProcessingLease(IServiceScopeFactory scopes)
 {
     public const int MaxAttempts = 3;
-    // The full job is capped at six hours; lease includes time for cleanup and persistence.
+    // Renewable short lease; final writes are fenced by lease identity and rowversion.
     public static readonly TimeSpan JobLimit = TimeSpan.FromHours(6);
-    private static readonly TimeSpan LeaseLimit = TimeSpan.FromHours(7);
+    private static readonly TimeSpan LeaseLimit = TimeSpan.FromMinutes(5);
 
     public async Task<Guid?> AcquireAsync(Guid tenant,Guid asset,CancellationToken ct)
     {
@@ -22,6 +22,16 @@ public sealed class MediaProcessingLease(IServiceScopeFactory scopes)
                 .SetProperty(x=>x.ProcessingLeaseUntilUtc,(DateTimeOffset?)now.Add(LeaseLimit))
                 .SetProperty(x=>x.ProcessingAttempts,x=>x.ProcessingAttempts+1),ct);
         return count==1?id:null;
+    }
+
+    public async Task<bool> RenewAsync(Guid tenant,Guid asset,Guid lease,CancellationToken ct)
+    {
+        await using var scope=scopes.CreateAsyncScope();
+        var db=scope.ServiceProvider.GetRequiredService<MediaAssetDbContext>();
+        var now=DateTimeOffset.UtcNow;
+        return await db.Assets.Where(x=>x.TenantId==tenant && x.Id==asset && x.Status=="Uploaded" &&
+            x.ProcessingLeaseId==lease && x.ProcessingLeaseUntilUtc>now)
+            .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.ProcessingLeaseUntilUtc,(DateTimeOffset?)now.Add(LeaseLimit)),ct)==1;
     }
 
     public async Task<bool> IsPendingAsync(Guid tenant,Guid asset,CancellationToken ct)
