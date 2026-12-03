@@ -34,7 +34,7 @@ public static class HlsKeyLifecycleEndpoints
         if(!HlsKeyLifecycle.Enabled(config)) return Results.StatusCode(503);
         var actor=Actor(user);
         if(actor<=0 || !HlsSessionEncryption.ValidVersion(version) || version!=version.ToLowerInvariant()) return Results.BadRequest();
-        try { encryption.ValidateMaterial(version); } catch(Exception) { return Results.Conflict("Key material is not available on this node."); }
+        try { await encryption.ValidateMaterialAsync(version,ct); } catch(Exception) { return Results.Conflict("Key material is not available on this node."); }
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         if(await db.HlsKeyVersions.AnyAsync(x=>x.Version==version,ct)) return Results.Conflict("Version already registered.");
         var now=DateTimeOffset.UtcNow;
@@ -50,7 +50,7 @@ public static class HlsKeyLifecycleEndpoints
         if(!HlsKeyLifecycle.Enabled(config)) return Results.StatusCode(503);
         var actor=Actor(user);
         if(actor<=0 || !HlsSessionEncryption.ValidVersion(version) || version!=version.ToLowerInvariant()) return Results.BadRequest();
-        try { encryption.ValidateMaterial(version); } catch(Exception) { return Results.Conflict("Key material is not available on this node."); }
+        try { await encryption.ValidateMaterialAsync(version,ct); } catch(Exception) { return Results.Conflict("Key material is not available on this node."); }
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await db.HlsKeyVersions.SingleOrDefaultAsync(x=>x.Version==version,ct);
         if(row is null) return Results.NotFound();
@@ -92,7 +92,7 @@ public static class HlsKeyLifecycleEndpoints
             (input.ActivateUtc.HasValue && (input.ActivateUtc.Value<now.AddMinutes(2) || input.ActivateUtc.Value>now.AddDays(365)))) return Results.BadRequest();
         if(input.ActivateUtc.HasValue)
         {
-            try { encryption.ValidateMaterial(version); } catch(Exception) { return Results.Conflict("Key material unavailable."); }
+            try { await encryption.ValidateMaterialAsync(version,ct); } catch(Exception) { return Results.Conflict("Key material unavailable."); }
         }
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await db.HlsKeyVersions.SingleOrDefaultAsync(x=>x.Version==version,ct);

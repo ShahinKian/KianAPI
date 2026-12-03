@@ -72,7 +72,7 @@ public static partial class HlsEndpoints
                 keyGroup.Value is <0 or >99999 || (variant.ManifestName=="master.m3u8" && rendition is null) ||
                 rendition?.StartsWith("s",StringComparison.Ordinal)==true) return Results.NotFound();
             http.Response.Headers.CacheControl="private, no-store";
-            try { return Results.Bytes(encryption.Derive(session,variant.Id,rendition,keyGroup.Value,keyVersion),"application/octet-stream"); }
+            try { return Results.Bytes(await encryption.DeriveAsync(session,variant.Id,rendition,keyGroup.Value,keyVersion,ct),"application/octet-stream"); }
             catch(Exception) { return Results.StatusCode(503); }
         }
         if(segment is not null)
@@ -102,7 +102,7 @@ public static partial class HlsEndpoints
             }
             if(encrypted && segment.EndsWith(".ts",StringComparison.Ordinal))
             {
-                try { segmentBytes=encryption.Encrypt(segmentBytes,session,variant.Id,rendition,segment,keyVersion!); }
+                try { segmentBytes=await encryption.EncryptAsync(segmentBytes,session,variant.Id,rendition,segment,keyVersion!,ct); }
                 catch(Exception) { return Results.StatusCode(503); }
             }
             http.Response.Headers.CacheControl="private, no-store";
@@ -110,7 +110,7 @@ public static partial class HlsEndpoints
         }
         if(encrypted)
         {
-            try { keyVersion??=session.HlsKeyVersion; encryption.ValidateMaterial(keyVersion!); }
+            try { keyVersion??=session.HlsKeyVersion; await encryption.ValidateMaterialAsync(keyVersion!,ct); }
             catch(Exception) { return Results.StatusCode(503); }
         }
         var versionQuery=encrypted?$"&keyVersion={keyVersion}":"";

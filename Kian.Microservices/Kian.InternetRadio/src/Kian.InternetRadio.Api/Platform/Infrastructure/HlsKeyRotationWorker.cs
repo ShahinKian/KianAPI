@@ -30,7 +30,7 @@ public sealed class HlsKeyRotationWorker(IServiceScopeFactory scopes,HlsSessionE
             .OrderBy(x=>x.ScheduledActivationUtc).ThenBy(x=>x.Version).FirstOrDefaultAsync(ct);
         if(next is null) return;
         // Never activate missing material, even if its scheduled time has arrived.
-        encryption.ValidateMaterial(next.Version);
+        await encryption.ValidateMaterialAsync(next.Version,ct);
         var actor=next.ScheduledBy!.Value;
         var previous=await db.HlsKeyVersions.SingleOrDefaultAsync(x=>x.Status=="Active",ct);
         if(previous is not null)

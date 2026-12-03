@@ -36,6 +36,11 @@ public static class PlatformInfrastructure
             services.AddSingleton<SessionSegmentWatermark>();
             services.AddSingleton<SessionWatermarkCache>();
             services.AddSingleton<IHlsMasterKeySource,HlsMasterKeySource>();
+            services.AddHttpClient("hls-key-service").ConfigurePrimaryHttpMessageHandler(()=>new HttpClientHandler
+            {
+                AllowAutoRedirect=false,UseCookies=false,UseProxy=false
+            });
+            services.AddSingleton<RemoteHlsKeyDerivation>();
             services.AddSingleton<HlsSessionEncryption>();
             if(config.GetValue<bool>("MediaProtection:ScheduledKeyRotationEnabled") && !string.IsNullOrWhiteSpace(config.GetConnectionString("Library")))
                 services.AddHostedService<HlsKeyRotationWorker>();
