@@ -17,6 +17,7 @@ public static class MediaVariantDisposalEndpoints
         g.MapPost("/variants/{variant:guid}",Hold);
         g.MapPost("/{id:guid}/release",Release);
         g.MapPost("/{id:guid}/confirm-absence",Confirm);
+        g.MapPost("/{id:guid}/delete-objects",DeleteObjects);
     }
     private static Task<bool> Allowed(TenantAccess access,ClaimsPrincipal user,Guid tenant,CancellationToken ct)=>
         access.Companies(user).AnyAsync(x=>x.PublicId==tenant,ct);
@@ -70,6 +71,41 @@ public static class MediaVariantDisposalEndpoints
         hold.Status="Released"; hold.ResolvedUtc=DateTimeOffset.UtcNow; hold.ResolvedBy=Actor(user);
         try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { return Results.Conflict(); }
         return Results.NoContent();
+    }
+    private static async Task<IResult> DeleteObjects(Guid tenant,Guid id,Request input,MediaAssetDbContext db,LibraryDbContext library,
+        MediaStorageRouter router,TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
+    {
+        if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        // This is an explicit maintenance-only destructive operation. The operator must
+        // drain writers and verify the bucket is unversioned before enabling it.
+        if(!config.GetValue<bool>("MediaMaintenance:ReconciliationEnabled") ||
+            !config.GetValue<bool>("MediaMaintenance:RetiredVariantDeletionEnabled")) return Results.StatusCode(503);
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+        var hold=await db.VariantDisposals.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
+        if(hold is null) return Results.NotFound();
+        if(hold.Status!="Held" || hold.EligibleUtc>DateTimeOffset.UtcNow || input.RowVersion is null ||
+            !hold.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
+        var row=await db.Variants.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==hold.VariantId && x.AssetId==hold.AssetId,ct);
+        if(row is null || row.ObjectPrefix!=hold.ObjectPrefix || row.StorageLocationCode!=hold.LocationCode ||
+            row.SizeBytes!=hold.SizeBytes || !await Eligible(db,library,row,ct)) return Results.Conflict();
+        var target=router.Resolve(hold.LocationCode);
+        // Limit each call to a small batch. Keep the durable hold and full accounting
+        // until a separate confirm-absence call succeeds.
+        var page=await target.Client.ListObjectsV2Async(new ListObjectsV2Request
+            { BucketName=target.Options.Bucket,Prefix=hold.ObjectPrefix,MaxKeys=100 },ct);
+        var objects=page.S3Objects??[];
+        foreach(var item in objects)
+        {
+            if(!item.Key.StartsWith(hold.ObjectPrefix,StringComparison.Ordinal) ||
+                !System.Text.RegularExpressions.Regex.IsMatch(item.Key[hold.ObjectPrefix.Length..],
+                    @"^(master\.m3u8|((v[0-9]{1,4}|[as][0-7])/)?(index\.m3u8|seg[0-9]{6}\.(ts|vtt)))$"))
+                return Results.Conflict("Unexpected object; manual review required.");
+        }
+        foreach(var item in objects)
+            await target.Client.DeleteObjectAsync(new DeleteObjectRequest
+                { BucketName=target.Options.Bucket,Key=item.Key },ct);
+        await tx.CommitAsync(ct);
+        return Results.Ok(new { processed=objects.Count,requiresAbsenceConfirmation=true });
     }
     private static async Task<IResult> Confirm(Guid tenant,Guid id,Request input,MediaAssetDbContext db,LibraryDbContext library,
         MediaStorageRouter router,TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)

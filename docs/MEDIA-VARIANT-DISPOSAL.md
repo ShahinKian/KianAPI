@@ -1,0 +1,9 @@
+# Retired HLS disposal
+
+Apply 020_variant_disposal.sql. PlatformAdmin endpoints under /api/v1/tenants/{tenant}/media-variant-disposal: GET journal, POST variants/{variant} to hold, POST {id}/release to cancel, POST {id}/delete-objects for bounded maintenance deletion, POST {id}/confirm-absence to reconcile SQL and release capacity.
+
+Only retired HLS variants past their tenant retention period, with an active replacement, no replica records, no active asset playback sessions and no processing lease are eligible. The hold lasts at least seven additional days and blocks new HLS delivery requests for that variant. Existing signed URLs may remain valid until expiry. All eligibility checks are repeated before deletion and reconciliation.
+
+Both MediaMaintenance:ReconciliationEnabled and MediaMaintenance:RetiredVariantDeletionEnabled must be explicitly enabled for deletion. Drain API/worker/external writers and playback clients, wait for signed URLs to expire, back up media, and verify that the target bucket has never retained versions, has no object lock, and contains no outstanding multipart uploads for that prefix. These operational prerequisites are not automatically enforced. The endpoint processes at most 100 allowlisted objects per call, scoped to the exact variant prefix. Unexpected names require manual review. Partial deletion is possible; do not release a hold after any objects have been deleted. This is administrator-driven batch deletion, not an unattended background worker.
+
+Confirm absence separately after deletion and full physical storage verification. Only then is the variant removed from SQL and the logical capacity released; the journal remains as evidence. LIST alone does not prove absence of noncurrent versions. No automatic replica deletion, original relocation, cold archive or physical deletion was performed during development.
