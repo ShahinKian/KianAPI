@@ -9,6 +9,13 @@ using Microsoft.AspNetCore.RateLimiting;
 using System.Threading.RateLimiting;
 using System.Security.Claims;
 
+if (args.Contains("--hls-key-service", StringComparer.Ordinal))
+{
+    await Kian.InternetRadio.Api.Platform.Infrastructure.HlsKeyServiceHost.RunAsync(
+        args.Where(x => x != "--hls-key-service").ToArray());
+    return;
+}
+
 if (args.Contains("--media-worker", StringComparer.Ordinal))
 {
     await Kian.InternetRadio.Api.Platform.Infrastructure.MediaWorkerHost.RunAsync(
