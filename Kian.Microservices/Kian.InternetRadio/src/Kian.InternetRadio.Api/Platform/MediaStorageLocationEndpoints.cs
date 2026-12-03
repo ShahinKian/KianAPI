@@ -30,6 +30,8 @@ public static class MediaStorageLocationEndpoints
         if(input.IsArchive && await db.StoragePlacements.AnyAsync(x=>x.LocationCode==code,ct)) return Results.Conflict("Location has tenant upload placements.");
         if(row.IsArchive!=input.IsArchive && (await db.Assets.AnyAsync(x=>x.StorageLocationCode==code,ct) ||
             await db.Variants.AnyAsync(x=>x.StorageLocationCode==code,ct) ||
+            await db.Replicas.AnyAsync(x=>x.SourceCode==code || x.DestinationCode==code,ct) ||
+            await db.VariantReplicas.AnyAsync(x=>x.SourceCode==code || x.DestinationCode==code,ct) ||
             await db.Relocations.AnyAsync(x=>x.Status!="Released" && (x.SourceCode==code || x.DestinationCode==code),ct)))
             return Results.Conflict("Cannot change storage class while media or moves exist.");
         row.IsArchive=input.IsArchive;
@@ -62,10 +64,19 @@ public static class MediaStorageLocationEndpoints
             .Select(g=>new { Code=g.Key,Bytes=g.Sum(x=>x.SizeBytes) }).ToListAsync(ct);
         var copies=await db.Replicas.GroupBy(x=>x.DestinationCode)
             .Select(g=>new { Code=g.Key,Bytes=g.Sum(x=>x.SizeBytes) }).ToListAsync(ct);
+        var variantCopies=await db.VariantReplicas.GroupBy(x=>x.DestinationCode)
+            .Select(g=>new { Code=g.Key,Bytes=g.Sum(x=>x.SizeBytes),
+                ArchiveBytes=g.Sum(x=>x.Purpose=="Archive"?x.SizeBytes:0L) }).ToListAsync(ct);
+        var moves=await db.Relocations.Where(x=>x.Status!="Released")
+            .GroupBy(x=>x.Status=="Promoted"?x.SourceCode:x.DestinationCode)
+            .Select(g=>new { Code=g.Key,Bytes=g.Sum(x=>x.SizeBytes) }).ToListAsync(ct);
         return Results.Ok(locations.Select(x=>new { x.Code,x.Name,x.Enabled,x.IsArchive,x.CapacityBytes,
             originalBytes=original.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0,
             reservedBytes=original.FirstOrDefault(a=>a.Code==x.Code)?.Reserved??0,
             replicaBytes=copies.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0,
+            variantReplicaBytes=variantCopies.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0,
+            archiveVariantReplicaBytes=variantCopies.FirstOrDefault(a=>a.Code==x.Code)?.ArchiveBytes??0,
+            relocationReservedBytes=moves.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0,
             variantBytes=derived.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0 }));
     }
 }

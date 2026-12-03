@@ -13,6 +13,7 @@ public static class MediaVariantReplicaEndpoints
         var g=app.MapGroup("/api/v1/tenants/{tenant:guid}/media-variant-replicas")
             .RequireAuthorization("PlatformAdmin").RequireRateLimiting("tenant-api");
         g.MapGet("/",List);
+        g.MapGet("/archives",Archives);
         g.MapPost("/variants/{variant:guid}",Queue);
         g.MapPost("/{id:guid}/retry",Retry);
     }
@@ -75,6 +76,16 @@ public static class MediaVariantReplicaEndpoints
         return Results.Ok(await db.VariantReplicas.AsNoTracking().Where(x=>x.TenantId==tenant)
             .OrderByDescending(x=>x.CreatedUtc).ThenBy(x=>x.Id).Skip((page-1)*size).Take(size).ToListAsync(ct));
     }
+    private static async Task<IResult> Archives(Guid tenant,MediaAssetDbContext db,TenantAccess access,ClaimsPrincipal user,
+        CancellationToken ct,int page=1,int size=25)
+    {
+        if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        if(page is <1 or >100000 || size is <1 or >100) return Results.BadRequest();
+        return Results.Ok(await db.VariantReplicas.AsNoTracking().Where(x=>x.TenantId==tenant && x.Purpose=="Archive")
+            .OrderByDescending(x=>x.CreatedUtc).ThenBy(x=>x.Id).Skip((page-1)*size).Take(size)
+            .Select(x=>new { x.Id,x.AssetId,x.VariantId,x.DestinationCode,x.SizeBytes,x.Status,x.VerifiedUtc,x.ObjectCount,
+                held=db.ReplicaDisposals.Any(d=>d.TenantId==tenant && d.Kind=="HLS" && d.ReplicaId==x.Id && d.Status=="Held") }).ToListAsync(ct));
+    }
     public sealed record RetryRequest(byte[] RowVersion);
     private static async Task<IResult> Retry(Guid tenant,Guid id,RetryRequest input,MediaAssetDbContext db,TenantAccess access,ClaimsPrincipal user,CancellationToken ct)
     {
@@ -82,6 +93,10 @@ public static class MediaVariantReplicaEndpoints
         var row=await db.VariantReplicas.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
         if(row is null) return Results.NotFound();
         if(row.Status!="Failed" || row.LeaseId!=null || await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==tenant && x.Kind=="HLS" && x.ReplicaId==id && x.Status=="Held",ct) || input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
+        if(row.Purpose=="Restore" && !await db.VariantReplicas.AnyAsync(x=>x.TenantId==tenant &&
+            x.Id==row.ArchiveSourceReplicaId && x.Purpose=="Archive" && x.Status=="Verified" &&
+            !db.ReplicaDisposals.Any(d=>d.TenantId==tenant && d.Kind=="HLS" && d.ReplicaId==x.Id && d.Status=="Held"),ct))
+            return Results.Conflict("Archive is unavailable.");
         row.Status="Queued"; row.Attempts=0; row.Error=null;
         try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { return Results.Conflict(); }
         return Results.Accepted(value:row);
