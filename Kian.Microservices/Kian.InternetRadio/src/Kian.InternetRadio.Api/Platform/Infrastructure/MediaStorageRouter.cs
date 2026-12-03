@@ -33,6 +33,7 @@ public sealed class MediaStorageRouter : IDisposable
         }
         catch { Dispose(); throw; }
     }
+    public IReadOnlyList<string> Codes=>targets.Keys.OrderBy(x=>x,StringComparer.Ordinal).ToArray();
     public bool Contains(string code)=>targets.ContainsKey(code);
     public MediaStorageTarget Resolve(string code)=>targets.TryGetValue(code,out var target)?target:
         throw new InvalidOperationException("Storage location is not configured.");

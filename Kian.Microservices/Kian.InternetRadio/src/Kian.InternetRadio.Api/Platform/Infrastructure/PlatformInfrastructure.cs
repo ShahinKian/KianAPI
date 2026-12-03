@@ -30,6 +30,8 @@ public static class PlatformInfrastructure
                 new AmazonS3Config { ServiceURL = endpoint, ForcePathStyle = true, AuthenticationRegion = "us-east-1" }));
             services.AddSingleton(new PrivateMediaOptions(bucket));
             services.AddSingleton<MediaStorageRouter>();
+            services.AddSingleton<StorageHealthRegistry>();
+            if(config.GetValue<bool>("Storage:HealthMonitoringEnabled")) services.AddHostedService<StorageHealthWorker>();
             services.AddSingleton<IPrivateMediaStore, S3MediaStore>();
             services.AddSingleton<HlsTranscoder>();
             services.AddSingleton<MediaPreviewGenerator>();

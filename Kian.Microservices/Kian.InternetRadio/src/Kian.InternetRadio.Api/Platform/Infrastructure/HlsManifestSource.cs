@@ -10,7 +10,7 @@ public sealed record HlsManifestHandle(MediaStorageTarget Target,string Prefix,G
 public static class HlsManifestSource
 {
     public static async Task<HlsManifestHandle?> OpenAsync(MediaAssetDbContext db,MediaStorageRouter router,
-        MediaVariant variant,string relative,IConfiguration configuration,CancellationToken ct)
+        MediaVariant variant,string relative,IConfiguration configuration,StorageHealthRegistry health,CancellationToken ct)
     {
         var candidates=new List<(string Code,string Prefix)> { (variant.StorageLocationCode,variant.ObjectPrefix) };
         if(configuration.GetValue<bool>("Storage:HlsFailoverEnabled"))
@@ -23,7 +23,7 @@ public static class HlsManifestSource
         }
         foreach(var candidate in candidates)
         {
-            if(!router.Contains(candidate.Code)) continue;
+            if(!router.Contains(candidate.Code) || (configuration.GetValue<bool>("Storage:CircuitBreakerEnabled") && !health.CanAttempt(candidate.Code))) continue;
             var target=router.Resolve(candidate.Code);
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(5));
@@ -32,13 +32,14 @@ public static class HlsManifestSource
                 var response=await target.Client.GetObjectAsync(new GetObjectRequest
                     { BucketName=target.Options.Bucket,Key=candidate.Prefix+relative },timeout.Token);
                 if(response.ContentLength is <=0 or >1048576) { response.Dispose(); continue; }
+                health.Success(candidate.Code);
                 return new HlsManifestHandle(target,candidate.Prefix,response);
             }
-            catch(OperationCanceledException) when(!ct.IsCancellationRequested) { }
+            catch(OperationCanceledException) when(!ct.IsCancellationRequested) { health.Failure(candidate.Code); }
             catch(AmazonS3Exception ex) when(ex.StatusCode==System.Net.HttpStatusCode.NotFound ||
                 ex.StatusCode==System.Net.HttpStatusCode.RequestTimeout || (int)ex.StatusCode==429 ||
-                (int)ex.StatusCode>=500) { }
-            catch(HttpRequestException) when(!ct.IsCancellationRequested) { }
+                (int)ex.StatusCode>=500) { if(ex.StatusCode!=System.Net.HttpStatusCode.NotFound) health.Failure(candidate.Code); }
+            catch(HttpRequestException) when(!ct.IsCancellationRequested) { health.Failure(candidate.Code); }
         }
         return null;
     }

@@ -25,7 +25,7 @@ public static partial class HlsEndpoints
     }
 
     private static async Task<IResult> Manifest(Guid tenant, Guid asset, MediaAssetDbContext db,
-        LibraryDbContext library, TenantAccess access, ClaimsPrincipal user, MediaStorageRouter router, IConfiguration configuration, HttpContext http, CancellationToken ct, Guid sessionId, string? rendition = null, Guid? version = null)
+        LibraryDbContext library, TenantAccess access, ClaimsPrincipal user, MediaStorageRouter router, IConfiguration configuration, StorageHealthRegistry health, HttpContext http, CancellationToken ct, Guid sessionId, string? rendition = null, Guid? version = null)
     {
         var row = await db.Assets.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant &&
             x.Id == asset && x.Status == "Ready", ct);
@@ -51,7 +51,7 @@ public static partial class HlsEndpoints
         var master = variant.ManifestName == "master.m3u8" && rendition is null;
         var folder=rendition is null?"":rendition+"/";
         var relative=master?"master.m3u8":folder+"index.m3u8";
-        var handle=await HlsManifestSource.OpenAsync(db,router,variant,relative,configuration,ct);
+        var handle=await HlsManifestSource.OpenAsync(db,router,variant,relative,configuration,health,ct);
         if(handle is null) return Results.StatusCode(503);
         var (storage,options)=handle.Target;
         var segmentPrefix=handle.Prefix+folder;

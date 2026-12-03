@@ -12,6 +12,7 @@ public static class MediaStorageLocationEndpoints
     {
         var g=app.MapGroup("/api/v1/media-storage").RequireAuthorization("PlatformAdmin").RequireRateLimiting("tenant-api");
         g.MapGet("/locations",List);
+        g.MapGet("/health",(MediaStorageRouter router,StorageHealthRegistry health)=>Results.Ok(router.Codes.Select(health.Get).ToArray()));
         g.MapPut("/locations/{code}",SaveLocation);
         g.MapPut("/tenants/{tenant:guid}/placement",Place);
     }
