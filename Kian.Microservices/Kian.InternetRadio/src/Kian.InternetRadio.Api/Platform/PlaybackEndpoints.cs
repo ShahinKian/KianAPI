@@ -44,6 +44,8 @@ public static class PlaybackEndpoints
         if (assets.Count == 0) return Results.NotFound();
         if (assets.Count > 1) return Results.Conflict("Select a media asset explicitly.");
         var selected = assets[0];
+        var variant=await media.Variants.AsNoTracking().SingleOrDefaultAsync(v=>v.TenantId==tenant && v.AssetId==selected.Id && v.Format=="HLS" && v.IsActive,ct);
+        if(variant is null) return Results.Conflict("No active HLS variant.");
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
         if (await db.PlaybackSessions.CountAsync(x => x.TenantId == tenant && x.UserId == uid && x.EndedUtc == null && x.ExpiresUtc > now, ct) >= 3)
             return Results.Conflict("Concurrent session limit reached.");
@@ -52,9 +54,19 @@ public static class PlaybackEndpoints
             StartedUtc = now, LastSeenUtc = now, ExpiresUtc = now.AddMinutes(2) };
         var policy=await db.PlaybackWatermarkPolicies.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant,ct);
         PlaybackWatermark.Assign(row,policy);
+        row.HlsVariantId=variant.Id;
+        var configuration=http.RequestServices.GetRequiredService<IConfiguration>();
+        row.EmbeddedWatermarkRequired=row.WatermarkCode!=null && configuration.GetValue<bool>("MediaProtection:EmbeddedSessionWatermarkEnabled");
+        if((row.EmbeddedWatermarkRequired || HlsSessionEncryption.Enabled(configuration)) &&
+            !configuration.GetValue<bool>("Storage:HlsSegmentProxyEnabled")) return Results.StatusCode(503);
+        if(HlsSessionEncryption.Enabled(configuration))
+        {
+            try { row.HlsKeyVersion=http.RequestServices.GetRequiredService<HlsSessionEncryption>().ActiveVersion(); }
+            catch(Exception) { return Results.StatusCode(503); }
+        }
         db.PlaybackSessions.Add(row); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         http.Response.Headers.CacheControl="private, no-store";
-        return Results.Ok(new { row.Id, row.AssetId, row.ExpiresUtc, row.DurationSeconds, watermark=PlaybackWatermark.Describe(row) });
+        return Results.Ok(new { row.Id, row.AssetId, row.ExpiresUtc, row.DurationSeconds, row.HlsVariantId, encrypted=row.HlsKeyVersion!=null, embeddedWatermark=row.EmbeddedWatermarkRequired, watermark=PlaybackWatermark.Describe(row) });
     }
 
     public sealed record ProgressRequest(int PositionSeconds);

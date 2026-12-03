@@ -13,14 +13,23 @@ public sealed class HlsSessionEncryption(IConfiguration config)
     {
         var version=config["MediaProtection:HlsKeys:ActiveVersion"];
         if(!ValidVersion(version)) throw new InvalidOperationException("HLS key version missing.");
+        ValidateMaterial(version!);
         return version!;
+    }
+    public void ValidateMaterial(string version)
+    {
+        if(!ValidVersion(version)) throw new InvalidOperationException("Invalid HLS key version.");
+        var encoded=config[$"MediaProtection:HlsKeys:Versions:{version}"]??throw new InvalidOperationException("Unknown HLS key version.");
+        var material=Convert.FromBase64String(encoded);
+        try { if(material.Length!=32) throw new InvalidOperationException("HLS master key must be 256 bits."); }
+        finally { CryptographicOperations.ZeroMemory(material); }
     }
     public static bool ValidVersion(string? version)=>version is {Length:>0 and <=32} &&
         version.All(c=>char.IsAsciiLetterOrDigit(c) || c=='-');
     public static int Sequence(string segment)=>int.Parse(segment.AsSpan(3,6),System.Globalization.CultureInfo.InvariantCulture);
     public byte[] Derive(PlaybackSession session,Guid variant,string? rendition,int group,string version)
     {
-        if(!ValidVersion(version) || group is <0 or >99999 || session.AssetId is null)
+        if(!ValidVersion(version) || group is <0 or >99999 || session.AssetId is null || session.HlsVariantId!=variant || !string.Equals(session.HlsKeyVersion,version,StringComparison.Ordinal))
             throw new InvalidDataException("Invalid key context.");
         var encoded=config[$"MediaProtection:HlsKeys:Versions:{version}"]??throw new InvalidOperationException("Unknown HLS key version.");
         var master=Convert.FromBase64String(encoded);

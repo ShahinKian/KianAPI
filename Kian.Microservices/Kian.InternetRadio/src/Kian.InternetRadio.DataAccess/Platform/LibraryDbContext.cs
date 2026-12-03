@@ -55,6 +55,8 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
         model.Entity<PlaybackSession>(e =>
         {
             e.ToTable("PlaybackSession"); e.HasKey(x => x.Id);
+            e.Property(x=>x.HlsKeyVersion).HasMaxLength(32).IsUnicode(false);
+            e.HasIndex(x=>new { x.HlsKeyVersion,x.ExpiresUtc });
             e.Property(x=>x.WatermarkCode).HasMaxLength(32).IsUnicode(false);
             e.HasIndex(x=>new { x.TenantId,x.WatermarkCode }).IsUnique().HasFilter("[WatermarkCode] IS NOT NULL");
             e.HasIndex(x => new { x.TenantId, x.UserId, x.ExpiresUtc });

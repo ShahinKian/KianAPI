@@ -39,8 +39,9 @@ public static partial class HlsEndpoints
         if (!centers.Contains(session.CenterId)) return Results.NotFound();
         var now = DateTimeOffset.UtcNow;
         if (!await PlaybackAccess.IsPublishedAsync(library,tenant,session.CenterId,row.ContentId,now,ct)) return Results.NotFound();
+        if(session.HlsVariantId is null || (version.HasValue && version!=session.HlsVariantId)) return Results.Conflict("Restart playback for pinned variant.");
         var variant = await db.Variants.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant &&
-            x.AssetId == asset && x.Format == "HLS" && (version.HasValue ? x.Id==version.Value : x.IsActive), ct);
+            x.AssetId == asset && x.Format == "HLS" && x.Id==session.HlsVariantId, ct);
         if (variant is null) return Results.NotFound();
         if(await db.VariantDisposals.AnyAsync(x=>x.TenantId==tenant && x.VariantId==variant.Id && x.Status=="Held",ct))
             return Results.StatusCode(410);
@@ -51,13 +52,16 @@ public static partial class HlsEndpoints
         if (variant.ObjectPrefix != prefix || variant.ManifestName is not ("index.m3u8" or "master.m3u8")) return Results.NotFound();
         if (rendition is not null && (variant.ManifestName != "master.m3u8" || !RenditionPattern().IsMatch(rendition)))
             return Results.NotFound();
-        var embedded=session.MediaKind=="Video" && session.WatermarkCode!=null &&
-            configuration.GetValue<bool>("MediaProtection:EmbeddedSessionWatermarkEnabled");
-        var encrypted=HlsSessionEncryption.Enabled(configuration);
+        var embedded=session.EmbeddedWatermarkRequired;
+        var encrypted=session.HlsKeyVersion!=null;
+        if((HlsSessionEncryption.Enabled(configuration) && !encrypted) ||
+            (session.WatermarkCode!=null && configuration.GetValue<bool>("MediaProtection:EmbeddedSessionWatermarkEnabled") && !embedded))
+            return Results.Conflict("Restart playback for current protection policy.");
         var encryption=http.RequestServices.GetRequiredService<HlsSessionEncryption>();
         // Versions are pinned in child playlist, segment and key URLs.
         if(keyVersion is not null && !HlsSessionEncryption.ValidVersion(keyVersion)) return Results.BadRequest();
         if(!encrypted && (keyGroup.HasValue || keyVersion is not null)) return Results.NotFound();
+        if(keyVersion is not null && !string.Equals(keyVersion,session.HlsKeyVersion,StringComparison.Ordinal)) return Results.NotFound();
         if((embedded || encrypted) && !configuration.GetValue<bool>("Storage:HlsSegmentProxyEnabled"))
             return Results.StatusCode(503);
         if(keyGroup.HasValue)
@@ -104,7 +108,7 @@ public static partial class HlsEndpoints
         }
         if(encrypted)
         {
-            try { keyVersion??=encryption.ActiveVersion(); }
+            try { keyVersion??=session.HlsKeyVersion; encryption.ValidateMaterial(keyVersion!); }
             catch(Exception) { return Results.StatusCode(503); }
         }
         var versionQuery=encrypted?$"&keyVersion={keyVersion}":"";
