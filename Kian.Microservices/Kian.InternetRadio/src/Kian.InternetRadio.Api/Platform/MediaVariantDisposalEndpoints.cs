@@ -89,6 +89,7 @@ public static class MediaVariantDisposalEndpoints
         if(row is null || row.ObjectPrefix!=hold.ObjectPrefix || row.StorageLocationCode!=hold.LocationCode ||
             row.SizeBytes!=hold.SizeBytes || !await Eligible(db,library,row,ct)) return Results.Conflict();
         var target=router.Resolve(hold.LocationCode);
+        if(!await StorageDeletionGuard.IsSafeAsync(target,hold.ObjectPrefix,ct)) return Results.Conflict("Versioned storage or incomplete multipart upload.");
         // Limit each call to a small batch. Keep the durable hold and full accounting
         // until a separate confirm-absence call succeeds.
         var page=await target.Client.ListObjectsV2Async(new ListObjectsV2Request
@@ -127,6 +128,7 @@ public static class MediaVariantDisposalEndpoints
         if(row is null || row.ObjectPrefix!=hold.ObjectPrefix || row.StorageLocationCode!=hold.LocationCode ||
             row.SizeBytes!=hold.SizeBytes || !await Eligible(db,library,row,ct)) return Results.Conflict();
         var target=router.Resolve(hold.LocationCode);
+        if(!await StorageDeletionGuard.IsSafeAsync(target,hold.ObjectPrefix,ct)) return Results.Conflict("Versioned storage or incomplete multipart upload.");
         var objects=await target.Client.ListObjectsV2Async(new ListObjectsV2Request
             { BucketName=target.Options.Bucket,Prefix=hold.ObjectPrefix,MaxKeys=1 },ct);
         if(objects.IsTruncated==true || (objects.S3Objects?.Count??0)>0) return Results.Conflict("Objects still exist.");

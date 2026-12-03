@@ -66,6 +66,7 @@ public static partial class MediaReplicaDisposalEndpoints
         deadline.CancelAfter(TimeSpan.FromMinutes(10));
         if(!await PrimaryExistsAsync(db,router,hold,deadline.Token)) return Results.Conflict("Primary verification failed.");
         var target=router.Resolve(hold.LocationCode);
+        if(!await StorageDeletionGuard.IsSafeAsync(target,hold.ObjectPrefix,ct)) return Results.Conflict("Versioned storage or incomplete multipart upload.");
         var uploads=await target.Client.ListMultipartUploadsAsync(new ListMultipartUploadsRequest
             { BucketName=target.Options.Bucket,Prefix=hold.ObjectPrefix,MaxUploads=1 },ct);
         if(uploads.IsTruncated==true || (uploads.MultipartUploads?.Count??0)>0)
@@ -96,6 +97,7 @@ public static partial class MediaReplicaDisposalEndpoints
         if(hold.Status!="Held" || hold.EligibleUtc>DateTimeOffset.UtcNow || input.RowVersion is null ||
             !hold.RowVersion.SequenceEqual(input.RowVersion) || !await EligibleAsync(db,library,hold,ct)) return Results.Conflict();
         var target=router.Resolve(hold.LocationCode);
+        if(!await StorageDeletionGuard.IsSafeAsync(target,hold.ObjectPrefix,ct)) return Results.Conflict("Versioned storage or incomplete multipart upload.");
         var objects=await target.Client.ListObjectsV2Async(new ListObjectsV2Request
             { BucketName=target.Options.Bucket,Prefix=hold.ObjectPrefix,MaxKeys=1 },ct);
         var uploads=await target.Client.ListMultipartUploadsAsync(new ListMultipartUploadsRequest
