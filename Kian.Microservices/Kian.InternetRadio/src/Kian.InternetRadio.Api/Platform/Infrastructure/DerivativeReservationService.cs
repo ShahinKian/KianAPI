@@ -30,7 +30,8 @@ public sealed class DerivativeReservationService(IServiceScopeFactory scopes, IC
             x.ProcessingLeaseId==lease && (x.Status=="Uploaded" || (x.Status=="Ready" && x.ReprocessRequested)),ct);
         if (row is null) throw new InvalidOperationException("Processing lease lost.");
         // Retain previous reservation on interrupted attempts until reconciliation.
-        var required=Math.Max(budget,row.ReservedDerivativeBytes);
+        // Each new attempt can leave additional objects; account for the full new output budget.
+        var required=checked(budget+row.ReservedDerivativeBytes);
         var additional=required-row.ReservedDerivativeBytes;
         if (additional>0 && !await quota.CanReserveAsync(db,tenant,additional,limit,ct))
             throw new InvalidOperationException("Derivative quota exceeded.");

@@ -41,7 +41,7 @@ public sealed class MediaProcessingLease(IServiceScopeFactory scopes)
         var now=DateTimeOffset.UtcNow;
         await db.Assets.Where(x=>x.TenantId==tenant && x.Id==asset && (x.Status=="Uploaded" || (x.Status=="Ready" && x.ReprocessRequested)) &&
             x.ProcessingAttempts>=MaxAttempts && (x.ProcessingLeaseUntilUtc==null || x.ProcessingLeaseUntilUtc<=now))
-            .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,x=>x.ReprocessRequested?"Ready":"Failed").SetProperty(x=>x.ReprocessRequested,false).SetProperty(x=>x.ProcessingError,"AttemptsExhausted")
+            .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,x=>x.ReprocessRequested?"Ready":"Failed").SetProperty(x=>x.ReprocessRequested,false).SetProperty(x=>x.RequestedMaxHeight,(int?)null).SetProperty(x=>x.ProcessingError,"AttemptsExhausted")
                 .SetProperty(x=>x.ProcessingLeaseId,(Guid?)null).SetProperty(x=>x.ProcessingLeaseUntilUtc,(DateTimeOffset?)null),ct);
         return await db.Assets.AnyAsync(x=>x.TenantId==tenant && x.Id==asset && (x.Status=="Uploaded" || (x.Status=="Ready" && x.ReprocessRequested)),ct);
     }
@@ -52,7 +52,7 @@ public sealed class MediaProcessingLease(IServiceScopeFactory scopes)
         var db=scope.ServiceProvider.GetRequiredService<MediaAssetDbContext>();
         await db.Assets.Where(x=>x.TenantId==tenant && x.Id==asset && (x.Status=="Uploaded" || (x.Status=="Ready" && x.ReprocessRequested)) && x.ProcessingLeaseId==lease)
             .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,x=>x.ReprocessRequested?"Ready":x.ProcessingAttempts>=MaxAttempts?"Failed":"Uploaded")
-                .SetProperty(x=>x.ReprocessRequested,x=>x.ReprocessRequested && x.ProcessingAttempts<MaxAttempts).SetProperty(x=>x.ProcessingError,error).SetProperty(x=>x.ProcessingLeaseId,(Guid?)null)
+                .SetProperty(x=>x.ReprocessRequested,x=>x.ReprocessRequested && x.ProcessingAttempts<MaxAttempts).SetProperty(x=>x.RequestedMaxHeight,x=>x.ProcessingAttempts>=MaxAttempts?(int?)null:x.RequestedMaxHeight).SetProperty(x=>x.ProcessingError,error).SetProperty(x=>x.ProcessingLeaseId,(Guid?)null)
                 .SetProperty(x=>x.ProcessingLeaseUntilUtc,(DateTimeOffset?)null),ct);
     }
 }

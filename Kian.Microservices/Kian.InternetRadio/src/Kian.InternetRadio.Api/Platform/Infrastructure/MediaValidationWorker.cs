@@ -268,6 +268,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                 }
                 if(reprocess && !valid) throw new InvalidDataException("Original validation failed.");
                 var budget=long.MaxValue;
+                var previousReservation=row.ReservedDerivativeBytes;
                 if (valid)
                 {
                     budget=await reservations.ReserveAsync(row.TenantId,row.Id,lease,row.DurationMilliseconds??0,
@@ -276,6 +277,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                     var persisted=await db.Assets.AsNoTracking().SingleAsync(x=>x.TenantId==tenant && x.Id==asset && x.ProcessingLeaseId==lease,ct);
                     db.Entry(row).Property(x=>x.RowVersion).OriginalValue=persisted.RowVersion;
                     row.ReservedDerivativeBytes=persisted.ReservedDerivativeBytes;
+                    if(budget!=long.MaxValue) budget=Math.Max(0,budget-previousReservation);
                     db.Entry(row).Property(x=>x.ReservedDerivativeBytes).OriginalValue=persisted.ReservedDerivativeBytes;
                 }
                 var watermark=valid && row.ContentType.StartsWith("video/",StringComparison.Ordinal)
@@ -311,7 +313,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                 }
                 row.Status = valid ? "Ready" : "Rejected";
                 row.ReprocessRequested=false; row.RequestedMaxHeight=null;
-                if (valid) row.ReservedDerivativeBytes=0;
+                if (valid) row.ReservedDerivativeBytes=previousReservation;
                 row.ProcessingLeaseId=null; row.ProcessingLeaseUntilUtc=null; row.ProcessingError=null;
                 await SaveFencedAsync(db,row,lease,ct);
             }
