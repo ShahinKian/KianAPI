@@ -24,6 +24,13 @@ public sealed class SessionWatermarkCache(IConfiguration config,SessionSegmentWa
         // Include exact source bytes, so a mutated source cannot reuse a stale rendering.
         var hash=Convert.ToHexString(SHA256.HashData(input));
         var key=$"wm:v1:{session.TenantId:D}:{session.UserId}:{session.Id:D}:{session.AssetId:D}:{variant:D}:{session.WatermarkPolicyRevision:D}:{code}:{session.WatermarkOpacityPercent}:{session.WatermarkMoveIntervalSeconds}:{rendition??"root"}:{segment}:{hash}";
+        var shared=config.GetValue<bool>("MediaProtection:DistributedWatermarkCacheEnabled")
+            ?services.GetRequiredService<DistributedWatermarkCache>():null;
+        if(shared is not null)
+        {
+            var hit=await shared.GetAsync(key,ct);
+            if(hit is not null) return session.ExpiresUtc>DateTimeOffset.UtcNow?hit:null;
+        }
         var perTenant=Math.Clamp(config.GetValue("MediaProtection:WatermarkTenantConcurrency",1),1,8);
         var global=Math.Clamp(config.GetValue("MediaProtection:WatermarkConcurrency",2),1,8);
         lock(gate)
@@ -39,12 +46,19 @@ public sealed class SessionWatermarkCache(IConfiguration config,SessionSegmentWa
             var coordinator=distributed?services.GetRequiredService<DistributedWatermarkAdmission>():null;
             await using var lease=coordinator is null?null:await coordinator.TryAcquireAsync(session.TenantId,key,ct);
             if(distributed && lease is null) return null;
+            if(shared is not null)
+            {
+                var hit=await shared.GetAsync(key,ct);
+                if(hit is not null) return session.ExpiresUtc>DateTimeOffset.UtcNow?hit:null;
+            }
             var bytes=await renderer.RenderAsync(input,session,segment,ct);
             if(bytes is null) return null;
             var ttl=TimeSpan.FromSeconds(Math.Clamp(config.GetValue("MediaProtection:WatermarkCacheSeconds",60),5,120));
             var expires=DateTimeOffset.UtcNow+ttl;
             if(expires>session.ExpiresUtc) expires=session.ExpiresUtc;
             ct.ThrowIfCancellationRequested();
+            if(expires<=DateTimeOffset.UtcNow) return null;
+            if(shared is not null) await shared.StoreAsync(session.TenantId,key,bytes,expires,ct);
             if(expires<=DateTimeOffset.UtcNow) return null;
             cache.Set(key,bytes,new MemoryCacheEntryOptions{Size=bytes.LongLength,AbsoluteExpiration=expires});
             return bytes;

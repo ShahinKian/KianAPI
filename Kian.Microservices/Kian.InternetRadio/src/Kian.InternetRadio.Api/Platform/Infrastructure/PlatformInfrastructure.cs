@@ -35,11 +35,18 @@ public static class PlatformInfrastructure
             services.AddSingleton<HlsSegmentConcurrency>();
             services.AddSingleton<SessionSegmentWatermark>();
             services.AddSingleton<SessionWatermarkCache>();
+            if(config.GetValue<bool>("MediaProtection:DistributedWatermarkCacheEnabled") && !config.GetValue<bool>("MediaProtection:DistributedWatermarkAdmissionEnabled"))
+                throw new InvalidOperationException("Shared watermark cache requires distributed admission.");
             if(config.GetValue<bool>("MediaProtection:DistributedWatermarkAdmissionEnabled"))
             {
                 if(string.IsNullOrWhiteSpace(redis)) throw new InvalidOperationException("Distributed watermark admission requires Redis.");
                 services.AddSingleton<IConnectionMultiplexer>(_=>ConnectionMultiplexer.Connect(redis));
                 services.AddSingleton<DistributedWatermarkAdmission>();
+                if(config.GetValue<bool>("MediaProtection:DistributedWatermarkCacheEnabled"))
+                {
+                    services.AddSingleton<DistributedWatermarkCache>();
+                    services.AddHostedService<DistributedWatermarkCacheSweeper>();
+                }
             }
             if(config.GetValue<bool>("Storage:HealthMonitoringEnabled")) services.AddHostedService<StorageHealthWorker>();
             services.AddSingleton<IPrivateMediaStore, S3MediaStore>();
