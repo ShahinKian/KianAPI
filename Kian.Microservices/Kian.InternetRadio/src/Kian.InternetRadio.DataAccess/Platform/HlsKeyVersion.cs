@@ -6,6 +6,8 @@ public sealed class HlsKeyVersion
     public string Status { get; set; } = "Staged";
     public DateTimeOffset CreatedUtc { get; set; }
     public long CreatedBy { get; set; }
+    public DateTimeOffset? ScheduledActivationUtc { get; set; }
+    public long? ScheduledBy { get; set; }
     public DateTimeOffset? ActivatedUtc { get; set; }
     public DateTimeOffset? RetiredUtc { get; set; }
     public DateTimeOffset? RevokedUtc { get; set; }

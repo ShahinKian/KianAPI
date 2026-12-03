@@ -32,6 +32,7 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
             e.Property(x=>x.Status).HasMaxLength(20);
             e.Property(x=>x.RowVersion).IsRowVersion();
             e.HasIndex(x=>x.Status).IsUnique().HasFilter("[Status]='Active'");
+            e.HasIndex(x=>x.ScheduledActivationUtc).IsUnique().HasFilter("[ScheduledActivationUtc] IS NOT NULL AND [Status]='Staged'");
         });
         model.Entity<HlsKeyLifecycleAudit>(e =>
         {

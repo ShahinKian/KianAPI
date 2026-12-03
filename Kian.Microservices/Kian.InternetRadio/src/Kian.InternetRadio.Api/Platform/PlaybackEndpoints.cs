@@ -71,7 +71,7 @@ public static class PlaybackEndpoints
 
     public sealed record ProgressRequest(int PositionSeconds);
     private static async Task<IResult> Progress(Guid tenant, Guid session, ProgressRequest input, LibraryDbContext db,
-        TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
+        TenantAccess access, ClaimsPrincipal user, IConfiguration configuration, CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow; var uid = Uid(user);
         var row = await db.PlaybackSessions.SingleOrDefaultAsync(x => x.TenantId == tenant && x.Id == session &&
@@ -80,6 +80,7 @@ public static class PlaybackEndpoints
             !await Published(db, tenant, row.CenterId, row.ContentId, now, ct) ||
             !await db.Contents.AnyAsync(x => x.TenantId == tenant && x.Id == row.ContentId && x.Status == "Published", ct)) return Results.NotFound();
         if(!await PlaybackWatermark.IsCurrentAsync(db,row,ct)) return Results.Conflict("Restart playback for current protection policy.");
+        if(row.HlsKeyVersion is not null && !await HlsKeyLifecycle.CanDeliverAsync(db,row.HlsKeyVersion,configuration,ct)) return Results.StatusCode(410);
         // This is a conservative continuous-play clock, not a proof of viewing.
         if (input.PositionSeconds < row.PositionSeconds || input.PositionSeconds > row.DurationSeconds ||
             input.PositionSeconds - row.PositionSeconds > (now - row.LastSeenUtc).TotalSeconds + 2 ||
