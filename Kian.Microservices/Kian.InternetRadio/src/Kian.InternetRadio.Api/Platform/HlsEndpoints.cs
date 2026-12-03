@@ -25,7 +25,7 @@ public static partial class HlsEndpoints
     }
 
     private static async Task<IResult> Manifest(Guid tenant, Guid asset, MediaAssetDbContext db,
-        LibraryDbContext library, TenantAccess access, ClaimsPrincipal user, MediaStorageRouter router, HttpContext http, CancellationToken ct, Guid sessionId, string? rendition = null, Guid? version = null)
+        LibraryDbContext library, TenantAccess access, ClaimsPrincipal user, MediaStorageRouter router, IConfiguration configuration, HttpContext http, CancellationToken ct, Guid sessionId, string? rendition = null, Guid? version = null)
     {
         var row = await db.Assets.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant &&
             x.Id == asset && x.Status == "Ready", ct);
@@ -44,16 +44,18 @@ public static partial class HlsEndpoints
         if (row.ContentType.StartsWith("video/",StringComparison.Ordinal) &&
             await db.WatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled && (variant.WatermarkRevision==null || x.Revision!=variant.WatermarkRevision),ct))
             return Results.Conflict("Video requires watermark reprocessing.");
-        var (storage,options)=router.Resolve(variant.StorageLocationCode);
         var prefix = $"tenants/{tenant:D}/assets/{asset:D}/hls/{variant.Id:D}/";
         if (variant.ObjectPrefix != prefix || variant.ManifestName is not ("index.m3u8" or "master.m3u8")) return Results.NotFound();
         if (rendition is not null && (variant.ManifestName != "master.m3u8" || !RenditionPattern().IsMatch(rendition)))
             return Results.NotFound();
         var master = variant.ManifestName == "master.m3u8" && rendition is null;
-        var segmentPrefix = prefix + (rendition is null ? "" : rendition + "/");
-        var manifestKey = master ? prefix + "master.m3u8" : segmentPrefix + "index.m3u8";
-        using var response = await storage.GetObjectAsync(new GetObjectRequest { BucketName = options.Bucket,
-            Key = manifestKey }, ct);
+        var folder=rendition is null?"":rendition+"/";
+        var relative=master?"master.m3u8":folder+"index.m3u8";
+        var handle=await HlsManifestSource.OpenAsync(db,router,variant,relative,configuration,ct);
+        if(handle is null) return Results.StatusCode(503);
+        var (storage,options)=handle.Target;
+        var segmentPrefix=handle.Prefix+folder;
+        using var response=handle.Response;
         if (response.ContentLength > 1024 * 1024) return Results.Problem("Invalid manifest.");
         using var reader = new StreamReader(response.ResponseStream);
         var content = new StringBuilder();

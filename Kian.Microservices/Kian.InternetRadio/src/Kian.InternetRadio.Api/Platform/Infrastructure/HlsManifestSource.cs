@@ -1,0 +1,45 @@
+using Amazon.S3;
+using Amazon.S3.Model;
+using Kian.InternetRadio.DataAccess.Platform;
+using Microsoft.EntityFrameworkCore;
+
+namespace Kian.InternetRadio.Api.Platform.Infrastructure;
+
+public sealed record HlsManifestHandle(MediaStorageTarget Target,string Prefix,GetObjectResponse Response);
+
+public static class HlsManifestSource
+{
+    public static async Task<HlsManifestHandle?> OpenAsync(MediaAssetDbContext db,MediaStorageRouter router,
+        MediaVariant variant,string relative,IConfiguration configuration,CancellationToken ct)
+    {
+        var candidates=new List<(string Code,string Prefix)> { (variant.StorageLocationCode,variant.ObjectPrefix) };
+        if(configuration.GetValue<bool>("Storage:HlsFailoverEnabled"))
+        {
+            var replicas=await db.VariantReplicas.AsNoTracking().Where(x=>x.TenantId==variant.TenantId &&
+                x.AssetId==variant.AssetId && x.VariantId==variant.Id && x.Status=="Verified" &&
+                x.SourceCode==variant.StorageLocationCode && x.SizeBytes==variant.SizeBytes && x.ObjectCount>0)
+                .OrderByDescending(x=>x.VerifiedUtc).ThenBy(x=>x.Id).Take(3).ToListAsync(ct);
+            candidates.AddRange(replicas.Select(x=>(x.DestinationCode,HlsReplicaWorker.Prefix(x))));
+        }
+        foreach(var candidate in candidates)
+        {
+            if(!router.Contains(candidate.Code)) continue;
+            var target=router.Resolve(candidate.Code);
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            try
+            {
+                var response=await target.Client.GetObjectAsync(new GetObjectRequest
+                    { BucketName=target.Options.Bucket,Key=candidate.Prefix+relative },timeout.Token);
+                if(response.ContentLength is <=0 or >1048576) { response.Dispose(); continue; }
+                return new HlsManifestHandle(target,candidate.Prefix,response);
+            }
+            catch(OperationCanceledException) when(!ct.IsCancellationRequested) { }
+            catch(AmazonS3Exception ex) when(ex.StatusCode==System.Net.HttpStatusCode.NotFound ||
+                ex.StatusCode==System.Net.HttpStatusCode.RequestTimeout || (int)ex.StatusCode==429 ||
+                (int)ex.StatusCode>=500) { }
+            catch(HttpRequestException) when(!ct.IsCancellationRequested) { }
+        }
+        return null;
+    }
+}
