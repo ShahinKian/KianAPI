@@ -19,7 +19,7 @@ public static class MediaCapacityReconciliationEndpoints
     public sealed record Request(byte[] RowVersion);
 
     private static async Task<IResult> Reconcile(Guid tenant,Guid asset,Request input,MediaAssetDbContext db,
-        LibraryDbContext library,IAmazonS3 storage,PrivateMediaOptions options,MediaReferenceCheck references,
+        LibraryDbContext library,MediaStorageRouter router,MediaReferenceCheck references,
         TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
     {
         if (!await access.Companies(user).AnyAsync(x=>x.PublicId==tenant,ct)) return Results.NotFound();
@@ -40,6 +40,7 @@ public static class MediaCapacityReconciliationEndpoints
         var prefix=$"tenants/{tenant:D}/assets/{asset:D}/";
         if (!await references.IsUnreferencedAsync(tenant,asset,prefix+"original",ct)) return Results.Conflict("Reference exists or cannot be verified.");
         // Check the entire asset prefix, including orphan derivatives.
+        var (storage,options)=router.Resolve(row.StorageLocationCode);
         var objects=await storage.ListObjectsV2Async(new ListObjectsV2Request
         { BucketName=options.Bucket,Prefix=prefix,MaxKeys=1 },ct);
         if (objects.IsTruncated==true || (objects.S3Objects?.Count??0)>0) return Results.Conflict("Storage objects still exist.");

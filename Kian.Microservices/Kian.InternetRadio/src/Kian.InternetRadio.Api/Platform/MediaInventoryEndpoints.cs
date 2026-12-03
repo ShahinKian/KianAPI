@@ -17,15 +17,15 @@ public static class MediaInventoryEndpoints
         group.MapGet("/duplicates",Duplicates);
     }
 
-    private static async Task<IResult> Objects(Guid tenant,MediaAssetDbContext db,MediaInventoryService inventory,
-        TenantAccess access,ClaimsPrincipal user,CancellationToken ct,string? continuation=null)
+    private static async Task<IResult> Objects(Guid tenant,MediaAssetDbContext db,MediaInventoryService inventory,MediaStorageRouter router,
+        TenantAccess access,ClaimsPrincipal user,CancellationToken ct,string? continuation=null,string location="primary")
     {
         if (!await access.Companies(user).AnyAsync(x=>x.PublicId==tenant,ct)) return Results.NotFound();
-        if (continuation?.Length>4096) return Results.BadRequest();
-        return Results.Ok(await inventory.ScanAsync(db,tenant,continuation,ct));
+        if (!router.Contains(location) || continuation?.Length>4096) return Results.BadRequest();
+        return Results.Ok(await inventory.ScanAsync(db,tenant,continuation,ct,location));
     }
 
-    private static async Task<IResult> Originals(Guid tenant,MediaAssetDbContext db,MultipartMediaStore store,
+    private static async Task<IResult> Originals(Guid tenant,MediaAssetDbContext db,MediaStorageRouter router,
         TenantAccess access,ClaimsPrincipal user,CancellationToken ct,int page=1,int size=25)
     {
         if (!await access.Companies(user).AnyAsync(x=>x.PublicId==tenant,ct)) return Results.NotFound();
@@ -35,6 +35,8 @@ public static class MediaInventoryEndpoints
         var result=new List<object>();
         foreach (var asset in assets)
         {
+            var target=router.Resolve(asset.StorageLocationCode);
+            var store=new MultipartMediaStore(target.Client,target.Options);
             var actual=await store.ObjectSizeAsync(tenant,asset.Id,ct);
             result.Add(new { asset.Id,expectedBytes=asset.SizeBytes,actualBytes=actual,
                 classification=actual is null?"Missing":actual==asset.SizeBytes?"Match":"SizeMismatch" });

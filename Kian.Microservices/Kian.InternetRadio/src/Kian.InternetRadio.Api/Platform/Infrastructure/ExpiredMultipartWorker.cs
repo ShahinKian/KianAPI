@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 
-public sealed class ExpiredMultipartWorker(IServiceScopeFactory scopes, MultipartMediaStore store,
+public sealed class ExpiredMultipartWorker(IServiceScopeFactory scopes, MediaStorageRouter router,
     ILogger<ExpiredMultipartWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -39,6 +39,8 @@ public sealed class ExpiredMultipartWorker(IServiceScopeFactory scopes, Multipar
                 var asset = await db.Assets.SingleOrDefaultAsync(x => x.TenantId == upload.TenantId &&
                     x.Id == upload.AssetId && x.Status == "Pending", token);
                 if (asset is null) continue;
+                var target=router.Resolve(asset.StorageLocationCode);
+                var store=new MultipartMediaStore(target.Client,target.Options);
                 var actualSize = await store.ObjectSizeAsync(upload.TenantId, upload.AssetId, token);
                 if (actualSize.HasValue)
                 {

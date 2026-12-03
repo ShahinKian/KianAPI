@@ -8,10 +8,11 @@ namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 public sealed record InventoryObject(string Key,long SizeBytes,string Classification);
 public sealed record InventoryPage(IReadOnlyList<InventoryObject> Objects,string? ContinuationToken,long PageBytes);
 
-public sealed class MediaInventoryService(IAmazonS3 storage,PrivateMediaOptions options)
+public sealed class MediaInventoryService(MediaStorageRouter router)
 {
-    public async Task<InventoryPage> ScanAsync(MediaAssetDbContext db,Guid tenant,string? continuation,CancellationToken ct)
+    public async Task<InventoryPage> ScanAsync(MediaAssetDbContext db,Guid tenant,string? continuation,CancellationToken ct,string location="primary")
     {
+        var (storage,options)=router.Resolve(location);
         var prefix=$"tenants/{tenant:D}/assets/";
         var page=await storage.ListObjectsV2Async(new ListObjectsV2Request
         {
@@ -31,9 +32,9 @@ public sealed class MediaInventoryService(IAmazonS3 storage,PrivateMediaOptions 
             if (id.HasValue)
             {
                 if (!assets.TryGetValue(id.Value,out var asset)) classification="UnreferencedAsset";
-                else if (item.Key==MultipartMediaStore.Key(tenant,asset.Id))
+                else if (asset.StorageLocationCode==location && item.Key==MultipartMediaStore.Key(tenant,asset.Id))
                     classification=asset.SizeBytes==item.Size.GetValueOrDefault()?"Original":"SizeMismatch";
-                else if (variants.Any(v=>v.AssetId==asset.Id && item.Key.StartsWith(v.ObjectPrefix,StringComparison.Ordinal)))
+                else if (variants.Any(v=>v.AssetId==asset.Id && v.StorageLocationCode==location && item.Key.StartsWith(v.ObjectPrefix,StringComparison.Ordinal)))
                     classification="RegisteredVariant";
                 else if (asset.Status is "Pending" or "Uploaded" || asset.ProcessingLeaseId!=null)
                     classification="InFlight";
