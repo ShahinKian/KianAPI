@@ -198,7 +198,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
             {
                 UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
             };
-            foreach (var arg in new[] { "-v", "error", "-protocol_whitelist", "file,pipe", "-show_entries", "stream=index,codec_type,codec_name,width,height:stream_tags=language:stream_disposition=default:format=format_name,duration", "-of", "json", file })
+            foreach (var arg in new[] { "-v", "error", "-protocol_whitelist", "file,pipe", "-show_entries", "stream=index,codec_type,codec_name,width,height,sample_aspect_ratio:stream_tags=language,rotate:stream_side_data=rotation:stream_disposition=default:format=format_name,duration", "-of", "json", file })
                 info.ArgumentList.Add(arg);
             using var process = Process.Start(info) ?? throw new InvalidOperationException("ffprobe did not start.");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -247,6 +247,13 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                         {
                             if (video.TryGetProperty("width", out var w)) row.Width = w.GetInt32();
                             if (video.TryGetProperty("height", out var h)) row.Height = h.GetInt32();
+                            var rotation=0;
+                            if (video.TryGetProperty("side_data_list",out var sideData))
+                                foreach(var data in sideData.EnumerateArray())
+                                    if(data.TryGetProperty("rotation",out var r) && r.TryGetInt32(out var angle)) rotation=angle;
+                            if (rotation==0 && video.TryGetProperty("tags",out var tags) && tags.TryGetProperty("rotate",out var tag))
+                                int.TryParse(tag.GetString(),System.Globalization.NumberStyles.Integer,System.Globalization.CultureInfo.InvariantCulture,out rotation);
+                            if (Math.Abs(rotation%180)==90) (row.Width,row.Height)=(row.Height,row.Width);
                         }
                     }
                 }

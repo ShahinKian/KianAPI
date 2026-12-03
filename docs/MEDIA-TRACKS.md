@@ -1,0 +1,7 @@
+# Advanced HLS checkpoint
+
+Opt in using MediaWorker__MultipleAudioEnabled=true and MediaWorker__SubtitlesEnabled=true. Video sources with multiple audio streams generate separate AAC playlists (up to eight); embedded text subtitles generate WebVTT (up to eight). Language is sanitized from source tags, default audio follows stream disposition. Image-based subtitles are not supported. Each subtitle currently uses a single bounded VTT segment spanning the program, not six-second subtitle segments. External subtitle upload and audio-only alternate tracks remain outstanding. Existing assets are not automatically reprocessed.
+
+Video encoding uses automatic rotation, probe rotation metadata for display dimensions, aspect-preserving scaling/padding, constant 30fps and closed 180-frame GOPs with forced six-second keyframes. This is a conservative alignment baseline, not a measured guarantee. It may convert high-frame-rate sources to 30fps; anamorphic sample aspect ratio normalization remains incomplete. Browser switching and subtitle timing require integration tests.
+
+The HLS endpoint rewrites only allowlisted alternate media playlist paths and preserves existing session authorization. Storage reservations include extra audio and subtitle estimates. No schema change. No production deployment. Watermark, DRM, versioned reprocessing, external subtitles, multi-storage, archival and tests remain open.

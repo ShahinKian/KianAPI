@@ -95,16 +95,16 @@ public sealed class HlsTranscoder(IAmazonS3 storage, PrivateMediaOptions options
     private async Task EncodeAsync(string input,string directory,HlsRenditionProfile? profile,CancellationToken ct,int? audioIndex=null,bool videoOnly=false)
     {
         var args = new List<string> { "-nostdin","-v","error","-protocol_whitelist","file,pipe",
-            "-noautorotate","-i",input,"-map_metadata","-1","-map_chapters","-1" };
+            "-i",input,"-map_metadata","-1","-map_chapters","-1" };
         if (profile is not null)
         {
             args.AddRange(["-map","0:v:0"]);
             if (!videoOnly) args.AddRange(["-map","0:a:0?"]);
             args.AddRange(["-vf",
-                $"scale={Number(profile.Width)}:{Number(profile.Height)},setsar=1",
+                $"scale={Number(profile.Width)}:{Number(profile.Height)}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={Number(profile.Width)}:{Number(profile.Height)}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30",
                 "-c:v","libx264","-pix_fmt","yuv420p","-preset","fast",
                 "-b:v",Number(profile.VideoKbps)+"k","-maxrate",Number(profile.VideoKbps)+"k",
-                "-bufsize",Number(profile.VideoKbps*2)+"k","-sc_threshold","0",
+                "-bufsize",Number(profile.VideoKbps*2)+"k","-sc_threshold","0","-g","180","-keyint_min","180","-flags","+cgop",
                 "-force_key_frames","expr:gte(t,n_forced*6)"]);
         }
         else args.AddRange(["-map",audioIndex.HasValue?"0:"+Number(audioIndex.Value):"0:a:0","-vn"]);
