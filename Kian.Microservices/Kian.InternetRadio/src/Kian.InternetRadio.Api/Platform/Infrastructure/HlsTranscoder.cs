@@ -41,12 +41,12 @@ public sealed class HlsTranscoder(IAmazonS3 storage, PrivateMediaOptions options
                 variant.ManifestName = "master.m3u8";
                 var masterFile = Path.Combine(dir,variant.ManifestName);
                 await File.WriteAllTextAsync(masterFile,master.ToString(),ct);
-                await UploadFileAsync(masterFile,variant.ManifestName,variant,uploaded,ct);
+                await UploadFileAsync(masterFile,variant.ManifestName,variant,uploaded,ct,byteBudget);
             }
             else
             {
                 await EncodeAsync(input,dir,null,ct);
-                await UploadPlaylistAsync(dir,"",variant,uploaded,ct);
+                await UploadPlaylistAsync(dir,"",variant,uploaded,ct,byteBudget);
             }
             return variant;
         }
@@ -93,11 +93,11 @@ public sealed class HlsTranscoder(IAmazonS3 storage, PrivateMediaOptions options
             var name = Path.GetFileName(file);
             if (name != "index.m3u8" && !Regex.IsMatch(name,@"^seg[0-9]{6}\.ts$"))
                 throw new InvalidDataException("Unexpected HLS file.");
-            await UploadFileAsync(file,relative+name,variant,uploaded,ct);
+            await UploadFileAsync(file,relative+name,variant,uploaded,ct,byteBudget);
         }
     }
 
-    private async Task UploadFileAsync(string file,string relative,MediaVariant variant,List<string> uploaded,CancellationToken ct)
+    private async Task UploadFileAsync(string file,string relative,MediaVariant variant,List<string> uploaded,CancellationToken ct,long byteBudget)
     {
         var length = new FileInfo(file).Length;
         if (length > byteBudget - variant.SizeBytes) throw new InvalidDataException("Derivative reservation exhausted.");
@@ -106,6 +106,6 @@ public sealed class HlsTranscoder(IAmazonS3 storage, PrivateMediaOptions options
         await storage.PutObjectAsync(new PutObjectRequest { BucketName=options.Bucket,Key=key,InputStream=stream,
             ContentType=relative.EndsWith(".ts",StringComparison.Ordinal) ? "video/mp2t" : "application/vnd.apple.mpegurl" },ct);
         uploaded.Add(key);
-        variant.SizeBytes += new FileInfo(file).Length;
+        variant.SizeBytes += length;
     }
 }
