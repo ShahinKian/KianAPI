@@ -125,8 +125,10 @@ public static class MediaVariantRelocationEndpoints
             if(!second.TryGetValue(item.Key,out var bytes) || bytes!=item.Value) return false;
             using var one=await target.Client.GetObjectAsync(new GetObjectRequest{BucketName=target.Options.Bucket,Key=a+item.Key},ct);
             using var two=await target.Client.GetObjectAsync(new GetObjectRequest{BucketName=target.Options.Bucket,Key=b+item.Key},ct);
-            if(one.ContentLength!=bytes || two.ContentLength!=bytes ||
-                !CryptographicOperations.FixedTimeEquals(await SHA256.HashDataAsync(one.ResponseStream,ct),await SHA256.HashDataAsync(two.ResponseStream,ct))) return false;
+            if(one.ContentLength!=bytes || two.ContentLength!=bytes) return false;
+            var firstHash=await SHA256.HashDataAsync(one.ResponseStream,ct);
+            var secondHash=await SHA256.HashDataAsync(two.ResponseStream,ct);
+            if(!CryptographicOperations.FixedTimeEquals(firstHash,secondHash)) return false;
         }
         return true;
     }
