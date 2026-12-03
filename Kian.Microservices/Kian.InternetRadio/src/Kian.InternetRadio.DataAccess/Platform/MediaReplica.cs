@@ -8,6 +8,7 @@ public sealed class MediaReplica
     public string SourceCode { get; set; } = "";
     public string DestinationCode { get; set; } = "";
     public string Sha256 { get; set; } = "";
+    public Guid? ColdRestoreId { get; set; }
     public long SizeBytes { get; set; }
     public string Status { get; set; } = "Queued";
     public string? MultipartUploadId { get; set; }

@@ -14,6 +14,7 @@ public static class MediaColdRestoreEndpoints
             .RequireAuthorization("PlatformAdmin").RequireRateLimiting("tenant-api");
         g.MapGet("/",List);
         g.MapPost("/replicas/{replica:guid}",Queue);
+        g.MapPost("/{id:guid}/copy-to-active",CopyToActive);
     }
     private static Task<bool> Allowed(TenantAccess access,ClaimsPrincipal user,Guid tenant,CancellationToken ct)=>
         access.Companies(user).AnyAsync(x=>x.PublicId==tenant,ct);
@@ -23,6 +24,43 @@ public static class MediaColdRestoreEndpoints
         if(page is <1 or >100000 || size is <1 or >100) return Results.BadRequest();
         return Results.Ok(await db.ColdRestores.AsNoTracking().Where(x=>x.TenantId==tenant)
             .OrderByDescending(x=>x.CreatedUtc).ThenBy(x=>x.Id).Skip((page-1)*size).Take(size).ToListAsync(ct));
+    }
+    public sealed record CopyRequest(string DestinationCode);
+    private static async Task<IResult> CopyToActive(Guid tenant,Guid id,CopyRequest input,MediaAssetDbContext db,
+        MediaStorageRouter router,MediaStorageQuota quota,TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
+    {
+        if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        if(!config.GetValue<bool>("MediaMaintenance:ColdRestoreEnabled") ||
+            !config.GetValue<bool>("MediaMaintenance:ColdRestoreCopyEnabled")) return Results.StatusCode(503);
+        if(string.IsNullOrWhiteSpace(input.DestinationCode) || !router.Contains(input.DestinationCode) ||
+            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor)) return Results.BadRequest();
+        var limit=await quota.LimitAsync(tenant,ct);
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+        var job=await db.ColdRestores.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
+        if(job is null) return Results.NotFound();
+        if(job.Status!="Available" || job.VerifiedUtc==null || job.AvailableUntilUtc<=DateTimeOffset.UtcNow.AddHours(5) ||
+            job.AvailableUntilUtc==null || !router.Contains(job.LocationCode) ||
+            job.LocationCode==input.DestinationCode || job.SizeBytes<=0 || job.SizeBytes>MediaReplicaEndpoints.MaxCopyBytes)
+            return Results.Conflict("Verified restore with sufficient remaining access required.");
+        var copy=await db.Replicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==job.ReplicaId &&
+            x.AssetId==job.AssetId && x.Status=="Verified" && x.DestinationCode==job.LocationCode &&
+            x.SizeBytes==job.SizeBytes && x.Sha256==job.Sha256,ct);
+        if(copy is null || job.ObjectKey!=MediaReplicaWorker.Key(copy) ||
+            await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==tenant && x.Kind=="Original" && x.ReplicaId==copy.Id && x.Status=="Held",ct) ||
+            !await db.Assets.AnyAsync(x=>x.TenantId==tenant && x.Id==job.AssetId && x.Status=="Ready" &&
+                x.SizeBytes==job.SizeBytes && x.Sha256==job.Sha256 && !x.ReprocessRequested && x.ProcessingLeaseId==null,ct) ||
+            !await db.StorageLocations.AnyAsync(x=>x.Code==input.DestinationCode && x.Enabled && !x.IsArchive,ct))
+            return Results.Conflict("Source or destination is not eligible.");
+        var existing=await db.Replicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant &&
+            x.AssetId==job.AssetId && x.DestinationCode==input.DestinationCode,ct);
+        if(existing is not null) return existing.ColdRestoreId==id?Results.Ok(existing):Results.Conflict("Destination already reserved.");
+        if(!await quota.CanReserveAsync(db,tenant,job.SizeBytes,limit,ct) ||
+            !await StorageAdmission.FitsAsync(db,input.DestinationCode,job.SizeBytes,ct)) return Results.Conflict("Insufficient capacity.");
+        var recovered=new MediaReplica{TenantId=tenant,AssetId=job.AssetId,SourceCode=job.LocationCode,
+            DestinationCode=input.DestinationCode,ColdRestoreId=id,Sha256=job.Sha256,SizeBytes=job.SizeBytes,
+            CreatedBy=actor,CreatedUtc=DateTimeOffset.UtcNow};
+        db.Replicas.Add(recovered); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+        return Results.Accepted(value:recovered);
     }
     public sealed record Request(int Days=3,string Tier="Standard");
     private static async Task<IResult> Queue(Guid tenant,Guid replica,Request input,MediaAssetDbContext db,

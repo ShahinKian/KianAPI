@@ -69,6 +69,9 @@ public static partial class MediaReplicaDisposalEndpoints
                 x.EndedUtc==null && x.ExpiresUtc>DateTimeOffset.UtcNow,ct)) return false;
         if(hold.Kind=="Original")
         {
+            if(await (from restore in db.ColdRestores join dependent in db.Replicas on restore.Id equals dependent.ColdRestoreId
+                where restore.TenantId==hold.TenantId && restore.ReplicaId==hold.ReplicaId && dependent.TenantId==hold.TenantId &&
+                    (dependent.Status=="Queued" || dependent.Status=="Copying") select dependent.Id).AnyAsync(ct)) return false;
             if(await db.ColdRestores.AnyAsync(x=>x.TenantId==hold.TenantId && x.ReplicaId==hold.ReplicaId && (x.Status=="Queued" || x.Status=="Restoring" || (x.Status=="Available" && x.AvailableUntilUtc>DateTimeOffset.UtcNow)),ct)) return false;
             var copy=await db.Replicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==hold.TenantId && x.AssetId==hold.AssetId && x.Id==hold.ReplicaId,ct);
             return copy is not null && copy.LeaseId==null && copy.Status is ("Verified" or "Failed") &&

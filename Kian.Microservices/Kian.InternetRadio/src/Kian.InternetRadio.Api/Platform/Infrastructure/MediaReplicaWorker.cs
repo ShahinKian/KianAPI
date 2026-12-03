@@ -66,14 +66,40 @@ public sealed class MediaReplicaWorker(IServiceScopeFactory scopes,MediaStorageR
     private async Task CopyAsync(MediaAssetDbContext db,MediaReplica row,CancellationToken ct)
     {
         var asset=await db.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==row.AssetId && x.TenantId==row.TenantId,ct);
-        if(asset is null || asset.Status!="Ready" || asset.StorageLocationCode!=row.SourceCode ||
+        if(asset is null || asset.Status!="Ready" || (row.ColdRestoreId==null && asset.StorageLocationCode!=row.SourceCode) ||
             asset.SizeBytes!=row.SizeBytes || asset.Sha256!=row.Sha256 || row.SizeBytes<=0 ||
             row.SizeBytes>MediaReplicaEndpoints.MaxCopyBytes || row.SourceCode==row.DestinationCode)
             throw new InvalidDataException("Replica source changed.");
         var key=MultipartMediaStore.Key(row.TenantId,row.AssetId);
         if(asset.StorageKey!=key) throw new InvalidDataException("Invalid source key.");
+        if(row.ColdRestoreId is Guid restoreId)
+        {
+            if(!config.GetValue<bool>("MediaMaintenance:ColdRestoreEnabled") || !config.GetValue<bool>("MediaMaintenance:ColdRestoreCopyEnabled"))
+                throw new InvalidOperationException("Cold restore copying disabled.");
+            var job=await db.ColdRestores.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==row.TenantId &&
+                x.Id==restoreId && x.AssetId==row.AssetId && x.LocationCode==row.SourceCode && x.Status=="Available" &&
+                x.VerifiedUtc!=null && x.AvailableUntilUtc>DateTimeOffset.UtcNow.AddHours(4) &&
+                x.SizeBytes==row.SizeBytes && x.Sha256==row.Sha256,ct);
+            if(job is null) throw new InvalidDataException("Restore access expired or insufficient.");
+            var archived=await db.Replicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==row.TenantId &&
+                x.Id==job.ReplicaId && x.AssetId==row.AssetId && x.Status=="Verified" && x.DestinationCode==row.SourceCode &&
+                x.Sha256==row.Sha256 && x.SizeBytes==row.SizeBytes,ct);
+            if(archived is null || job.ObjectKey!=Key(archived) ||
+                await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==row.TenantId && x.Kind=="Original" &&
+                    x.ReplicaId==archived.Id && x.Status=="Held",ct) ||
+                !await db.StorageLocations.AnyAsync(x=>x.Code==row.DestinationCode && x.Enabled && !x.IsArchive,ct))
+                throw new InvalidDataException("Restore source or target changed.");
+            key=job.ObjectKey;
+        }
         var source=router.Resolve(row.SourceCode);
         var destination=router.Resolve(row.DestinationCode);
+        if(row.ColdRestoreId!=null)
+        {
+            var metadata=await source.Client.GetObjectMetadataAsync(new GetObjectMetadataRequest{BucketName=source.Options.Bucket,Key=key},ct);
+            if(metadata.ContentLength!=row.SizeBytes || metadata.RestoreInProgress==true ||
+                metadata.RestoreExpiration is not DateTime expiry || expiry.ToUniversalTime()<=DateTime.UtcNow.AddHours(4))
+                throw new InvalidDataException("Provider restore access insufficient.");
+        }
         // Replica objects use a dedicated immutable key. Never overwrite an original.
         var replicaKey=Key(row);
         if(await VerifyAsync(destination,replicaKey,row,ct)) return;
