@@ -4,6 +4,8 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 
 public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options) : DbContext(options)
 {
+    public DbSet<HlsKeyVersion> HlsKeyVersions => Set<HlsKeyVersion>();
+    public DbSet<HlsKeyLifecycleAudit> HlsKeyLifecycleAudits => Set<HlsKeyLifecycleAudit>();
     public DbSet<ContentRights> Rights => Set<ContentRights>();
     public DbSet<ContentRevision> Revisions => Set<ContentRevision>();
     public DbSet<ContentCategory> Categories => Set<ContentCategory>();
@@ -23,6 +25,21 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
     protected override void OnModelCreating(ModelBuilder model)
     {
         ContentMetadataConfiguration.Configure(model);
+        model.Entity<HlsKeyVersion>(e =>
+        {
+            e.ToTable("HlsKeyVersion"); e.HasKey(x=>x.Version);
+            e.Property(x=>x.Version).HasMaxLength(32).IsUnicode(false);
+            e.Property(x=>x.Status).HasMaxLength(20);
+            e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasIndex(x=>x.Status).IsUnique().HasFilter("[Status]='Active'");
+        });
+        model.Entity<HlsKeyLifecycleAudit>(e =>
+        {
+            e.ToTable("HlsKeyLifecycleAudit"); e.HasKey(x=>x.Id);
+            e.Property(x=>x.Version).HasMaxLength(32).IsUnicode(false);
+            e.Property(x=>x.Action).HasMaxLength(20);
+            e.HasIndex(x=>new { x.Version,x.CreatedUtc });
+        });
         model.Entity<ContentRights>(e =>
         {
             e.ToTable("ContentRights");

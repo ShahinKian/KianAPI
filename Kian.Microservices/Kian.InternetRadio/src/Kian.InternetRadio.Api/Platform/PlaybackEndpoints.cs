@@ -61,7 +61,7 @@ public static class PlaybackEndpoints
             !configuration.GetValue<bool>("Storage:HlsSegmentProxyEnabled")) return Results.StatusCode(503);
         if(HlsSessionEncryption.Enabled(configuration))
         {
-            try { row.HlsKeyVersion=http.RequestServices.GetRequiredService<HlsSessionEncryption>().ActiveVersion(); }
+            try { row.HlsKeyVersion=await HlsKeyLifecycle.ActiveAsync(db,http.RequestServices.GetRequiredService<HlsSessionEncryption>(),configuration,ct); }
             catch(Exception) { return Results.StatusCode(503); }
         }
         db.PlaybackSessions.Add(row); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);

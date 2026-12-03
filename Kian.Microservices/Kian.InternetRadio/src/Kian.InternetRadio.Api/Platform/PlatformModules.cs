@@ -65,6 +65,8 @@ public static class PlatformModules
             LibraryEndpoints.Map(app);
             PlaybackEndpoints.Map(app);
             PlaybackWatermarkEndpoints.Map(app);
+            if(app.Services.GetService<Kian.InternetRadio.Api.Platform.Infrastructure.HlsSessionEncryption>() is not null)
+                HlsKeyLifecycleEndpoints.Map(app);
         }
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("TenantProfile")))
             Kian.InternetRadio.Api.Tenancy.TenantProfileEndpoints.Map(app);

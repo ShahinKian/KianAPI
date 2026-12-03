@@ -54,6 +54,8 @@ public static partial class HlsEndpoints
             return Results.NotFound();
         var embedded=session.EmbeddedWatermarkRequired;
         var encrypted=session.HlsKeyVersion!=null;
+        if(session.HlsKeyVersion is not null && !await HlsKeyLifecycle.CanDeliverAsync(library,session.HlsKeyVersion,configuration,ct))
+            return Results.StatusCode(410);
         if((HlsSessionEncryption.Enabled(configuration) && !encrypted) ||
             (session.WatermarkCode!=null && configuration.GetValue<bool>("MediaProtection:EmbeddedSessionWatermarkEnabled") && !embedded))
             return Results.Conflict("Restart playback for current protection policy.");
