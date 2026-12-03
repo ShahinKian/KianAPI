@@ -69,11 +69,11 @@ public static partial class HlsEndpoints
             if(embedded && segment.EndsWith(".ts",StringComparison.Ordinal) &&
                 (rendition is null || rendition.StartsWith("v",StringComparison.Ordinal)))
             {
-                var renderer=http.RequestServices.GetRequiredService<SessionSegmentWatermark>();
+                var renderer=http.RequestServices.GetRequiredService<SessionWatermarkCache>();
                 try
                 {
-                    var protectedBytes=await renderer.RenderAsync(segmentBytes,session,segment,ct);
-                    if(protectedBytes is null) return Results.StatusCode(429);
+                    var protectedBytes=await renderer.RenderAsync(segmentBytes,session,variant.Id,rendition,segment,ct);
+                    if(protectedBytes is null) { http.Response.Headers.RetryAfter="1"; return Results.StatusCode(429); }
                     segmentBytes=protectedBytes;
                 }
                 catch(Exception) when(!ct.IsCancellationRequested)
