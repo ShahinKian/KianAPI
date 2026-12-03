@@ -17,6 +17,8 @@ public sealed class MediaRelocation
     public DateTimeOffset? DestinationVerifiedUtc { get; set; }
     public string? CopyError { get; set; }
     public DateTimeOffset CreatedUtc { get; set; }
+    public DateTimeOffset? CancelledUtc { get; set; }
+    public long? CancelledBy { get; set; }
     public DateTimeOffset? PromotedUtc { get; set; }
     public DateTimeOffset? SourceReleasedUtc { get; set; }
     public long CreatedBy { get; set; }

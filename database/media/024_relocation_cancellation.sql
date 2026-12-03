@@ -1,0 +1,10 @@
+SET XACT_ABORT ON;
+BEGIN TRANSACTION;
+DECLARE @name sysname;
+SELECT @name=name FROM sys.check_constraints WHERE parent_object_id=OBJECT_ID('dbo.MediaRelocation') AND definition LIKE '%PendingVerification%' AND definition LIKE '%Promoted%' AND definition LIKE '%Released%';
+IF @name IS NULL THROW 50001,'Relocation status constraint not found',1;
+DECLARE @sql nvarchar(500)=N'ALTER TABLE dbo.MediaRelocation DROP CONSTRAINT '+QUOTENAME(@name);
+EXEC sys.sp_executesql @sql;
+ALTER TABLE dbo.MediaRelocation ADD CONSTRAINT CK_MediaRelocation_Status CHECK(Status IN ('PendingVerification','Promoted','CancelHeld','Released'));
+ALTER TABLE dbo.MediaRelocation ADD CancelledUtc datetimeoffset NULL, CancelledBy bigint NULL;
+COMMIT;

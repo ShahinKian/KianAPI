@@ -21,6 +21,8 @@ public static class MediaRelocationEndpoints
         g.MapPost("/assets/{asset:guid}",Reserve);
         g.MapPost("/{id:guid}/promote",Promote);
         g.MapPost("/{id:guid}/retry-copy",RetryCopy);
+        g.MapPost("/{id:guid}/cancel",Cancel);
+        g.MapPost("/{id:guid}/confirm-cancelled",ConfirmCancelled);
         g.MapPost("/{id:guid}/confirm-source-absence",Release);
     }
     private static Task<bool> Allowed(TenantAccess access,ClaimsPrincipal user,Guid tenant,CancellationToken ct)=>
@@ -63,6 +65,53 @@ public static class MediaRelocationEndpoints
         row.Sha256 is {Length:64} && row.Sha256.All(char.IsAsciiHexDigit) &&
         row.StorageKey==MultipartMediaStore.Key(row.TenantId,row.Id);
     public sealed record ChangeRequest(byte[] RowVersion);
+    private static async Task<IResult> Cancel(Guid tenant,Guid id,ChangeRequest input,MediaAssetDbContext db,
+        TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
+    {
+        if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        if(!config.GetValue<bool>("MediaMaintenance:RelocationEnabled")) return Results.StatusCode(503);
+        if(!long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor)) return Results.Forbid();
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+        var move=await db.Relocations.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
+        if(move is null) return Results.NotFound();
+        if(move.Status!="PendingVerification" || move.CopyLeaseId!=null || input.RowVersion is null ||
+            !move.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict("Copy must be stopped before cancellation.");
+        move.Status="CancelHeld"; move.CancelledUtc=DateTimeOffset.UtcNow; move.CancelledBy=actor;
+        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+        return Results.Ok(move);
+    }
+    private static async Task<IResult> ConfirmCancelled(Guid tenant,Guid id,ChangeRequest input,MediaAssetDbContext db,
+        MediaStorageRouter router,TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
+    {
+        if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        if(!config.GetValue<bool>("MediaMaintenance:RelocationEnabled") ||
+            !config.GetValue<bool>("MediaMaintenance:ReconciliationEnabled")) return Results.StatusCode(503);
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+        var move=await db.Relocations.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
+        if(move is null) return Results.NotFound();
+        if(move.Status!="CancelHeld" || move.CancelledUtc is null || move.CancelledUtc>DateTimeOffset.UtcNow.AddDays(-7) ||
+            move.CopyLeaseId!=null || input.RowVersion is null || !move.RowVersion.SequenceEqual(input.RowVersion))
+            return Results.Conflict();
+        if(!await db.Assets.AnyAsync(x=>x.TenantId==tenant && x.Id==move.AssetId && x.Status=="Ready" &&
+            x.StorageLocationCode==move.SourceCode && x.Sha256==move.Sha256 && x.SizeBytes==move.SizeBytes,ct))
+            return Results.Conflict("Source identity changed.");
+        var key=MultipartMediaStore.Key(tenant,move.AssetId);
+        var target=router.Resolve(move.DestinationCode);
+        try
+        {
+            await target.Client.GetObjectMetadataAsync(new GetObjectMetadataRequest{BucketName=target.Options.Bucket,Key=key},ct);
+            return Results.Conflict("Destination object still exists.");
+        }
+        catch(AmazonS3Exception ex) when(ex.StatusCode==System.Net.HttpStatusCode.NotFound) { }
+        // Require an empty multipart listing for this exact canonical key.
+        var uploads=await target.Client.ListMultipartUploadsAsync(new ListMultipartUploadsRequest
+            { BucketName=target.Options.Bucket,Prefix=key,MaxUploads=1 },ct);
+        if(uploads.IsTruncated==true || (uploads.MultipartUploads?.Count??0)>0)
+            return Results.Conflict("Destination multipart upload still exists.");
+        move.Status="Released";
+        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+        return Results.NoContent();
+    }
     private static async Task<IResult> RetryCopy(Guid tenant,Guid id,ChangeRequest input,MediaAssetDbContext db,
         TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
     {
