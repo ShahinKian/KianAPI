@@ -268,11 +268,15 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                     row.ReservedDerivativeBytes=persisted.ReservedDerivativeBytes;
                     db.Entry(row).Property(x=>x.ReservedDerivativeBytes).OriginalValue=persisted.ReservedDerivativeBytes;
                 }
+                var watermark=valid && row.ContentType.StartsWith("video/",StringComparison.Ordinal)
+                    ? await db.WatermarkPolicies.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant,ct):null;
+                if(watermark?.Enabled==true && !config.GetValue<bool>("MediaWorker:HlsEnabled"))
+                    throw new InvalidOperationException("Watermark requires HLS processing.");
                 if (valid && config.GetValue<bool>("MediaWorker:HlsEnabled") &&
                     (row.ContentType.StartsWith("audio/", StringComparison.Ordinal) || row.ContentType.StartsWith("video/", StringComparison.Ordinal)))
                 {
                     if (!await db.Variants.AnyAsync(x => x.TenantId == row.TenantId && x.AssetId == row.Id && x.Format == "HLS", ct))
-                        db.Variants.Add(await transcoder.CreateAsync(row, file, ct, budget==long.MaxValue?budget:Math.Max(0,budget-(config.GetValue<bool>("MediaWorker:PreviewsEnabled")?5*1024*1024:0)),tracks));
+                        db.Variants.Add(await transcoder.CreateAsync(row, file, ct, budget==long.MaxValue?budget:Math.Max(0,budget-(config.GetValue<bool>("MediaWorker:PreviewsEnabled")?5*1024*1024:0)),tracks,watermark));
                 }
                 if (valid)
                 {

@@ -4,6 +4,7 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 
 public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> options) : DbContext(options)
 {
+    public DbSet<MediaWatermarkPolicy> WatermarkPolicies => Set<MediaWatermarkPolicy>();
     public DbSet<MediaCaption> Captions => Set<MediaCaption>();
     public DbSet<MediaQuarantine> Quarantine => Set<MediaQuarantine>();
     public DbSet<MediaCover> Covers => Set<MediaCover>();
@@ -14,6 +15,13 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
 
     protected override void OnModelCreating(ModelBuilder model)
     {
+        model.Entity<MediaWatermarkPolicy>(e =>
+        {
+            e.ToTable("MediaWatermarkPolicy"); e.HasKey(x=>x.TenantId);
+            e.Property(x=>x.Text).HasMaxLength(100);
+            e.Property(x=>x.Position).HasMaxLength(20);
+            e.Property(x=>x.RowVersion).IsRowVersion();
+        });
         model.Entity<MediaCaption>(e =>
         {
             e.ToTable("MediaCaption"); e.HasKey(x=>x.Id);

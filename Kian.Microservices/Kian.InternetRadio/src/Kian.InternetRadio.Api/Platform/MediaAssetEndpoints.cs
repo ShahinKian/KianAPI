@@ -64,6 +64,9 @@ public static class MediaAssetEndpoints
         if (!centers.Contains(session.CenterId)) return Results.NotFound();
         var now = DateTimeOffset.UtcNow;
         if (!await PlaybackAccess.IsPublishedAsync(library,tenant,session.CenterId,row.ContentId,now,ct)) return Results.NotFound();
+        if (row.ContentType.StartsWith("video/",StringComparison.Ordinal) &&
+            await db.WatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled,ct))
+            return Results.Conflict("Original video delivery is disabled by watermark policy.");
         return Results.Ok(new { url = storage.CreateReadUrl(tenant, asset, TimeSpan.FromMinutes(2)), expiresInSeconds = 120 });
     }
 }

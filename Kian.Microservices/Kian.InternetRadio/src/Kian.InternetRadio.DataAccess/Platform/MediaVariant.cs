@@ -2,6 +2,7 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 
 public sealed class MediaVariant
 {
+    public Guid? WatermarkRevision { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid AssetId { get; set; }
     public Guid TenantId { get; set; }
