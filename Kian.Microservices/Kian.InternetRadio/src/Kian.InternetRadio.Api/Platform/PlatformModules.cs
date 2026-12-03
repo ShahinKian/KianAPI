@@ -9,6 +9,7 @@ public static class PlatformModules
     {
         services.AddScoped<Kian.InternetRadio.Api.Tenancy.TenantPermissionService>();
         services.AddScoped<Kian.InternetRadio.Api.Platform.Infrastructure.MediaStorageQuota>();
+        services.AddScoped<Kian.InternetRadio.Api.Platform.Infrastructure.MediaReferenceCheck>();
         if (configuration.GetConnectionString("TenantProfile") is { Length: > 0 } tenantProfile)
             services.AddDbContext<TenantProfileDbContext>(options => options.UseSqlServer(tenantProfile));
         if (configuration.GetConnectionString("AccessControl") is { Length: > 0 } accessControl)
@@ -44,6 +45,7 @@ public static class PlatformModules
             MediaJobEndpoints.Map(app);
             MediaInventoryEndpoints.Map(app);
             MediaQuarantineEndpoints.Map(app);
+            MediaCapacityReconciliationEndpoints.Map(app);
         }
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Library")))
         {

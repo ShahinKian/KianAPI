@@ -17,6 +17,7 @@ public static class MediaQuarantineEndpoints
         g.MapGet("/",List);
         g.MapPost("/",Hold);
         g.MapPost("/{id:guid}/release",Release);
+        g.MapPost("/{id:guid}/confirm-absence",ConfirmAbsence);
     }
 
     private static long Actor(ClaimsPrincipal user) =>
@@ -59,6 +60,34 @@ public static class MediaQuarantineEndpoints
         db.Quarantine.Add(row);
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return Results.Ok(row);
+    }
+
+    // Destructive operations are deliberately performed by a storage administrator
+    // during an exclusive maintenance window, not by the publicly reachable API.
+    // Confirm absence reconciles the journal only after HEAD returns a definitive 404.
+    private static async Task<IResult> ConfirmAbsence(Guid tenant,Guid id,ReleaseRequest input,
+        MediaAssetDbContext db,IAmazonS3 storage,PrivateMediaOptions options,MediaReferenceCheck references,
+        TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
+    {
+        if (!await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        if (!config.GetValue<bool>("MediaMaintenance:ReconciliationEnabled")) return Results.StatusCode(503);
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+        var row=await db.Quarantine.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
+        if (row is null) return Results.NotFound();
+        if (row.Status!="Held" || row.EligibleUtc>DateTimeOffset.UtcNow || input.RowVersion is null ||
+            !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
+        if (await db.Assets.AnyAsync(x=>x.TenantId==tenant && x.Id==row.AssetId,ct) ||
+            !await references.IsUnreferencedAsync(tenant,row.AssetId,row.ObjectKey,ct)) return Results.Conflict("Reference exists or cannot be verified.");
+        try
+        {
+            await storage.GetObjectMetadataAsync(new GetObjectMetadataRequest
+            { BucketName=options.Bucket,Key=row.ObjectKey },ct);
+            return Results.Conflict("Object still exists.");
+        }
+        catch (AmazonS3Exception ex) when (ex.StatusCode==System.Net.HttpStatusCode.NotFound) { }
+        row.Status="Deleted"; row.ResolvedUtc=DateTimeOffset.UtcNow; row.ResolvedBy=Actor(user);
+        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+        return Results.NoContent();
     }
 
     public sealed record ReleaseRequest(byte[] RowVersion);
