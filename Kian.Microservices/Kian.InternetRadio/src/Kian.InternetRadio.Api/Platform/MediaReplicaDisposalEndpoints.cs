@@ -1,0 +1,96 @@
+using System.Security.Claims;
+using Kian.InternetRadio.Api.Platform.Infrastructure;
+using Kian.InternetRadio.Api.Tenancy;
+using Kian.InternetRadio.DataAccess.Platform;
+using Microsoft.EntityFrameworkCore;
+
+namespace Kian.InternetRadio.Api.Platform;
+
+public static partial class MediaReplicaDisposalEndpoints
+{
+    public static void Map(WebApplication app)
+    {
+        var g=app.MapGroup("/api/v1/tenants/{tenant:guid}/media-replica-disposal")
+            .RequireAuthorization("PlatformAdmin").RequireRateLimiting("tenant-api");
+        g.MapGet("/",List);
+        g.MapPost("/{kind}/{replica:guid}/hold",Hold);
+        g.MapPost("/{id:guid}/release",Release);
+    }
+    private static Task<bool> Allowed(TenantAccess access,ClaimsPrincipal user,Guid tenant,CancellationToken ct)=>
+        access.Companies(user).AnyAsync(x=>x.PublicId==tenant,ct);
+    private static long Actor(ClaimsPrincipal user)=>long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var id)?id:0;
+    private static async Task<IResult> List(Guid tenant,MediaAssetDbContext db,TenantAccess access,ClaimsPrincipal user,
+        CancellationToken ct,int page=1,int size=25)
+    {
+        if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        if(page is <1 or >100000 || size is <1 or >100) return Results.BadRequest();
+        return Results.Ok(await db.ReplicaDisposals.AsNoTracking().Where(x=>x.TenantId==tenant)
+            .OrderByDescending(x=>x.CreatedUtc).ThenBy(x=>x.Id).Skip((page-1)*size).Take(size).ToListAsync(ct));
+    }
+    private static async Task<IResult> Hold(Guid tenant,string kind,Guid replica,MediaAssetDbContext db,LibraryDbContext library,
+        TenantAccess access,ClaimsPrincipal user,CancellationToken ct)
+    {
+        if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        if(kind is not ("Original" or "HLS")) return Results.BadRequest();
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+        if(await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==tenant && x.Kind==kind && x.ReplicaId==replica && x.Status=="Held",ct))
+            return Results.Conflict();
+        var now=DateTimeOffset.UtcNow;
+        var hold=new MediaReplicaDisposal { TenantId=tenant,Kind=kind,ReplicaId=replica,CreatedUtc=now,EligibleUtc=now.AddDays(7),CreatedBy=Actor(user) };
+        if(kind=="Original")
+        {
+            var copy=await db.Replicas.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==replica,ct);
+            if(copy is null) return Results.NotFound();
+            if(copy.Status is not ("Verified" or "Failed") || copy.LeaseId!=null) return Results.Conflict("Copy is active.");
+            hold.AssetId=copy.AssetId; hold.LocationCode=copy.DestinationCode;
+            hold.ObjectPrefix=MediaReplicaWorker.Key(copy); hold.SizeBytes=copy.SizeBytes;
+        }
+        else
+        {
+            var copy=await db.VariantReplicas.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==replica,ct);
+            if(copy is null) return Results.NotFound();
+            if(copy.Status is not ("Verified" or "Failed") || copy.LeaseId!=null) return Results.Conflict("Copy is active.");
+            hold.AssetId=copy.AssetId; hold.LocationCode=copy.DestinationCode;
+            hold.ObjectPrefix=HlsReplicaWorker.Prefix(copy); hold.SizeBytes=copy.SizeBytes;
+        }
+        if(!await EligibleAsync(db,library,hold,ct)) return Results.Conflict("Primary media or active dependencies prevent disposal.");
+        db.ReplicaDisposals.Add(hold); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+        return Results.Accepted(value:hold);
+    }
+    private static async Task<bool> EligibleAsync(MediaAssetDbContext db,LibraryDbContext library,MediaReplicaDisposal hold,CancellationToken ct)
+    {
+        var asset=await db.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==hold.TenantId && x.Id==hold.AssetId &&
+            x.Status=="Ready" && !x.ReprocessRequested && x.ProcessingLeaseId==null,ct);
+        if(asset is null || asset.StorageLocationCode==hold.LocationCode ||
+            await db.Relocations.AnyAsync(x=>x.TenantId==hold.TenantId && x.AssetId==hold.AssetId && x.Status!="Released",ct) ||
+            await library.PlaybackSessions.AnyAsync(x=>x.TenantId==hold.TenantId && x.AssetId==hold.AssetId &&
+                x.EndedUtc==null && x.ExpiresUtc>DateTimeOffset.UtcNow,ct)) return false;
+        if(hold.Kind=="Original")
+        {
+            var copy=await db.Replicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==hold.TenantId && x.AssetId==hold.AssetId && x.Id==hold.ReplicaId,ct);
+            return copy is not null && copy.LeaseId==null && copy.Status is ("Verified" or "Failed") &&
+                copy.DestinationCode==hold.LocationCode && copy.SizeBytes==hold.SizeBytes &&
+                MediaReplicaWorker.Key(copy)==hold.ObjectPrefix && asset.Sha256==copy.Sha256 && asset.SizeBytes==copy.SizeBytes;
+        }
+        if(hold.Kind!="HLS") return false;
+        var variantCopy=await db.VariantReplicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==hold.TenantId &&
+            x.AssetId==hold.AssetId && x.Id==hold.ReplicaId,ct);
+        return variantCopy is not null && variantCopy.LeaseId==null && variantCopy.Status is ("Verified" or "Failed") &&
+            variantCopy.DestinationCode==hold.LocationCode && variantCopy.SizeBytes==hold.SizeBytes &&
+            HlsReplicaWorker.Prefix(variantCopy)==hold.ObjectPrefix &&
+            await db.Variants.AnyAsync(x=>x.TenantId==hold.TenantId && x.AssetId==hold.AssetId && x.Id==variantCopy.VariantId &&
+                x.StorageLocationCode!=hold.LocationCode && x.SizeBytes==hold.SizeBytes,ct);
+    }
+    public sealed record Request(byte[] RowVersion);
+    private static async Task<IResult> Release(Guid tenant,Guid id,Request input,MediaAssetDbContext db,
+        TenantAccess access,ClaimsPrincipal user,CancellationToken ct)
+    {
+        if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        var hold=await db.ReplicaDisposals.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
+        if(hold is null) return Results.NotFound();
+        if(hold.Status!="Held" || hold.DeletionStarted || input.RowVersion is null || !hold.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
+        hold.Status="Released"; hold.ResolvedUtc=DateTimeOffset.UtcNow; hold.ResolvedBy=Actor(user);
+        try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { return Results.Conflict(); }
+        return Results.NoContent();
+    }
+}

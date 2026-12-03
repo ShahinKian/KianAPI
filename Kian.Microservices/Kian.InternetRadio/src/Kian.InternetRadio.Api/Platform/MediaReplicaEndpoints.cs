@@ -64,6 +64,7 @@ public static class MediaReplicaEndpoints
         if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
         var copy=await db.Replicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id && x.Status=="Verified",ct);
         if(copy is null) return Results.NotFound();
+        if(await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==tenant && x.Kind=="Original" && x.ReplicaId==id && x.Status=="Held",ct)) return Results.StatusCode(410);
         var asset=await db.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==copy.AssetId &&
             x.Status=="Ready" && x.Sha256==copy.Sha256 && x.SizeBytes==copy.SizeBytes,ct);
         if(asset is null) return Results.Conflict("Replica no longer matches the asset.");
@@ -91,7 +92,7 @@ public static class MediaReplicaEndpoints
         if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
         var row=await db.Replicas.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
         if(row is null) return Results.NotFound();
-        if(row.Status!="Failed" || row.LeaseId!=null || input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion))
+        if(row.Status!="Failed" || row.LeaseId!=null || await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==tenant && x.Kind=="Original" && x.ReplicaId==id && x.Status=="Held",ct) || input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion))
             return Results.Conflict();
         row.Status="Queued"; row.Attempts=0; row.Error=null;
         try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { return Results.Conflict(); }

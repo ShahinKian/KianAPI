@@ -18,7 +18,8 @@ public static class HlsSegmentSource
         {
             var replicas=await db.VariantReplicas.AsNoTracking().Where(x=>x.TenantId==variant.TenantId &&
                 x.AssetId==variant.AssetId && x.VariantId==variant.Id && x.Status=="Verified" &&
-                x.SourceCode==variant.StorageLocationCode && x.SizeBytes==variant.SizeBytes && x.ObjectCount>0)
+                x.SourceCode==variant.StorageLocationCode && x.SizeBytes==variant.SizeBytes && x.ObjectCount>0 &&
+                !db.ReplicaDisposals.Any(d=>d.TenantId==x.TenantId && d.Kind=="HLS" && d.ReplicaId==x.Id && d.Status=="Held"))
                 .OrderByDescending(x=>x.VerifiedUtc).ThenBy(x=>x.Id).Take(3).ToListAsync(ct);
             candidates.AddRange(replicas.Select(x=>(x.DestinationCode,HlsReplicaWorker.Prefix(x))));
         }

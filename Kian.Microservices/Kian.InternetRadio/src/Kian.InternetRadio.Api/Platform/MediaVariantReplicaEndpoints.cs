@@ -55,7 +55,7 @@ public static class MediaVariantReplicaEndpoints
         if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
         var row=await db.VariantReplicas.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
         if(row is null) return Results.NotFound();
-        if(row.Status!="Failed" || row.LeaseId!=null || input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
+        if(row.Status!="Failed" || row.LeaseId!=null || await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==tenant && x.Kind=="HLS" && x.ReplicaId==id && x.Status=="Held",ct) || input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
         row.Status="Queued"; row.Attempts=0; row.Error=null;
         try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { return Results.Conflict(); }
         return Results.Accepted(value:row);
