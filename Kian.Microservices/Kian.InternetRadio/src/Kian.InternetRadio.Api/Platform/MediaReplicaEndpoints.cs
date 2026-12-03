@@ -17,6 +17,7 @@ public static class MediaReplicaEndpoints
         g.MapGet("/",List);
         g.MapPost("/assets/{asset:guid}",Queue);
         g.MapPost("/{id:guid}/retry",Retry);
+        g.MapGet("/{id:guid}/recovery-url",RecoveryUrl);
     }
     private static Task<bool> Allowed(TenantAccess access,ClaimsPrincipal user,Guid tenant,CancellationToken ct)=>
         access.Companies(user).AnyAsync(x=>x.PublicId==tenant,ct);
@@ -53,6 +54,33 @@ public static class MediaReplicaEndpoints
         if(page is <1 or >100000 || size is <1 or >100) return Results.BadRequest();
         return Results.Ok(await db.Replicas.AsNoTracking().Where(x=>x.TenantId==tenant)
             .OrderByDescending(x=>x.CreatedUtc).ThenBy(x=>x.Id).Skip((page-1)*size).Take(size).ToListAsync(ct));
+    }
+    // Recovery download is deliberately administrator-only, not a playback failover path.
+    private static async Task<IResult> RecoveryUrl(Guid tenant,Guid id,MediaAssetDbContext db,MediaStorageRouter router,
+        TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct)
+    {
+        if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        var copy=await db.Replicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id && x.Status=="Verified",ct);
+        if(copy is null) return Results.NotFound();
+        var asset=await db.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==copy.AssetId &&
+            x.Status=="Ready" && x.Sha256==copy.Sha256 && x.SizeBytes==copy.SizeBytes,ct);
+        if(asset is null) return Results.Conflict("Replica no longer matches the asset.");
+        if(asset.ContentType.StartsWith("video/",StringComparison.Ordinal) &&
+            await db.WatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled,ct))
+            return Results.Conflict("Original download blocked by watermark policy.");
+        var target=router.Resolve(copy.DestinationCode);
+        var key=MediaReplicaWorker.Key(copy);
+        try
+        {
+            var metadata=await target.Client.GetObjectMetadataAsync(new Amazon.S3.Model.GetObjectMetadataRequest
+                { BucketName=target.Options.Bucket,Key=key },ct);
+            if(metadata.ContentLength!=copy.SizeBytes) return Results.Conflict("Replica size mismatch.");
+        }
+        catch(Amazon.S3.AmazonS3Exception ex) when(ex.StatusCode==System.Net.HttpStatusCode.NotFound) { return Results.NotFound(); }
+        http.Response.Headers.CacheControl="private, no-store";
+        var url=target.Client.GetPreSignedURL(new Amazon.S3.Model.GetPreSignedUrlRequest
+        { BucketName=target.Options.Bucket,Key=key,Verb=Amazon.S3.HttpVerb.GET,Expires=DateTime.UtcNow.AddMinutes(2) });
+        return Results.Ok(new { url,expiresInSeconds=120,copy.Sha256,copy.VerifiedUtc });
     }
     public sealed record RetryRequest(byte[] RowVersion);
     private static async Task<IResult> Retry(Guid tenant,Guid id,RetryRequest input,MediaAssetDbContext db,

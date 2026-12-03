@@ -57,9 +57,12 @@ public static class MediaRetentionEndpoints
             x.CreatedUtc<=cutoff && !x.ReprocessRequested && x.ProcessingLeaseId==null)
             .OrderBy(x=>x.CreatedUtc).ThenBy(x=>x.Id).Skip((page-1)*size).Take(size).ToListAsync(ct);
         var ids=candidates.Select(x=>x.ContentId).Distinct().ToArray();
+        var candidateAssets=candidates.Select(a=>a.Id).ToArray();
+        var replicated=await db.Replicas.AsNoTracking().Where(x=>x.TenantId==tenant && x.Status=="Verified" &&
+            candidateAssets.Contains(x.AssetId)).Select(x=>x.AssetId).Distinct().ToListAsync(ct);
         var archived=await library.Contents.Where(x=>x.TenantId==tenant && ids.Contains(x.Id) && x.Status=="Archived")
             .Select(x=>x.Id).ToListAsync(ct);
         return Results.Ok(candidates.Where(x=>archived.Contains(x.ContentId)).Select(x=>new
-            { x.Id,x.ContentId,x.StorageLocationCode,x.SizeBytes,x.CreatedUtc }));
+            { x.Id,x.ContentId,x.StorageLocationCode,x.SizeBytes,x.CreatedUtc,hasVerifiedReplica=replicated.Contains(x.Id) }));
     }
 }
