@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 
 namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 
-public sealed class HlsReplicaWorker(IServiceScopeFactory scopes,MediaStorageRouter router,ILogger<HlsReplicaWorker> logger) : BackgroundService
+public sealed class HlsReplicaWorker(IServiceScopeFactory scopes,MediaStorageRouter router,IConfiguration config,ILogger<HlsReplicaWorker> logger) : BackgroundService
 {
     private static readonly TimeSpan JobLimit=TimeSpan.FromHours(4);
     private static readonly TimeSpan LeaseLimit=TimeSpan.FromHours(5);
@@ -79,6 +79,12 @@ public sealed class HlsReplicaWorker(IServiceScopeFactory scopes,MediaStorageRou
                 x.Purpose=="Archive" && x.Status=="Verified" && x.DestinationCode==row.SourceCode && x.SizeBytes==row.SizeBytes,ct);
             if(archive is null || await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==row.TenantId &&
                 x.Kind=="HLS" && x.ReplicaId==archive.Id && x.Status=="Held",ct)) throw new InvalidDataException("Archive unavailable.");
+            if(config.GetValue<bool>($"Storage:Locations:{archive.DestinationCode}:ColdRestoreEnabled") &&
+                (!config.GetValue<bool>("MediaMaintenance:HlsColdRestoreEnabled") ||
+                !await db.HlsColdRestores.AnyAsync(x=>x.TenantId==row.TenantId && x.ReplicaId==archive.Id &&
+                    x.VariantId==row.VariantId && x.Status=="Available" && x.ReadyObjects==x.ObjectCount &&
+                    x.AvailableUntilUtc>DateTimeOffset.UtcNow.AddHours(4),ct)))
+                throw new InvalidDataException("Cold archive restore window insufficient.");
             prefix=Prefix(archive);
         }
         var source=router.Resolve(row.SourceCode);

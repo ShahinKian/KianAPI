@@ -21,7 +21,7 @@ public static class MediaVariantReplicaEndpoints
         access.Companies(user).AnyAsync(x=>x.PublicId==tenant,ct);
     public sealed record Request(string DestinationCode,string Purpose="Replica",Guid? ArchiveSourceReplicaId=null);
     private static async Task<IResult> Queue(Guid tenant,Guid variant,Request input,MediaAssetDbContext db,
-        MediaStorageRouter router,MediaStorageQuota quota,LibraryDbContext library,TenantAccess access,ClaimsPrincipal user,CancellationToken ct)
+        MediaStorageRouter router,MediaStorageQuota quota,LibraryDbContext library,TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
     {
         if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
         if(string.IsNullOrWhiteSpace(input.DestinationCode) || !router.Contains(input.DestinationCode)) return Results.BadRequest();
@@ -57,6 +57,11 @@ public static class MediaVariantReplicaEndpoints
             if(archive is null || !router.Contains(archive.DestinationCode) ||
                 await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==tenant && x.Kind=="HLS" && x.ReplicaId==archive.Id && x.Status=="Held",ct))
                 return Results.Conflict("Verified archive required.");
+            if(config.GetValue<bool>($"Storage:Locations:{archive.DestinationCode}:ColdRestoreEnabled") &&
+                (!config.GetValue<bool>("MediaMaintenance:HlsColdRestoreEnabled") ||
+                !await db.HlsColdRestores.AnyAsync(x=>x.TenantId==tenant && x.ReplicaId==archive.Id && x.VariantId==variant &&
+                    x.Status=="Available" && x.ReadyObjects==x.ObjectCount && x.AvailableUntilUtc>DateTimeOffset.UtcNow.AddHours(5),ct)))
+                return Results.Conflict("Cold HLS archive requires an available restore window.");
             sourceCode=archive.DestinationCode;
         }
         if(sourceCode==input.DestinationCode) return Results.Conflict();
