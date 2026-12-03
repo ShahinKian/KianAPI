@@ -4,6 +4,7 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 
 public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> options) : DbContext(options)
 {
+    public DbSet<MediaVariantRelocation> VariantRelocations => Set<MediaVariantRelocation>();
     public DbSet<MediaReplicaDisposal> ReplicaDisposals => Set<MediaReplicaDisposal>();
     public DbSet<MediaRelocation> Relocations => Set<MediaRelocation>();
     public DbSet<MediaVariantDisposal> VariantDisposals => Set<MediaVariantDisposal>();
@@ -23,6 +24,17 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
 
     protected override void OnModelCreating(ModelBuilder model)
     {
+        model.Entity<MediaVariantRelocation>(e =>
+        {
+            e.ToTable("MediaVariantRelocation"); e.HasKey(x=>x.Id);
+            e.Property(x=>x.SourceCode).HasMaxLength(40);
+            e.Property(x=>x.DestinationCode).HasMaxLength(40);
+            e.Property(x=>x.ObjectPrefix).HasMaxLength(500);
+            e.Property(x=>x.Status).HasMaxLength(20);
+            e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasIndex(x=>new { x.TenantId,x.VariantId }).IsUnique().HasFilter("[Status]<>'Released'");
+            e.HasIndex(x=>new { x.Status,x.DestinationCode });
+        });
         model.Entity<MediaReplicaDisposal>(e =>
         {
             e.ToTable("MediaReplicaDisposal"); e.HasKey(x=>x.Id);

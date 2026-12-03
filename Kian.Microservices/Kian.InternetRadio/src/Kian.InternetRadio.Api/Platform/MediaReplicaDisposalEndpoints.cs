@@ -77,7 +77,7 @@ public static partial class MediaReplicaDisposalEndpoints
         if(hold.Kind!="HLS") return false;
         var variantCopy=await db.VariantReplicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==hold.TenantId &&
             x.AssetId==hold.AssetId && x.Id==hold.ReplicaId,ct);
-        return variantCopy is not null && !await db.VariantReplicas.AnyAsync(x=>x.TenantId==hold.TenantId && x.ArchiveSourceReplicaId==hold.ReplicaId && (x.Status=="Queued" || x.Status=="Copying"),ct) && variantCopy.LeaseId==null && variantCopy.Status is ("Verified" or "Failed") &&
+        return variantCopy is not null && !await db.VariantRelocations.AnyAsync(x=>x.TenantId==hold.TenantId && x.ReplicaId==hold.ReplicaId && x.Status!="Released",ct) && !await db.VariantReplicas.AnyAsync(x=>x.TenantId==hold.TenantId && x.ArchiveSourceReplicaId==hold.ReplicaId && (x.Status=="Queued" || x.Status=="Copying"),ct) && variantCopy.LeaseId==null && variantCopy.Status is ("Verified" or "Failed") &&
             variantCopy.DestinationCode==hold.LocationCode && variantCopy.SizeBytes==hold.SizeBytes &&
             HlsReplicaWorker.Prefix(variantCopy)==hold.ObjectPrefix &&
             await db.Variants.AnyAsync(x=>x.TenantId==hold.TenantId && x.AssetId==hold.AssetId && x.Id==variantCopy.VariantId &&

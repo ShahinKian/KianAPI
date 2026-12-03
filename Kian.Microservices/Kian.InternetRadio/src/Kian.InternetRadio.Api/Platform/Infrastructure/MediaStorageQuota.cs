@@ -32,6 +32,7 @@ public sealed class MediaStorageQuota(IServiceProvider services,IConfiguration c
         variants+=await db.Replicas.Where(x=>x.TenantId==tenant).SumAsync(x=>(long?)x.SizeBytes,ct)??0;
         variants+=await db.VariantReplicas.Where(x=>x.TenantId==tenant).SumAsync(x=>(long?)x.SizeBytes,ct)??0;
         variants+=await db.Relocations.Where(x=>x.TenantId==tenant && x.Status!="Released").SumAsync(x=>(long?)x.SizeBytes,ct)??0;
+        variants+=await db.VariantRelocations.Where(x=>x.TenantId==tenant && x.Status!="Released").SumAsync(x=>(long?)x.SizeBytes,ct)??0;
         var reserved=await db.Assets.Where(x=>x.TenantId==tenant).SumAsync(x=>(long?)x.ReservedDerivativeBytes,ct) ?? 0;
         return new StorageUsage(originals,variants,limit,Enabled,reserved);
     }

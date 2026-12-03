@@ -37,6 +37,7 @@ public static class MediaVariantReplicaEndpoints
             return Results.Conflict();
         if(await db.VariantDisposals.AnyAsync(x=>x.TenantId==tenant && x.VariantId==variant && x.Status=="Held",ct))
             return Results.Conflict("Variant is held for disposal.");
+        if(await db.VariantRelocations.AnyAsync(x=>x.TenantId==tenant && x.VariantId==variant && x.Status!="Released",ct)) return Results.Conflict("Relocation pending.");
         var target=await db.StorageLocations.AsNoTracking().SingleOrDefaultAsync(x=>x.Code==input.DestinationCode && x.Enabled,ct);
         if(target is null || target.IsArchive!=(input.Purpose=="Archive")) return Results.Conflict("Invalid destination storage class.");
         var sourceCode=row.StorageLocationCode;

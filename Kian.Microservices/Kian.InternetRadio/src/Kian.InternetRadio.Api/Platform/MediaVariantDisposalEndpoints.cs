@@ -38,6 +38,7 @@ public static class MediaVariantDisposalEndpoints
             row.Format!="HLS" || row.SizeBytes<=0 ||
             row.ObjectPrefix!=$"tenants/{row.TenantId:D}/assets/{row.AssetId:D}/hls/{row.Id:D}/") return false;
         if(!await db.Variants.AnyAsync(x=>x.TenantId==row.TenantId && x.AssetId==row.AssetId && x.Format=="HLS" && x.IsActive,ct) ||
+            await db.VariantRelocations.AnyAsync(x=>x.TenantId==row.TenantId && x.VariantId==row.Id && x.Status!="Released",ct) ||
             await db.VariantReplicas.AnyAsync(x=>x.TenantId==row.TenantId && x.VariantId==row.Id,ct) ||
             !await db.Assets.AnyAsync(x=>x.TenantId==row.TenantId && x.Id==row.AssetId && x.Status=="Ready" &&
                 !x.ReprocessRequested && x.ProcessingLeaseId==null,ct)) return false;
