@@ -25,7 +25,7 @@ public static partial class HlsEndpoints
     }
 
     private static async Task<IResult> Manifest(Guid tenant, Guid asset, MediaAssetDbContext db,
-        LibraryDbContext library, TenantAccess access, ClaimsPrincipal user, MediaStorageRouter router, IConfiguration configuration, StorageHealthRegistry health, HttpContext http, CancellationToken ct, Guid sessionId, string? rendition = null, Guid? version = null)
+        LibraryDbContext library, TenantAccess access, ClaimsPrincipal user, MediaStorageRouter router, IConfiguration configuration, StorageHealthRegistry health, HttpContext http, CancellationToken ct, Guid sessionId, string? rendition = null, Guid? version = null, string? segment = null, HlsSegmentConcurrency? segmentConcurrency = null)
     {
         var row = await db.Assets.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant &&
             x.Id == asset && x.Status == "Ready", ct);
@@ -48,6 +48,20 @@ public static partial class HlsEndpoints
         if (variant.ObjectPrefix != prefix || variant.ManifestName is not ("index.m3u8" or "master.m3u8")) return Results.NotFound();
         if (rendition is not null && (variant.ManifestName != "master.m3u8" || !RenditionPattern().IsMatch(rendition)))
             return Results.NotFound();
+        if(segment is not null)
+        {
+            if(!configuration.GetValue<bool>("Storage:HlsSegmentProxyEnabled") || !version.HasValue ||
+                !SegmentPattern().IsMatch(segment) || (variant.ManifestName=="master.m3u8" && rendition is null))
+                return Results.NotFound();
+            if(segmentConcurrency is null || !segmentConcurrency.TryEnter()) return Results.StatusCode(429);
+            // Hold the concurrency slot until the buffered response is finished.
+            http.Response.OnCompleted(()=>{ segmentConcurrency.Exit(); return Task.CompletedTask; });
+            var segmentBytes=await HlsSegmentSource.ReadAsync(db,router,variant,
+                (rendition is null?"":rendition+"/")+segment,configuration,health,ct);
+            if(segmentBytes is null) return Results.StatusCode(503);
+            http.Response.Headers.CacheControl="private, no-store";
+            return Results.Bytes(segmentBytes,segment.EndsWith(".vtt",StringComparison.Ordinal)?"text/vtt":"video/mp2t");
+        }
         var master = variant.ManifestName == "master.m3u8" && rendition is null;
         var folder=rendition is null?"":rendition+"/";
         var relative=master?"master.m3u8":folder+"index.m3u8";
@@ -84,6 +98,12 @@ public static partial class HlsEndpoints
                     continue;
                 }
                 if (!SegmentPattern().IsMatch(line)) return Results.Problem("Invalid segment.");
+                if(configuration.GetValue<bool>("Storage:HlsSegmentProxyEnabled"))
+                {
+                    content.AppendLine($"?sessionId={sessionId:D}&version={variant.Id:D}"+
+                        (rendition is null?"":$"&rendition={rendition}")+$"&segment={line}");
+                    continue;
+                }
                 content.AppendLine(storage.GetPreSignedURL(new GetPreSignedUrlRequest
                 {
                     BucketName = options.Bucket, Key = segmentPrefix + line, Verb = HttpVerb.GET, Expires = expires
