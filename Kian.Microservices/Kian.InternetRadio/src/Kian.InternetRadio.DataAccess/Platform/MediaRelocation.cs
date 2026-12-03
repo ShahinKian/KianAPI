@@ -10,6 +10,12 @@ public sealed class MediaRelocation
     public string Sha256 { get; set; } = "";
     public long SizeBytes { get; set; }
     public string Status { get; set; } = "PendingVerification";
+    public bool AutoCopy { get; set; }
+    public int CopyAttempts { get; set; }
+    public Guid? CopyLeaseId { get; set; }
+    public DateTimeOffset? CopyLeaseUntilUtc { get; set; }
+    public DateTimeOffset? DestinationVerifiedUtc { get; set; }
+    public string? CopyError { get; set; }
     public DateTimeOffset CreatedUtc { get; set; }
     public DateTimeOffset? PromotedUtc { get; set; }
     public DateTimeOffset? SourceReleasedUtc { get; set; }

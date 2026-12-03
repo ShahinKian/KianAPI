@@ -29,6 +29,8 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
             e.Property(x=>x.DestinationCode).HasMaxLength(40);
             e.Property(x=>x.Sha256).HasMaxLength(64);
             e.Property(x=>x.Status).HasMaxLength(30);
+            e.Property(x=>x.CopyError).HasMaxLength(100);
+            e.HasIndex(x=>new { x.AutoCopy,x.Status,x.CopyLeaseUntilUtc });
             e.Property(x=>x.RowVersion).IsRowVersion();
             e.HasIndex(x=>new { x.TenantId,x.AssetId }).IsUnique().HasFilter("[Status]<>'Released'");
             e.HasIndex(x=>new { x.Status,x.DestinationCode });

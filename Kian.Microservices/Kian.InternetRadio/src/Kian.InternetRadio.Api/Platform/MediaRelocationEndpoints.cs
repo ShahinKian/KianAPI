@@ -20,6 +20,7 @@ public static class MediaRelocationEndpoints
         g.MapGet("/",List);
         g.MapPost("/assets/{asset:guid}",Reserve);
         g.MapPost("/{id:guid}/promote",Promote);
+        g.MapPost("/{id:guid}/retry-copy",RetryCopy);
         g.MapPost("/{id:guid}/confirm-source-absence",Release);
     }
     private static Task<bool> Allowed(TenantAccess access,ClaimsPrincipal user,Guid tenant,CancellationToken ct)=>
@@ -32,7 +33,7 @@ public static class MediaRelocationEndpoints
         return Results.Ok(await db.Relocations.AsNoTracking().Where(x=>x.TenantId==tenant)
             .OrderByDescending(x=>x.CreatedUtc).ThenBy(x=>x.Id).Skip((page-1)*size).Take(size).ToListAsync(ct));
     }
-    public sealed record ReserveRequest(string DestinationCode);
+    public sealed record ReserveRequest(string DestinationCode,bool AutoCopy=false);
     private static async Task<IResult> Reserve(Guid tenant,Guid asset,ReserveRequest input,MediaAssetDbContext db,
         MediaStorageRouter router,MediaStorageQuota quota,TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
     {
@@ -40,6 +41,7 @@ public static class MediaRelocationEndpoints
         if(!config.GetValue<bool>("MediaMaintenance:RelocationEnabled")) return Results.StatusCode(503);
         if(string.IsNullOrWhiteSpace(input.DestinationCode) || !router.Contains(input.DestinationCode) ||
             !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor)) return Results.BadRequest();
+        if(input.AutoCopy && !config.GetValue<bool>("MediaMaintenance:RelocationCopyEnabled")) return Results.StatusCode(503);
         var limit=await quota.LimitAsync(tenant,ct);
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await db.Assets.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==asset && x.Status=="Ready",ct);
@@ -52,7 +54,7 @@ public static class MediaRelocationEndpoints
             !await StorageAdmission.FitsAsync(db,input.DestinationCode,row.SizeBytes,ct)) return Results.Conflict("Insufficient capacity.");
         var move=new MediaRelocation { TenantId=tenant,AssetId=asset,SourceCode=row.StorageLocationCode,
             DestinationCode=input.DestinationCode,Sha256=row.Sha256!,SizeBytes=row.SizeBytes,
-            CreatedBy=actor,CreatedUtc=DateTimeOffset.UtcNow };
+            CreatedBy=actor,CreatedUtc=DateTimeOffset.UtcNow,AutoCopy=input.AutoCopy };
         db.Relocations.Add(move); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return Results.Accepted(value:move);
     }
@@ -61,6 +63,21 @@ public static class MediaRelocationEndpoints
         row.Sha256 is {Length:64} && row.Sha256.All(char.IsAsciiHexDigit) &&
         row.StorageKey==MultipartMediaStore.Key(row.TenantId,row.Id);
     public sealed record ChangeRequest(byte[] RowVersion);
+    private static async Task<IResult> RetryCopy(Guid tenant,Guid id,ChangeRequest input,MediaAssetDbContext db,
+        TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
+    {
+        if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        if(!config.GetValue<bool>("MediaMaintenance:RelocationEnabled") ||
+            !config.GetValue<bool>("MediaMaintenance:RelocationCopyEnabled")) return Results.StatusCode(503);
+        var row=await db.Relocations.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
+        if(row is null) return Results.NotFound();
+        if(!row.AutoCopy || row.Status!="PendingVerification" || row.CopyLeaseId!=null ||
+            row.DestinationVerifiedUtc!=null || row.CopyAttempts<3 || input.RowVersion is null ||
+            !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
+        row.CopyAttempts=0; row.CopyError=null;
+        try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { return Results.Conflict(); }
+        return Results.Accepted(value:row);
+    }
     private static async Task<IResult> Promote(Guid tenant,Guid id,ChangeRequest input,MediaAssetDbContext db,
         MediaStorageRouter router,TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
     {
@@ -68,19 +85,19 @@ public static class MediaRelocationEndpoints
         if(!config.GetValue<bool>("MediaMaintenance:RelocationEnabled")) return Results.StatusCode(503);
         var move=await db.Relocations.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
         if(move is null) return Results.NotFound();
-        if(move.Status!="PendingVerification" || input.RowVersion is null || !move.RowVersion.SequenceEqual(input.RowVersion))
+        if(move.Status!="PendingVerification" || move.CopyLeaseId!=null || (move.AutoCopy && move.DestinationVerifiedUtc==null) || input.RowVersion is null || !move.RowVersion.SequenceEqual(input.RowVersion))
             return Results.Conflict();
         var key=MultipartMediaStore.Key(tenant,move.AssetId);
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromMinutes(10));
-        if(!await VerifyAsync(router.Resolve(move.DestinationCode),key,move.SizeBytes,move.Sha256,deadline.Token))
+        if(!move.AutoCopy && !await VerifyAsync(router.Resolve(move.DestinationCode),key,move.SizeBytes,move.Sha256,deadline.Token))
             return Results.Conflict("Destination checksum mismatch or missing object.");
         // The maintenance deployment must exclude all external writes to both canonical keys.
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var current=await db.Relocations.SingleAsync(x=>x.TenantId==tenant && x.Id==id,ct);
         var row=await db.Assets.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==move.AssetId,ct);
         if(row is null || !Eligible(row) || row.StorageLocationCode!=move.SourceCode ||
-            row.Sha256!=move.Sha256 || row.SizeBytes!=move.SizeBytes || current.Status!="PendingVerification" ||
+            row.Sha256!=move.Sha256 || row.SizeBytes!=move.SizeBytes || current.Status!="PendingVerification" || current.CopyLeaseId!=null || (current.AutoCopy && current.DestinationVerifiedUtc==null) ||
             !current.RowVersion.SequenceEqual(input.RowVersion) ||
             await db.Replicas.AnyAsync(x=>x.TenantId==tenant && x.AssetId==row.Id && x.Status!="Verified",ct) ||
             !await db.StorageLocations.AnyAsync(x=>x.Code==move.DestinationCode && x.Enabled,ct)) return Results.Conflict();
