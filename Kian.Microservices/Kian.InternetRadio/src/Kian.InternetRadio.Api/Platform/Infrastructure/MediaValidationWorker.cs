@@ -198,7 +198,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
             {
                 UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
             };
-            foreach (var arg in new[] { "-v", "error", "-protocol_whitelist", "file,pipe", "-show_entries", "stream=codec_type,width,height:format=format_name,duration", "-of", "json", file })
+            foreach (var arg in new[] { "-v", "error", "-protocol_whitelist", "file,pipe", "-show_entries", "stream=index,codec_type,codec_name,width,height:stream_tags=language:stream_disposition=default:format=format_name,duration", "-of", "json", file })
                 info.ArgumentList.Add(arg);
             using var process = Process.Start(info) ?? throw new InvalidOperationException("ffprobe did not start.");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -210,10 +210,12 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                 await process.WaitForExitAsync(timeout.Token);
                 var result = await stdout; _ = await stderr;
                 var valid = false;
+                IReadOnlyList<MediaTrack> tracks=[];
                 if (process.ExitCode == 0)
                 {
                     using var probe = JsonDocument.Parse(result);
                     var streamRows = probe.RootElement.GetProperty("streams").EnumerateArray().ToArray();
+                    tracks=MediaTrack.Read(streamRows);
                     var streams = streamRows
                         .Select(x => x.GetProperty("codec_type").GetString()).ToArray();
                     var format = probe.RootElement.GetProperty("format").GetProperty("format_name").GetString() ?? "";
@@ -252,7 +254,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                 if (valid)
                 {
                     budget=await reservations.ReserveAsync(row.TenantId,row.Id,lease,row.DurationMilliseconds??0,
-                        row.Width,row.Height,row.ContentType,ct);
+                        row.Width,row.Height,row.ContentType,ct,tracks.Count(x=>x.Kind=="audio"),tracks.Count(x=>x.Kind=="subtitle"));
                     // Reservation updates rowversion in a separate context. Refresh concurrency state only.
                     var persisted=await db.Assets.AsNoTracking().SingleAsync(x=>x.TenantId==tenant && x.Id==asset && x.ProcessingLeaseId==lease,ct);
                     db.Entry(row).Property(x=>x.RowVersion).OriginalValue=persisted.RowVersion;
@@ -263,7 +265,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                     (row.ContentType.StartsWith("audio/", StringComparison.Ordinal) || row.ContentType.StartsWith("video/", StringComparison.Ordinal)))
                 {
                     if (!await db.Variants.AnyAsync(x => x.TenantId == row.TenantId && x.AssetId == row.Id && x.Format == "HLS", ct))
-                        db.Variants.Add(await transcoder.CreateAsync(row, file, ct, budget==long.MaxValue?budget:Math.Max(0,budget-(config.GetValue<bool>("MediaWorker:PreviewsEnabled")?5*1024*1024:0))));
+                        db.Variants.Add(await transcoder.CreateAsync(row, file, ct, budget==long.MaxValue?budget:Math.Max(0,budget-(config.GetValue<bool>("MediaWorker:PreviewsEnabled")?5*1024*1024:0)),tracks));
                 }
                 if (valid)
                 {

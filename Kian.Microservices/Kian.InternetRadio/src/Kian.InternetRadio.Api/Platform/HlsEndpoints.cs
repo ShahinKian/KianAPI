@@ -12,10 +12,10 @@ namespace Kian.InternetRadio.Api.Platform;
 
 public static partial class HlsEndpoints
 {
-    [GeneratedRegex(@"^seg[0-9]{6}\.ts$")]
+    [GeneratedRegex(@"^seg[0-9]{6}\.(ts|vtt)$")]
     private static partial Regex SegmentPattern();
 
-    [GeneratedRegex(@"^v[0-9]{1,4}$")]
+    [GeneratedRegex(@"^(v[0-9]{1,4}|[as][0-7])$")]
     private static partial Regex RenditionPattern();
 
     public static void Map(WebApplication app)
@@ -57,7 +57,16 @@ public static partial class HlsEndpoints
         var expires = DateTime.UtcNow.AddMinutes(15);
         while (await reader.ReadLineAsync(ct) is { } line)
         {
-            if (line.Contains("URI=", StringComparison.OrdinalIgnoreCase)) return Results.Problem("Unsupported manifest.");
+            if (line.Contains("URI=",StringComparison.OrdinalIgnoreCase))
+            {
+                if (!master || !line.StartsWith("#EXT-X-MEDIA:",StringComparison.Ordinal))
+                    return Results.Problem("Unsupported manifest.");
+                var match=Regex.Match(line,",URI=\"([as][0-7])/index\\.m3u8\"$");
+                if (!match.Success || line.IndexOf("URI=",StringComparison.OrdinalIgnoreCase)!=match.Index+1)
+                    return Results.Problem("Invalid track URI.");
+                content.AppendLine(line[..match.Index]+$",URI=\"?sessionId={sessionId:D}&rendition={match.Groups[1].Value}\"");
+                continue;
+            }
             if (line.StartsWith('#') || string.IsNullOrWhiteSpace(line)) content.AppendLine(line);
             else
             {

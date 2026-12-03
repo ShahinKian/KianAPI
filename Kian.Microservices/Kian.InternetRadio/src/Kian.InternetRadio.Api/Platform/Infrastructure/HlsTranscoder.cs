@@ -11,7 +11,7 @@ public sealed class HlsTranscoder(IAmazonS3 storage, PrivateMediaOptions options
 {
     private static string Number(int n) => n.ToString(CultureInfo.InvariantCulture);
 
-    public async Task<MediaVariant> CreateAsync(MediaAsset asset, string input, CancellationToken ct, long byteBudget = long.MaxValue)
+    public async Task<MediaVariant> CreateAsync(MediaAsset asset, string input, CancellationToken ct, long byteBudget = long.MaxValue, IReadOnlyList<MediaTrack>? tracks = null)
     {
         var dir = Path.Combine(Path.GetTempPath(), "kian-hls-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
@@ -20,21 +20,50 @@ public sealed class HlsTranscoder(IAmazonS3 storage, PrivateMediaOptions options
         var uploaded = new List<string>();
         try
         {
+            var audioTracks=(tracks??[]).Where(x=>x.Kind=="audio").Take(8).ToArray();
+            var separateAudio=config.GetValue<bool>("MediaWorker:MultipleAudioEnabled") && audioTracks.Length>1;
             if (asset.ContentType.StartsWith("video/", StringComparison.Ordinal))
             {
                 var profiles = HlsRenditionProfile.Select(asset.Width ?? 0, asset.Height ?? 0,
                     Math.Clamp(config.GetValue("MediaWorker:MaxVideoHeight",1080),360,1080));
                 var master = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-INDEPENDENT-SEGMENTS\n");
+                if (separateAudio)
+                {
+                    for(var i=0;i<audioTracks.Length;i++)
+                    {
+                        var track=audioTracks[i];
+                        var folder="a"+Number(i);
+                        var output=Path.Combine(dir,folder);
+                        Directory.CreateDirectory(output);
+                        await EncodeAsync(input,output,null,ct,track.Index);
+                        await UploadPlaylistAsync(output,folder+"/",variant,uploaded,ct,byteBudget);
+                        Directory.Delete(output,true);
+                        master.Append($"#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"Audio {i+1} ({track.Language})\",LANGUAGE=\"{track.Language}\",DEFAULT={(i==0?"YES":"NO")},AUTOSELECT=YES,URI=\"{folder}/index.m3u8\"\n");
+                    }
+                }
+                var subtitles=config.GetValue<bool>("MediaWorker:SubtitlesEnabled")?(tracks??[]).Where(x=>x.Kind=="subtitle").Take(8).ToArray():[];
+                for(var i=0;i<subtitles.Length;i++)
+                {
+                    var track=subtitles[i];
+                    var folder="s"+Number(i);
+                    var output=Path.Combine(dir,folder);
+                    Directory.CreateDirectory(output);
+                    await EncodeSubtitleAsync(input,output,track.Index,asset.DurationMilliseconds??0,ct);
+                    await UploadPlaylistAsync(output,folder+"/",variant,uploaded,ct,byteBudget);
+                    Directory.Delete(output,true);
+                    master.Append($"#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"Subtitle {i+1} ({track.Language})\",LANGUAGE=\"{track.Language}\",DEFAULT=NO,AUTOSELECT=YES,FORCED=NO,URI=\"{folder}/index.m3u8\"\n");
+                }
                 foreach (var profile in profiles)
                 {
                     var folder = "v" + Number(profile.Height);
                     var output = Path.Combine(dir,folder);
                     Directory.CreateDirectory(output);
-                    await EncodeAsync(input,output,profile,ct);
+                    await EncodeAsync(input,output,profile,ct,videoOnly:separateAudio);
                     await UploadPlaylistAsync(output,folder + "/",variant,uploaded,ct,byteBudget);
                     Directory.Delete(output,recursive:true);
                     master.Append("#EXT-X-STREAM-INF:BANDWIDTH=").Append(Number(profile.Bandwidth))
                         .Append(",RESOLUTION=").Append(Number(profile.Width)).Append('x').Append(Number(profile.Height))
+                        .Append(separateAudio?",AUDIO=\"audio\"":"").Append(subtitles.Length>0?",SUBTITLES=\"subs\"":"")
                         .Append('\n').Append(folder).Append("/index.m3u8\n");
                 }
                 variant.Height = profiles.Max(p => p.Height);
@@ -63,24 +92,39 @@ public sealed class HlsTranscoder(IAmazonS3 storage, PrivateMediaOptions options
         finally { Directory.Delete(dir,recursive:true); }
     }
 
-    private async Task EncodeAsync(string input,string directory,HlsRenditionProfile? profile,CancellationToken ct)
+    private async Task EncodeAsync(string input,string directory,HlsRenditionProfile? profile,CancellationToken ct,int? audioIndex=null,bool videoOnly=false)
     {
         var args = new List<string> { "-nostdin","-v","error","-protocol_whitelist","file,pipe",
             "-noautorotate","-i",input,"-map_metadata","-1","-map_chapters","-1" };
         if (profile is not null)
         {
-            args.AddRange(["-map","0:v:0","-map","0:a:0?","-vf",
+            args.AddRange(["-map","0:v:0"]);
+            if (!videoOnly) args.AddRange(["-map","0:a:0?"]);
+            args.AddRange(["-vf",
                 $"scale={Number(profile.Width)}:{Number(profile.Height)},setsar=1",
                 "-c:v","libx264","-pix_fmt","yuv420p","-preset","fast",
                 "-b:v",Number(profile.VideoKbps)+"k","-maxrate",Number(profile.VideoKbps)+"k",
                 "-bufsize",Number(profile.VideoKbps*2)+"k","-sc_threshold","0",
                 "-force_key_frames","expr:gte(t,n_forced*6)"]);
         }
-        else args.AddRange(["-map","0:a:0","-vn"]);
-        args.AddRange(["-c:a","aac","-b:a","128k","-f","hls","-hls_time","6","-hls_playlist_type","vod",
+        else args.AddRange(["-map",audioIndex.HasValue?"0:"+Number(audioIndex.Value):"0:a:0","-vn"]);
+        if (!videoOnly) args.AddRange(["-c:a","aac","-b:a","128k"]);
+        args.AddRange(["-f","hls","-hls_time","6","-hls_playlist_type","vod",
             "-hls_flags","independent_segments","-hls_segment_filename","seg%06d.ts","index.m3u8"]);
         await MediaProcessRunner.RunAsync("ffmpeg",args,directory,
             TimeSpan.FromMinutes(Math.Clamp(config.GetValue("MediaWorker:EncodeTimeoutMinutes",120),15,720)),ct);
+    }
+
+    private static async Task EncodeSubtitleAsync(string input,string directory,int index,long duration,CancellationToken ct)
+    {
+        if (duration<=0) throw new InvalidDataException("Missing subtitle timeline.");
+        await MediaProcessRunner.RunAsync("ffmpeg",new[]{"-nostdin","-v","error","-protocol_whitelist","file,pipe",
+            "-i",input,"-map","0:"+Number(index),"-c:s","webvtt","seg000000.vtt"},directory,TimeSpan.FromMinutes(10),ct);
+        var file=Path.Combine(directory,"seg000000.vtt");
+        if (new FileInfo(file).Length>16*1024*1024) throw new InvalidDataException("Subtitle exceeds limit.");
+        var seconds=duration/1000d;
+        await File.WriteAllTextAsync(Path.Combine(directory,"index.m3u8"),
+            $"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{Math.Ceiling(seconds).ToString(CultureInfo.InvariantCulture)}\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:{seconds.ToString("0.000",CultureInfo.InvariantCulture)},\nseg000000.vtt\n#EXT-X-ENDLIST\n",ct);
     }
 
     private async Task UploadPlaylistAsync(string directory,string relative,MediaVariant variant,List<string> uploaded,CancellationToken ct,long byteBudget)
@@ -91,7 +135,7 @@ public sealed class HlsTranscoder(IAmazonS3 storage, PrivateMediaOptions options
         foreach (var file in files)
         {
             var name = Path.GetFileName(file);
-            if (name != "index.m3u8" && !Regex.IsMatch(name,@"^seg[0-9]{6}\.ts$"))
+            if (name != "index.m3u8" && !Regex.IsMatch(name,@"^seg[0-9]{6}\.(ts|vtt)$"))
                 throw new InvalidDataException("Unexpected HLS file.");
             await UploadFileAsync(file,relative+name,variant,uploaded,ct,byteBudget);
         }
@@ -104,7 +148,7 @@ public sealed class HlsTranscoder(IAmazonS3 storage, PrivateMediaOptions options
         var key = variant.ObjectPrefix+relative;
         await using var stream = File.OpenRead(file);
         await storage.PutObjectAsync(new PutObjectRequest { BucketName=options.Bucket,Key=key,InputStream=stream,
-            ContentType=relative.EndsWith(".ts",StringComparison.Ordinal) ? "video/mp2t" : "application/vnd.apple.mpegurl" },ct);
+            ContentType=relative.EndsWith(".ts",StringComparison.Ordinal) ? "video/mp2t" : relative.EndsWith(".vtt",StringComparison.Ordinal)?"text/vtt":"application/vnd.apple.mpegurl" },ct);
         uploaded.Add(key);
         variant.SizeBytes += length;
     }

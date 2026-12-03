@@ -6,7 +6,7 @@ namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 public sealed class DerivativeReservationService(IServiceScopeFactory scopes, IConfiguration configuration)
 {
     public async Task<long> ReserveAsync(Guid tenant,Guid asset,Guid lease,long duration,int? width,int? height,
-        string contentType,CancellationToken ct)
+        string contentType,CancellationToken ct,int audioTracks=1,int subtitleTracks=0)
     {
         if (!configuration.GetValue<bool>("MediaQuota:Enforce")) return long.MaxValue;
         var budget=0L;
@@ -16,7 +16,9 @@ public sealed class DerivativeReservationService(IServiceScopeFactory scopes, IC
                 ? HlsRenditionProfile.Select(width??0,height??0,
                     Math.Clamp(configuration.GetValue("MediaWorker:MaxVideoHeight",1080),360,1080)).Sum(p=>(long)p.Bandwidth)
                 : 160000L;
+            if (configuration.GetValue<bool>("MediaWorker:MultipleAudioEnabled")) rate+=160000L*Math.Min(audioTracks,8);
             budget=checked((long)Math.Ceiling(duration/1000d*rate/8d*1.25)+1024*1024);
+            if (configuration.GetValue<bool>("MediaWorker:SubtitlesEnabled")) budget=checked(budget+Math.Min(subtitleTracks,8)*16L*1024*1024);
         }
         if (configuration.GetValue<bool>("MediaWorker:PreviewsEnabled")) budget=checked(budget+5*1024*1024);
         await using var scope=scopes.CreateAsyncScope();
