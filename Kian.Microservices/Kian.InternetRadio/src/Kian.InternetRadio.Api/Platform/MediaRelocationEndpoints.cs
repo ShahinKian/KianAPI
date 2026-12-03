@@ -35,14 +35,15 @@ public static class MediaRelocationEndpoints
         return Results.Ok(await db.Relocations.AsNoTracking().Where(x=>x.TenantId==tenant)
             .OrderByDescending(x=>x.CreatedUtc).ThenBy(x=>x.Id).Skip((page-1)*size).Take(size).ToListAsync(ct));
     }
-    public sealed record ReserveRequest(string DestinationCode,bool AutoCopy=false);
+    public sealed record ReserveRequest(string DestinationCode,bool AutoCopy=false,string Purpose="Move");
     private static async Task<IResult> Reserve(Guid tenant,Guid asset,ReserveRequest input,MediaAssetDbContext db,
-        MediaStorageRouter router,MediaStorageQuota quota,TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
+        MediaStorageRouter router,MediaStorageQuota quota,LibraryDbContext library,TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
     {
         if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
         if(!config.GetValue<bool>("MediaMaintenance:RelocationEnabled")) return Results.StatusCode(503);
         if(string.IsNullOrWhiteSpace(input.DestinationCode) || !router.Contains(input.DestinationCode) ||
             !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor)) return Results.BadRequest();
+        if(input.Purpose is not ("Move" or "Archive" or "Restore")) return Results.BadRequest();
         if(input.AutoCopy && !config.GetValue<bool>("MediaMaintenance:RelocationCopyEnabled")) return Results.StatusCode(503);
         var limit=await quota.LimitAsync(tenant,ct);
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
@@ -52,11 +53,24 @@ public static class MediaRelocationEndpoints
             await db.Relocations.AnyAsync(x=>x.TenantId==tenant && x.AssetId==asset && x.Status!="Released",ct) ||
             await db.Replicas.AnyAsync(x=>x.TenantId==tenant && x.AssetId==asset && x.Status!="Verified",ct))
             return Results.Conflict("Asset is busy or relocation already exists.");
+        var source=await db.StorageLocations.AsNoTracking().SingleAsync(x=>x.Code==row.StorageLocationCode,ct);
+        var destination=await db.StorageLocations.AsNoTracking().SingleOrDefaultAsync(x=>x.Code==input.DestinationCode,ct);
+        if(destination is null || !destination.Enabled) return Results.Conflict();
+        if(input.Purpose=="Archive")
+        {
+            var days=await db.RetentionPolicies.Where(x=>x.TenantId==tenant).Select(x=>(int?)x.ArchiveCandidateDays).SingleOrDefaultAsync(ct)??365;
+            if(source.IsArchive || !destination.IsArchive || row.CreatedUtc>DateTimeOffset.UtcNow.AddDays(-days) ||
+                !await library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==row.ContentId && x.Status=="Archived",ct) ||
+                await library.PlaybackSessions.AnyAsync(x=>x.TenantId==tenant && x.AssetId==asset && x.EndedUtc==null && x.ExpiresUtc>DateTimeOffset.UtcNow,ct))
+                return Results.Conflict("Asset is not eligible for archive.");
+        }
+        else if(input.Purpose=="Restore" ? !source.IsArchive || destination.IsArchive : source.IsArchive || destination.IsArchive)
+            return Results.Conflict("Invalid storage class transition.");
         if(!await quota.CanReserveAsync(db,tenant,row.SizeBytes,limit,ct) ||
             !await StorageAdmission.FitsAsync(db,input.DestinationCode,row.SizeBytes,ct)) return Results.Conflict("Insufficient capacity.");
         var move=new MediaRelocation { TenantId=tenant,AssetId=asset,SourceCode=row.StorageLocationCode,
             DestinationCode=input.DestinationCode,Sha256=row.Sha256!,SizeBytes=row.SizeBytes,
-            CreatedBy=actor,CreatedUtc=DateTimeOffset.UtcNow,AutoCopy=input.AutoCopy };
+            CreatedBy=actor,CreatedUtc=DateTimeOffset.UtcNow,AutoCopy=input.AutoCopy,Purpose=input.Purpose };
         db.Relocations.Add(move); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return Results.Accepted(value:move);
     }
@@ -128,7 +142,7 @@ public static class MediaRelocationEndpoints
         return Results.Accepted(value:row);
     }
     private static async Task<IResult> Promote(Guid tenant,Guid id,ChangeRequest input,MediaAssetDbContext db,
-        MediaStorageRouter router,TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
+        MediaStorageRouter router,LibraryDbContext library,TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
     {
         if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
         if(!config.GetValue<bool>("MediaMaintenance:RelocationEnabled")) return Results.StatusCode(503);
@@ -150,6 +164,9 @@ public static class MediaRelocationEndpoints
             !current.RowVersion.SequenceEqual(input.RowVersion) ||
             await db.Replicas.AnyAsync(x=>x.TenantId==tenant && x.AssetId==row.Id && x.Status!="Verified",ct) ||
             !await db.StorageLocations.AnyAsync(x=>x.Code==move.DestinationCode && x.Enabled,ct)) return Results.Conflict();
+        if(move.Purpose=="Archive" && (!await library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==row.ContentId && x.Status=="Archived",ct) ||
+            await library.PlaybackSessions.AnyAsync(x=>x.TenantId==tenant && x.AssetId==row.Id && x.EndedUtc==null && x.ExpiresUtc>DateTimeOffset.UtcNow,ct)))
+            return Results.Conflict("Archive eligibility changed.");
         row.StorageLocationCode=move.DestinationCode;
         current.Status="Promoted"; current.PromotedUtc=DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);

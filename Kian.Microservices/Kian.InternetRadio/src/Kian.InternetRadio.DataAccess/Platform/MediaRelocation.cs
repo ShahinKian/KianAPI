@@ -10,6 +10,7 @@ public sealed class MediaRelocation
     public string Sha256 { get; set; } = "";
     public long SizeBytes { get; set; }
     public string Status { get; set; } = "PendingVerification";
+    public string Purpose { get; set; } = "Move";
     public bool AutoCopy { get; set; }
     public int CopyAttempts { get; set; }
     public Guid? CopyLeaseId { get; set; }

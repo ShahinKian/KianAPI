@@ -30,10 +30,10 @@ public static class StorageAdmission
         if(code is not null || !automatic)
         {
             code??="primary";
-            return router.Contains(code) && await FitsAsync(db,code,bytes,ct)?code:null;
+            return router.Contains(code) && await db.StorageLocations.AnyAsync(x=>x.Code==code && !x.IsArchive,ct) && await FitsAsync(db,code,bytes,ct)?code:null;
         }
         // Only explicitly bounded, enabled destinations participate in automatic placement.
-        var candidates=await db.StorageLocations.AsNoTracking().Where(x=>x.Enabled && x.CapacityBytes>0).ToListAsync(ct);
+        var candidates=await db.StorageLocations.AsNoTracking().Where(x=>x.Enabled && !x.IsArchive && x.CapacityBytes>0).ToListAsync(ct);
         var originals=await db.Assets.Where(x=>x.Status!="Deleted").GroupBy(x=>x.StorageLocationCode)
             .Select(g=>new { Code=g.Key,Bytes=g.Sum(x=>x.SizeBytes) }).ToListAsync(ct);
         var reservations=await db.Assets.GroupBy(x=>x.StorageLocationCode)

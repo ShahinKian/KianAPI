@@ -16,7 +16,7 @@ public static class MediaStorageLocationEndpoints
         g.MapPut("/locations/{code}",SaveLocation);
         g.MapPut("/tenants/{tenant:guid}/placement",Place);
     }
-    public sealed record LocationRequest(string Name,bool Enabled,long CapacityBytes,byte[]? RowVersion);
+    public sealed record LocationRequest(string Name,bool Enabled,long CapacityBytes,byte[]? RowVersion,bool IsArchive=false);
     private static async Task<IResult> SaveLocation(string code,LocationRequest input,MediaAssetDbContext db,MediaStorageRouter router,CancellationToken ct)
     {
         if(!router.Contains(code) || string.IsNullOrWhiteSpace(input.Name) || input.Name.Length>100 || input.CapacityBytes<0)
@@ -26,6 +26,13 @@ public static class MediaStorageLocationEndpoints
         if(row is null ? input.RowVersion is not null : input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion))
             return Results.Conflict();
         if(row is null) { row=new MediaStorageLocation { Code=code }; db.StorageLocations.Add(row); }
+        if(input.IsArchive && code=="primary") return Results.BadRequest("Primary cannot be an archive location.");
+        if(input.IsArchive && await db.StoragePlacements.AnyAsync(x=>x.LocationCode==code,ct)) return Results.Conflict("Location has tenant upload placements.");
+        if(row.IsArchive!=input.IsArchive && (await db.Assets.AnyAsync(x=>x.StorageLocationCode==code,ct) ||
+            await db.Variants.AnyAsync(x=>x.StorageLocationCode==code,ct) ||
+            await db.Relocations.AnyAsync(x=>x.Status!="Released" && (x.SourceCode==code || x.DestinationCode==code),ct)))
+            return Results.Conflict("Cannot change storage class while media or moves exist.");
+        row.IsArchive=input.IsArchive;
         row.Name=input.Name.Trim(); row.Enabled=input.Enabled; row.CapacityBytes=input.CapacityBytes;
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return Results.Ok(row);
@@ -37,7 +44,7 @@ public static class MediaStorageLocationEndpoints
         if(!await access.Companies(user).AnyAsync(x=>x.PublicId==tenant,ct)) return Results.NotFound();
         if(string.IsNullOrWhiteSpace(input.LocationCode) || !router.Contains(input.LocationCode)) return Results.BadRequest();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
-        if(!await db.StorageLocations.AnyAsync(x=>x.Code==input.LocationCode && x.Enabled,ct)) return Results.Conflict();
+        if(!await db.StorageLocations.AnyAsync(x=>x.Code==input.LocationCode && x.Enabled && !x.IsArchive,ct)) return Results.Conflict();
         var row=await db.StoragePlacements.SingleOrDefaultAsync(x=>x.TenantId==tenant,ct);
         if(row is null ? input.RowVersion is not null : input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion))
             return Results.Conflict();
@@ -55,7 +62,7 @@ public static class MediaStorageLocationEndpoints
             .Select(g=>new { Code=g.Key,Bytes=g.Sum(x=>x.SizeBytes) }).ToListAsync(ct);
         var copies=await db.Replicas.GroupBy(x=>x.DestinationCode)
             .Select(g=>new { Code=g.Key,Bytes=g.Sum(x=>x.SizeBytes) }).ToListAsync(ct);
-        return Results.Ok(locations.Select(x=>new { x.Code,x.Name,x.Enabled,x.CapacityBytes,
+        return Results.Ok(locations.Select(x=>new { x.Code,x.Name,x.Enabled,x.IsArchive,x.CapacityBytes,
             originalBytes=original.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0,
             reservedBytes=original.FirstOrDefault(a=>a.Code==x.Code)?.Reserved??0,
             replicaBytes=copies.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0,
