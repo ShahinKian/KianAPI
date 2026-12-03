@@ -17,6 +17,7 @@ public static class MediaVariantRelocationEndpoints
         g.MapGet("/",List);
         g.MapPost("/replicas/{replica:guid}",Reserve);
         g.MapPost("/{id:guid}/promote",Promote);
+        g.MapPost("/{id:guid}/retry-copy",RetryCopy);
         g.MapPost("/{id:guid}/confirm-source-absence",Confirm);
     }
     private static Task<bool> Allowed(TenantAccess access,ClaimsPrincipal user,Guid tenant,CancellationToken ct)=>
@@ -28,7 +29,7 @@ public static class MediaVariantRelocationEndpoints
         return Results.Ok(await db.VariantRelocations.AsNoTracking().Where(x=>x.TenantId==tenant)
             .OrderByDescending(x=>x.CreatedUtc).ThenBy(x=>x.Id).Skip((page-1)*size).Take(size).ToListAsync(ct));
     }
-    private static async Task<bool> Eligible(MediaAssetDbContext db,LibraryDbContext library,MediaVariant variant,CancellationToken ct)
+    internal static async Task<bool> Eligible(MediaAssetDbContext db,LibraryDbContext library,MediaVariant variant,CancellationToken ct)
     {
         var asset=await db.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==variant.TenantId && x.Id==variant.AssetId &&
             x.Status=="Ready" && !x.ReprocessRequested && x.ProcessingLeaseId==null,ct);
@@ -41,10 +42,10 @@ public static class MediaVariantRelocationEndpoints
             !await db.VariantReplicas.AnyAsync(x=>x.TenantId==variant.TenantId && x.VariantId==variant.Id && x.Status!="Verified",ct);
     }
     private static async Task<IResult> Reserve(Guid tenant,Guid replica,MediaAssetDbContext db,LibraryDbContext library,
-        MediaStorageRouter router,MediaStorageQuota quota,TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
+        MediaStorageRouter router,MediaStorageQuota quota,TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct,bool autoCopy=false)
     {
         if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
-        if(!config.GetValue<bool>("MediaMaintenance:HlsRelocationEnabled")) return Results.StatusCode(503);
+        if(!config.GetValue<bool>("MediaMaintenance:HlsRelocationEnabled") || (autoCopy && !config.GetValue<bool>("MediaMaintenance:HlsRelocationCopyEnabled"))) return Results.StatusCode(503);
         if(!long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor)) return Results.Forbid();
         var limit=await quota.LimitAsync(tenant,ct);
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
@@ -61,11 +62,25 @@ public static class MediaVariantRelocationEndpoints
             !await StorageAdmission.FitsAsync(db,copy.DestinationCode,row.SizeBytes,ct)) return Results.Conflict("Insufficient capacity.");
         var move=new MediaVariantRelocation{TenantId=tenant,AssetId=row.AssetId,VariantId=row.Id,ReplicaId=copy.Id,
             SourceCode=row.StorageLocationCode,DestinationCode=copy.DestinationCode,ObjectPrefix=row.ObjectPrefix,
-            SizeBytes=row.SizeBytes,CreatedBy=actor,CreatedUtc=DateTimeOffset.UtcNow};
+            SizeBytes=row.SizeBytes,CreatedBy=actor,CreatedUtc=DateTimeOffset.UtcNow,AutoCopy=autoCopy};
         db.VariantRelocations.Add(move); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return Results.Accepted(value:move);
     }
     public sealed record Request(byte[] RowVersion);
+    private static async Task<IResult> RetryCopy(Guid tenant,Guid id,Request input,MediaAssetDbContext db,
+        TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
+    {
+        if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        if(!config.GetValue<bool>("MediaMaintenance:HlsRelocationEnabled") ||
+            !config.GetValue<bool>("MediaMaintenance:HlsRelocationCopyEnabled")) return Results.StatusCode(503);
+        var move=await db.VariantRelocations.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
+        if(move is null) return Results.NotFound();
+        if(move.Status!="Pending" || !move.AutoCopy || move.CopyLeaseId!=null || move.DestinationVerifiedUtc!=null ||
+            move.CopyAttempts<3 || input.RowVersion is null || !move.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
+        move.CopyAttempts=0; move.CopyError=null;
+        try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { return Results.Conflict(); }
+        return Results.Accepted(value:move);
+    }
     private static async Task<IResult> Promote(Guid tenant,Guid id,Request input,MediaAssetDbContext db,LibraryDbContext library,
         MediaStorageRouter router,TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
     {
@@ -73,7 +88,7 @@ public static class MediaVariantRelocationEndpoints
         if(!config.GetValue<bool>("MediaMaintenance:HlsRelocationEnabled")) return Results.StatusCode(503);
         var move=await db.VariantRelocations.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
         if(move is null) return Results.NotFound();
-        if(move.Status!="Pending" || input.RowVersion is null || !move.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
+        if(move.Status!="Pending" || move.CopyLeaseId!=null || (move.AutoCopy && move.DestinationVerifiedUtc==null) || input.RowVersion is null || !move.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
         var copy=await db.VariantReplicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==move.ReplicaId &&
             x.VariantId==move.VariantId && x.AssetId==move.AssetId && x.Status=="Verified" && x.DestinationCode==move.DestinationCode,ct);
         if(copy is null) return Results.Conflict();
@@ -81,12 +96,12 @@ public static class MediaVariantRelocationEndpoints
         deadline.CancelAfter(TimeSpan.FromMinutes(10));
         var target=router.Resolve(move.DestinationCode);
         // Operator stages the canonical prefix from the verified replica in exclusive maintenance.
-        if(!await EqualPrefixes(target,HlsReplicaWorker.Prefix(copy),move.ObjectPrefix,move.SizeBytes,copy.ObjectCount,deadline.Token))
+        if(!move.AutoCopy && !await EqualPrefixes(target,HlsReplicaWorker.Prefix(copy),move.ObjectPrefix,move.SizeBytes,copy.ObjectCount,deadline.Token))
             return Results.Conflict("Canonical destination is incomplete or differs from verified copy.");
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var current=await db.VariantRelocations.SingleAsync(x=>x.TenantId==tenant && x.Id==id,ct);
         var row=await db.Variants.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==move.VariantId && x.AssetId==move.AssetId,ct);
-        if(row is null || current.Status!="Pending" || !current.RowVersion.SequenceEqual(input.RowVersion) ||
+        if(row is null || current.Status!="Pending" || current.CopyLeaseId!=null || (current.AutoCopy && current.DestinationVerifiedUtc==null) || !current.RowVersion.SequenceEqual(input.RowVersion) ||
             row.StorageLocationCode!=move.SourceCode || row.ObjectPrefix!=move.ObjectPrefix || row.SizeBytes!=move.SizeBytes ||
             !await Eligible(db,library,row,ct) || !await db.StorageLocations.AnyAsync(x=>x.Code==move.DestinationCode && x.Enabled,ct) ||
             !await db.VariantReplicas.AnyAsync(x=>x.TenantId==tenant && x.Id==copy.Id && x.Status=="Verified" && x.RowVersion==copy.RowVersion,ct))
@@ -94,7 +109,7 @@ public static class MediaVariantRelocationEndpoints
         row.StorageLocationCode=move.DestinationCode; current.Status="Promoted"; current.PromotedUtc=DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); return Results.Ok(current);
     }
-    private static async Task<Dictionary<string,long>?> Inventory(MediaStorageTarget target,string prefix,long expected,int count,CancellationToken ct)
+    internal static async Task<Dictionary<string,long>?> Inventory(MediaStorageTarget target,string prefix,long expected,int count,CancellationToken ct)
     {
         var result=new Dictionary<string,long>(StringComparer.Ordinal); long sum=0;
         var request=new ListObjectsV2Request{BucketName=target.Options.Bucket,Prefix=prefix,MaxKeys=1000};
@@ -115,7 +130,7 @@ public static class MediaVariantRelocationEndpoints
             request.ContinuationToken=page.NextContinuationToken;
         }
     }
-    private static async Task<bool> EqualPrefixes(MediaStorageTarget target,string a,string b,long size,int count,CancellationToken ct)
+    internal static async Task<bool> EqualPrefixes(MediaStorageTarget target,string a,string b,long size,int count,CancellationToken ct)
     {
         if(a==b || count<=0) return false;
         var first=await Inventory(target,a,size,count,ct); var second=await Inventory(target,b,size,count,ct);

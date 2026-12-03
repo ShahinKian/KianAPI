@@ -27,6 +27,8 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
         model.Entity<MediaVariantRelocation>(e =>
         {
             e.ToTable("MediaVariantRelocation"); e.HasKey(x=>x.Id);
+            e.Property(x=>x.CopyError).HasMaxLength(100);
+            e.HasIndex(x=>new { x.AutoCopy,x.Status,x.CopyLeaseUntilUtc });
             e.Property(x=>x.SourceCode).HasMaxLength(40);
             e.Property(x=>x.DestinationCode).HasMaxLength(40);
             e.Property(x=>x.ObjectPrefix).HasMaxLength(500);
