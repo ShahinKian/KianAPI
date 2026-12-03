@@ -15,6 +15,7 @@ public static class MediaColdTransitionEndpoints
         g.MapGet("/",List);
         g.MapPost("/{kind}/{replica:guid}",Queue);
         g.MapPost("/{id:guid}/retry",Retry);
+        g.MapPost("/{id:guid}/recheck",Recheck);
     }
     private static Task<bool> Allowed(TenantAccess access,ClaimsPrincipal user,Guid tenant,CancellationToken ct)=>
         access.Companies(user).AnyAsync(x=>x.PublicId==tenant,ct);
@@ -42,6 +43,19 @@ public static class MediaColdTransitionEndpoints
             LocationCode=source.LocationCode,StorageClass=input.StorageClass,ObjectCount=source.ObjectCount,CreatedUtc=DateTimeOffset.UtcNow,CreatedBy=actor};
         db.ColdTransitions.Add(job); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return Results.Accepted(value:job);
+    }
+    private static async Task<IResult> Recheck(Guid tenant,Guid id,RetryRequest input,MediaAssetDbContext db,TenantAccess access,
+        ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
+    {
+        if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        if(!config.GetValue<bool>("MediaMaintenance:ColdTransitionObservationEnabled")) return Results.StatusCode(503);
+        var row=await db.ColdTransitions.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
+        if(row is null) return Results.NotFound();
+        if(row.Status!="Tagged" || row.LeaseId!=null || input.RowVersion is null ||
+            !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
+        row.NextObservationUtc=DateTimeOffset.UtcNow;
+        try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { return Results.Conflict(); }
+        return Results.Accepted(value:row);
     }
     public sealed record RetryRequest(byte[] RowVersion);
     private static async Task<IResult> Retry(Guid tenant,Guid id,RetryRequest input,MediaAssetDbContext db,TenantAccess access,

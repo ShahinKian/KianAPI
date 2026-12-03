@@ -10,6 +10,12 @@ public sealed class MediaColdTransition
     public string LocationCode { get; set; } = "";
     public string StorageClass { get; set; } = "";
     public string Status { get; set; } = "Queued";
+    public int ColdObjects { get; set; }
+    public string ObservationStatus { get; set; } = "Pending";
+    public DateTimeOffset? LastObservedUtc { get; set; }
+    public DateTimeOffset? ColdConfirmedUtc { get; set; }
+    public DateTimeOffset? NextObservationUtc { get; set; }
+    public string? ObservationError { get; set; }
     public int TaggedObjects { get; set; }
     public int ObjectCount { get; set; }
     public int Attempts { get; set; }

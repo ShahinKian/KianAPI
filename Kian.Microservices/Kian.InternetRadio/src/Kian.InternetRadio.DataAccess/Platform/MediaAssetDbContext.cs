@@ -30,6 +30,9 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
         model.Entity<MediaColdTransition>(e =>
         {
             e.ToTable("MediaColdTransition"); e.HasKey(x=>x.Id);
+            e.Property(x=>x.ObservationStatus).HasMaxLength(20);
+            e.Property(x=>x.ObservationError).HasMaxLength(100);
+            e.HasIndex(x=>new { x.Status,x.NextObservationUtc });
             e.Property(x=>x.Kind).HasMaxLength(20);
             e.Property(x=>x.LocationCode).HasMaxLength(40);
             e.Property(x=>x.StorageClass).HasMaxLength(20);
