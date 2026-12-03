@@ -1,0 +1,11 @@
+# Caption and watermark checkpoint
+
+Apply media scripts 009_external_captions.sql and 010_watermark.sql in order before deploying either API or worker.
+
+External captions: PUT /api/v1/tenants/{tenant}/media-assets/{asset}/captions/{language}, JSON label, format (srt/vtt), text, rowVersion (null for create). Max eight languages, 1 MiB UTF-8 normalized text, 10,000 cues, plain text only. Cue end must fit actual media duration. VTT styling/positioning, metadata blocks, external subtitle deletion and integration into the HLS master manifest are not yet supported. GET captions and GET captions/{id} require editor permission or an authorized active playback session. Frontend fetches VTT with bearer authentication and can attach it to the player. Caption bytes are counted as logical storage usage, despite being in SQL rather than S3.
+
+Watermark: GET/PUT /api/v1/tenants/{tenant}/media-watermark, owner/admin only. JSON enabled, text, position (TopLeft/TopRight/BottomLeft/BottomRight), opacityPercent (15..100), rowVersion. FFmpeg needs drawtext, fontconfig and a font with the intended glyphs. Persian shaping and rendering need real tests on deployed FFmpeg. Text is written to a temporary file with expansion disabled. Video HLS receives the same watermark across all renditions. Original delivery is denied under enabled policy; HLS requires matching watermark revision. Old signed URLs remain valid until expiry. Other legacy or external delivery paths are not covered. Enable for existing catalogs only after a reprocessing mechanism is available; changing policy can interrupt playback. Logo overlay, per-viewer forensic watermark and DRM remain outstanding.
+
+With MediaWorker:MultipleAudioEnabled, audio-only media with multiple embedded audio streams now generates a master playlist and alternate AAC renditions. Single audio retains media playlist behavior. Test HLS player compatibility, stream alignment and language switching. Existing variants are not automatically regenerated. No real media encoding, SQL migration or deployment performed in this change.
+
+Next: versioned reprocessing, watermark logo, safe storage lifecycle and multi-storage routing, DRM provider integration, integration and load tests. AI remains last.

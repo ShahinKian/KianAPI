@@ -74,9 +74,29 @@ public sealed class HlsTranscoder(IAmazonS3 storage, PrivateMediaOptions options
                 await File.WriteAllTextAsync(masterFile,master.ToString(),ct);
                 await UploadFileAsync(masterFile,variant.ManifestName,variant,uploaded,ct,byteBudget);
             }
+            else if (separateAudio)
+            {
+                var master = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n");
+                for(var i=0;i<audioTracks.Length;i++)
+                {
+                    var track=audioTracks[i];
+                    var folder="a"+Number(i);
+                    var output=Path.Combine(dir,folder);
+                    Directory.CreateDirectory(output);
+                    await EncodeAsync(input,output,null,ct,track.Index);
+                    await UploadPlaylistAsync(output,folder+"/",variant,uploaded,ct,byteBudget);
+                    Directory.Delete(output,true);
+                    master.Append($"#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"Audio {i+1} ({track.Language})\",LANGUAGE=\"{track.Language}\",DEFAULT={(i==0?"YES":"NO")},AUTOSELECT=YES,URI=\"{folder}/index.m3u8\"\n");
+                }
+                master.Append("#EXT-X-STREAM-INF:BANDWIDTH=160000,CODECS=\"mp4a.40.2\",AUDIO=\"audio\"\na0/index.m3u8\n");
+                variant.ManifestName="master.m3u8";
+                var masterFile=Path.Combine(dir,variant.ManifestName);
+                await File.WriteAllTextAsync(masterFile,master.ToString(),ct);
+                await UploadFileAsync(masterFile,variant.ManifestName,variant,uploaded,ct,byteBudget);
+            }
             else
             {
-                await EncodeAsync(input,dir,null,ct);
+                await EncodeAsync(input,dir,null,ct,audioTracks.FirstOrDefault()?.Index);
                 await UploadPlaylistAsync(dir,"",variant,uploaded,ct,byteBudget);
             }
             return variant;
