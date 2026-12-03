@@ -26,6 +26,10 @@ public sealed class DrmPackage
     public bool PlayReady { get; set; }
     public bool FairPlay { get; set; }
     public string Status { get; set; }="Pending";
+    public string? SourceSha256 { get; set; }
+    public string? PackageSha256 { get; set; }
+    public DateTimeOffset? VerifiedUtc { get; set; }
+    public long? VerifiedBy { get; set; }
     public DateTimeOffset CreatedUtc { get; set; }
     public long CreatedBy { get; set; }
     public byte[] RowVersion { get; set; }=[];

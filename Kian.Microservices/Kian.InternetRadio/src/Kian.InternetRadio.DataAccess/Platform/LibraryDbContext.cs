@@ -36,6 +36,8 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
         model.Entity<DrmPackage>(e=>
         {
             e.ToTable("DrmPackage"); e.HasKey(x=>x.Id);
+            e.Property(x=>x.SourceSha256).HasMaxLength(64).IsUnicode(false);
+            e.Property(x=>x.PackageSha256).HasMaxLength(64).IsUnicode(false);
             e.Property(x=>x.ProviderCode).HasMaxLength(40).IsUnicode(false);
             e.Property(x=>x.ProviderPackageRef).HasMaxLength(200);
             e.Property(x=>x.Scheme).HasMaxLength(10).IsUnicode(false);

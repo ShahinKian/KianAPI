@@ -15,6 +15,7 @@ public static class DrmProtectionEndpoints
         g.MapPut("/policy",Save).RequireAuthorization("PlatformAdmin");
         g.MapGet("/packages",List);
         g.MapPost("/packages",Register).RequireAuthorization("PlatformAdmin");
+        g.MapPost("/packages/{package:guid}/verify",Verify).RequireAuthorization("PlatformAdmin");
         g.MapPost("/packages/{package:guid}/revoke",Revoke).RequireAuthorization("PlatformAdmin");
     }
     private static Task<bool> Allowed(TenantAccess access,ClaimsPrincipal user,Guid tenant,CancellationToken ct)=>
@@ -77,6 +78,36 @@ public static class DrmProtectionEndpoints
             FairPlay=input.FairPlay,CreatedBy=actor,CreatedUtc=DateTimeOffset.UtcNow};
         db.DrmPackages.Add(row); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return Results.Created($"/api/v1/tenants/{tenant:D}/drm/packages/{row.Id:D}",row);
+    }
+    private static bool ValidHash(string? hash)=>hash is {Length:64} && hash.All(char.IsAsciiHexDigit);
+    private static async Task<IResult> Verify(Guid tenant,Guid package,RevokeRequest input,LibraryDbContext db,TenantAccess access,
+        ClaimsPrincipal user,HttpContext http,IDrmLicenseProvider provider,CancellationToken ct)
+    {
+        if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        var actor=Actor(user);
+        if(actor<=0) return Results.Unauthorized();
+        var row=await db.DrmPackages.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==package,ct);
+        if(row is null) return Results.NotFound();
+        if(row.Status!="Pending" || input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
+        var media=http.RequestServices.GetService<MediaAssetDbContext>();
+        if(media is null) return Results.StatusCode(503);
+        var source=await media.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==row.AssetId &&
+            x.ContentId==row.ContentId && x.Status=="Ready",ct);
+        if(source is null || !ValidHash(source.Sha256)) return Results.Conflict("Verified source digest required.");
+        DrmPackageAttestation attestation;
+        try { attestation=await provider.VerifyAsync(row,source.Sha256!,ct); }
+        catch(Exception) when(!ct.IsCancellationRequested) { return Results.StatusCode(502); }
+        if(!attestation.Encrypted || attestation.TenantId!=tenant || attestation.AssetId!=row.AssetId ||
+            attestation.PackageRef!=row.ProviderPackageRef || attestation.Scheme!=row.Scheme ||
+            attestation.Widevine!=row.Widevine || attestation.PlayReady!=row.PlayReady || attestation.FairPlay!=row.FairPlay ||
+            !string.Equals(attestation.SourceSha256,source.Sha256,StringComparison.OrdinalIgnoreCase) || !ValidHash(attestation.PackageSha256))
+            return Results.Conflict("Provider attestation mismatch.");
+        if(!await media.Assets.AnyAsync(x=>x.TenantId==tenant && x.Id==row.AssetId && x.ContentId==row.ContentId &&
+            x.Status=="Ready" && x.Sha256==source.Sha256,ct)) return Results.Conflict("Source changed.");
+        row.SourceSha256=source.Sha256!.ToUpperInvariant(); row.PackageSha256=attestation.PackageSha256.ToUpperInvariant();
+        row.VerifiedUtc=DateTimeOffset.UtcNow; row.VerifiedBy=actor; row.Status="Verified";
+        try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { return Results.Conflict(); }
+        return Results.Ok(row);
     }
     public sealed record RevokeRequest(byte[] RowVersion);
     private static async Task<IResult> Revoke(Guid tenant,Guid package,RevokeRequest input,LibraryDbContext db,TenantAccess access,
