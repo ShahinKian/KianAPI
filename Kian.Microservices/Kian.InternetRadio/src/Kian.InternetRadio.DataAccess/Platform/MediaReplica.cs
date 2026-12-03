@@ -10,6 +10,8 @@ public sealed class MediaReplica
     public string Sha256 { get; set; } = "";
     public long SizeBytes { get; set; }
     public string Status { get; set; } = "Queued";
+    public string? MultipartUploadId { get; set; }
+    public int CompletedParts { get; set; }
     public int Attempts { get; set; }
     public Guid? LeaseId { get; set; }
     public DateTimeOffset? LeaseUntilUtc { get; set; }

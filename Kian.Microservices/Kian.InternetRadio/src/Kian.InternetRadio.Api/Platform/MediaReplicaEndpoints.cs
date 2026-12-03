@@ -8,8 +8,8 @@ namespace Kian.InternetRadio.Api.Platform;
 
 public static class MediaReplicaEndpoints
 {
-    // Bounded first implementation uses a local verified temporary file and single PUT.
-    public const long MaxCopyBytes=4L*1024*1024*1024;
+    // Match the maximum original upload size.
+    public const long MaxCopyBytes=20L*1024*1024*1024;
     public static void Map(WebApplication app)
     {
         var g=app.MapGroup("/api/v1/tenants/{tenant:guid}/media-replicas")

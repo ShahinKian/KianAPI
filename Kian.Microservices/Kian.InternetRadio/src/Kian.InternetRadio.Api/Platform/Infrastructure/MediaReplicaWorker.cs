@@ -50,7 +50,7 @@ public sealed class MediaReplicaWorker(IServiceScopeFactory scopes,MediaStorageR
             await db.Replicas.Where(x=>x.Id==row.Id && x.LeaseId==lease && x.Status=="Copying" && x.LeaseUntilUtc>finished)
                 .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,"Verified").SetProperty(x=>x.VerifiedUtc,(DateTimeOffset?)finished)
                     .SetProperty(x=>x.LeaseId,(Guid?)null).SetProperty(x=>x.LeaseUntilUtc,(DateTimeOffset?)null)
-                    .SetProperty(x=>x.Error,(string?)null),ct);
+                    .SetProperty(x=>x.Error,(string?)null).SetProperty(x=>x.MultipartUploadId,(string?)null),ct);
         }
         catch(Exception ex) when(!ct.IsCancellationRequested)
         {
@@ -95,8 +95,7 @@ public sealed class MediaReplicaWorker(IServiceScopeFactory scopes,MediaStorageR
                 if(stream.Length!=row.SizeBytes || !string.Equals(Convert.ToHexString(await SHA256.HashDataAsync(stream,ct)),row.Sha256,StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("Source checksum mismatch.");
                 stream.Position=0;
-                await destination.Client.PutObjectAsync(new PutObjectRequest{BucketName=destination.Options.Bucket,Key=replicaKey,
-                    InputStream=stream,ContentType=asset.ContentType},ct);
+                await ReplicaMultipartTransfer.UploadAsync(db,row,destination,replicaKey,asset.ContentType,stream,ct);
             }
             if(!await VerifyAsync(destination,replicaKey,row,ct)) throw new InvalidDataException("Destination verification failed.");
         }

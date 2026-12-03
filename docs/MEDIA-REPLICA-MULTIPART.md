@@ -1,0 +1,5 @@
+# Multipart original replication
+
+Apply 018_replica_multipart.sql after 017. Maximum original size is 20 GiB; parts are 32 MiB (up to 640). The SQL replica job stores the destination upload ID and progress. Retry redownloads and validates the source, then lists destination parts. A part is reused only when its ETag matches the MD5 of the corresponding verified source bytes; other ETags cause retransmission. MD5 here is only a part reuse hint, never the security/integrity criterion. The completed object is read back and checked against the original SHA256.
+
+The source is still staged on local disk and downloaded again after a crash. This is destination-side resume, not end-to-end range resume. The existing four-hour job deadline and five-hour lease remain. Incomplete uploads may survive a crash before the upload ID is saved; configure a destination bucket abort-incomplete-multipart lifecycle longer than the intended retry window. Failed jobs retain their reservation. Old workers must be drained before enabling the new implementation. No production copy or migration executed.
