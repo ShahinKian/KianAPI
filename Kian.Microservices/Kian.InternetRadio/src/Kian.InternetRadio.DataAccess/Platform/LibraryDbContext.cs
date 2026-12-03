@@ -4,6 +4,9 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 
 public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options) : DbContext(options)
 {
+    public DbSet<DrmProtectionPolicy> DrmProtectionPolicies => Set<DrmProtectionPolicy>();
+    public DbSet<DrmPackage> DrmPackages => Set<DrmPackage>();
+    public DbSet<DrmPolicyAudit> DrmPolicyAudits => Set<DrmPolicyAudit>();
     public DbSet<HlsKeyVersion> HlsKeyVersions => Set<HlsKeyVersion>();
     public DbSet<HlsKeyLifecycleAudit> HlsKeyLifecycleAudits => Set<HlsKeyLifecycleAudit>();
     public DbSet<ContentRights> Rights => Set<ContentRights>();
@@ -25,6 +28,29 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
     protected override void OnModelCreating(ModelBuilder model)
     {
         ContentMetadataConfiguration.Configure(model);
+        model.Entity<DrmProtectionPolicy>(e=>
+        {
+            e.ToTable("DrmProtectionPolicy"); e.HasKey(x=>x.TenantId);
+            e.Property(x=>x.RowVersion).IsRowVersion();
+        });
+        model.Entity<DrmPackage>(e=>
+        {
+            e.ToTable("DrmPackage"); e.HasKey(x=>x.Id);
+            e.Property(x=>x.ProviderCode).HasMaxLength(40).IsUnicode(false);
+            e.Property(x=>x.ProviderPackageRef).HasMaxLength(200);
+            e.Property(x=>x.Scheme).HasMaxLength(10).IsUnicode(false);
+            e.Property(x=>x.Status).HasMaxLength(20);
+            e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasIndex(x=>new {x.TenantId,x.AssetId,x.Status});
+            e.HasIndex(x=>new {x.TenantId,x.ProviderCode,x.ProviderPackageRef}).IsUnique();
+            e.HasOne<LibraryContent>().WithMany().HasForeignKey(x=>new {x.TenantId,x.ContentId})
+                .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
+        });
+        model.Entity<DrmPolicyAudit>(e=>
+        {
+            e.ToTable("DrmPolicyAudit"); e.HasKey(x=>x.Id);
+            e.HasIndex(x=>new {x.TenantId,x.CreatedUtc});
+        });
         model.Entity<HlsKeyVersion>(e =>
         {
             e.ToTable("HlsKeyVersion"); e.HasKey(x=>x.Version);

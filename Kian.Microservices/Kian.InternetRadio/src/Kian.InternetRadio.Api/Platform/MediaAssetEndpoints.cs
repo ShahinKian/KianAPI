@@ -65,6 +65,7 @@ public static class MediaAssetEndpoints
             x.TenantId == tenant && x.UserId == uid && x.ContentId == row.ContentId && x.AssetId == asset && x.EndedUtc == null &&
             x.ExpiresUtc > DateTimeOffset.UtcNow, ct);
         if (session is null) return Results.NotFound();
+        if(await DrmProtection.IsRequiredAsync(library,tenant,ct)) return Results.StatusCode(410);
         if(session.HlsKeyVersion!=null || session.EmbeddedWatermarkRequired || HlsSessionEncryption.Enabled(configuration)) return Results.Conflict("Original delivery disabled by HLS protection.");
         if(session.MediaKind=="Video" && await library.PlaybackWatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled,ct))
             return Results.Conflict("Original download blocked by playback watermark policy.");

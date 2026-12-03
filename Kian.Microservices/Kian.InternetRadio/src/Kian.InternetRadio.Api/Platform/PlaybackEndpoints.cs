@@ -47,6 +47,7 @@ public static class PlaybackEndpoints
         var variant=await media.Variants.AsNoTracking().SingleOrDefaultAsync(v=>v.TenantId==tenant && v.AssetId==selected.Id && v.Format=="HLS" && v.IsActive,ct);
         if(variant is null) return Results.Conflict("No active HLS variant.");
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+        if(await DrmProtection.IsRequiredAsync(db,tenant,ct)) return Results.Conflict("DRM delivery is not available yet.");
         if (await db.PlaybackSessions.CountAsync(x => x.TenantId == tenant && x.UserId == uid && x.EndedUtc == null && x.ExpiresUtc > now, ct) >= 3)
             return Results.Conflict("Concurrent session limit reached.");
         var row = new PlaybackSession { TenantId = tenant, CenterId = center, ContentId = content, UserId = uid,
@@ -79,6 +80,7 @@ public static class PlaybackEndpoints
         if (uid <= 0 || row is null || !await access.Centers(user, tenant).AnyAsync(x => x.PublicId == row.CenterId, ct) ||
             !await Published(db, tenant, row.CenterId, row.ContentId, now, ct) ||
             !await db.Contents.AnyAsync(x => x.TenantId == tenant && x.Id == row.ContentId && x.Status == "Published", ct)) return Results.NotFound();
+        if(await DrmProtection.IsRequiredAsync(db,tenant,ct)) return Results.StatusCode(410);
         if(!await PlaybackWatermark.IsCurrentAsync(db,row,ct)) return Results.Conflict("Restart playback for current protection policy.");
         if(row.HlsKeyVersion is not null && !await HlsKeyLifecycle.CanDeliverAsync(db,row.HlsKeyVersion,configuration,ct)) return Results.StatusCode(410);
         // This is a conservative continuous-play clock, not a proof of viewing.

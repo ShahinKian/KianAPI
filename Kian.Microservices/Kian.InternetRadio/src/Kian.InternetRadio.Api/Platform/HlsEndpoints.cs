@@ -34,6 +34,7 @@ public static partial class HlsEndpoints
             x.TenantId == tenant && x.UserId == uid && x.ContentId == row.ContentId && x.AssetId == asset && x.EndedUtc == null &&
             x.ExpiresUtc > DateTimeOffset.UtcNow, ct);
         if (session is null) return Results.NotFound();
+        if(await DrmProtection.IsRequiredAsync(library,tenant,ct)) return Results.StatusCode(410);
         if(!await PlaybackWatermark.IsCurrentAsync(library,session,ct)) return Results.Conflict("Restart playback for current protection policy.");
         var centers = await access.Centers(user, tenant).Select(x => x.PublicId).ToListAsync(ct);
         if (!centers.Contains(session.CenterId)) return Results.NotFound();
@@ -191,7 +192,7 @@ public static partial class HlsEndpoints
     private static async Task<bool> StillAuthorized(LibraryDbContext db,PlaybackSession session,IConfiguration config,CancellationToken ct)
     {
         var now=DateTimeOffset.UtcNow;
-        return await db.PlaybackSessions.AnyAsync(x=>x.Id==session.Id && x.TenantId==session.TenantId &&
+        return !await DrmProtection.IsRequiredAsync(db,session.TenantId,ct) && await db.PlaybackSessions.AnyAsync(x=>x.Id==session.Id && x.TenantId==session.TenantId &&
             x.UserId==session.UserId && x.EndedUtc==null && x.ExpiresUtc>now,ct) &&
             (session.HlsKeyVersion is null || await HlsKeyLifecycle.CanDeliverAsync(db,session.HlsKeyVersion,config,ct)) &&
             await PlaybackWatermark.IsCurrentAsync(db,session,ct) &&
