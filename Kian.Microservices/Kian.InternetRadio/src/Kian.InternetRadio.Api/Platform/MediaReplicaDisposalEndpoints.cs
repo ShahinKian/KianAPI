@@ -69,6 +69,7 @@ public static partial class MediaReplicaDisposalEndpoints
                 x.EndedUtc==null && x.ExpiresUtc>DateTimeOffset.UtcNow,ct)) return false;
         if(hold.Kind=="Original")
         {
+            if(await db.ColdRestores.AnyAsync(x=>x.TenantId==hold.TenantId && x.ReplicaId==hold.ReplicaId && (x.Status=="Queued" || x.Status=="Restoring" || (x.Status=="Available" && x.AvailableUntilUtc>DateTimeOffset.UtcNow)),ct)) return false;
             var copy=await db.Replicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==hold.TenantId && x.AssetId==hold.AssetId && x.Id==hold.ReplicaId,ct);
             return copy is not null && copy.LeaseId==null && copy.Status is ("Verified" or "Failed") &&
                 copy.DestinationCode==hold.LocationCode && copy.SizeBytes==hold.SizeBytes &&
