@@ -18,6 +18,8 @@ public static class MediaVariantRelocationEndpoints
         g.MapPost("/replicas/{replica:guid}",Reserve);
         g.MapPost("/{id:guid}/promote",Promote);
         g.MapPost("/{id:guid}/retry-copy",RetryCopy);
+        g.MapPost("/{id:guid}/cancel",Cancel);
+        g.MapPost("/{id:guid}/confirm-cancelled",ConfirmCancelled);
         g.MapPost("/{id:guid}/confirm-source-absence",Confirm);
     }
     private static Task<bool> Allowed(TenantAccess access,ClaimsPrincipal user,Guid tenant,CancellationToken ct)=>
@@ -67,6 +69,44 @@ public static class MediaVariantRelocationEndpoints
         return Results.Accepted(value:move);
     }
     public sealed record Request(byte[] RowVersion);
+    private static async Task<IResult> Cancel(Guid tenant,Guid id,Request input,MediaAssetDbContext db,
+        TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
+    {
+        if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        if(!config.GetValue<bool>("MediaMaintenance:HlsRelocationEnabled")) return Results.StatusCode(503);
+        if(!long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor)) return Results.Forbid();
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+        var move=await db.VariantRelocations.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
+        if(move is null) return Results.NotFound();
+        if(move.Status!="Pending" || move.CopyLeaseId!=null || input.RowVersion is null ||
+            !move.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict("Copy must stop before cancellation.");
+        move.Status="CancelHeld"; move.CancelledUtc=DateTimeOffset.UtcNow; move.CancelledBy=actor;
+        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); return Results.Ok(move);
+    }
+    private static async Task<IResult> ConfirmCancelled(Guid tenant,Guid id,Request input,MediaAssetDbContext db,
+        MediaStorageRouter router,TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
+    {
+        if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        if(!config.GetValue<bool>("MediaMaintenance:HlsRelocationEnabled") ||
+            !config.GetValue<bool>("MediaMaintenance:ReconciliationEnabled")) return Results.StatusCode(503);
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+        var move=await db.VariantRelocations.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
+        if(move is null) return Results.NotFound();
+        if(move.Status!="CancelHeld" || move.CopyLeaseId!=null || move.CancelledUtc is null ||
+            move.CancelledUtc>DateTimeOffset.UtcNow.AddDays(-7) || input.RowVersion is null ||
+            !move.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
+        if(move.SourceCode==move.DestinationCode || move.ObjectPrefix!=$"tenants/{tenant:D}/assets/{move.AssetId:D}/hls/{move.VariantId:D}/" ||
+            !await db.Variants.AnyAsync(x=>x.TenantId==tenant && x.Id==move.VariantId && x.AssetId==move.AssetId &&
+                x.StorageLocationCode==move.SourceCode && x.ObjectPrefix==move.ObjectPrefix && x.SizeBytes==move.SizeBytes,ct))
+            return Results.Conflict("Canonical source changed.");
+        var target=router.Resolve(move.DestinationCode);
+        if(!await StorageDeletionGuard.IsSafeAsync(target,move.ObjectPrefix,ct)) return Results.Conflict("Unsafe destination storage state.");
+        var objects=await target.Client.ListObjectsV2Async(new ListObjectsV2Request
+            { BucketName=target.Options.Bucket,Prefix=move.ObjectPrefix,MaxKeys=1 },ct);
+        if(objects.IsTruncated==true || (objects.S3Objects?.Count??0)>0) return Results.Conflict("Staged objects remain.");
+        move.Status="Released"; move.ReleasedUtc=DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); return Results.NoContent();
+    }
     private static async Task<IResult> RetryCopy(Guid tenant,Guid id,Request input,MediaAssetDbContext db,
         TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
     {

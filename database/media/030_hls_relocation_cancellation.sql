@@ -1,0 +1,10 @@
+SET XACT_ABORT ON;
+BEGIN TRANSACTION;
+DECLARE @name sysname;
+SELECT @name=name FROM sys.check_constraints WHERE parent_object_id=OBJECT_ID('dbo.MediaVariantRelocation') AND definition LIKE '%Pending%' AND definition LIKE '%Promoted%' AND definition LIKE '%Released%';
+IF @name IS NULL THROW 50001,'HLS relocation status constraint missing',1;
+DECLARE @sql nvarchar(500)=N'ALTER TABLE dbo.MediaVariantRelocation DROP CONSTRAINT '+QUOTENAME(@name);
+EXEC sys.sp_executesql @sql;
+ALTER TABLE dbo.MediaVariantRelocation ADD CONSTRAINT CK_MediaVariantRelocation_Status CHECK(Status IN ('Pending','Promoted','CancelHeld','Released'));
+ALTER TABLE dbo.MediaVariantRelocation ADD CancelledUtc datetimeoffset NULL, CancelledBy bigint NULL;
+COMMIT;

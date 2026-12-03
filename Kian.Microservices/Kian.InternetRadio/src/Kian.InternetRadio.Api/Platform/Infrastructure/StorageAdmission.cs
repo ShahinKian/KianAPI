@@ -21,7 +21,7 @@ public static class StorageAdmission
         replicas+=await db.VariantReplicas.Where(x=>x.DestinationCode==code).SumAsync(x=>(long?)x.SizeBytes,ct)??0;
         replicas+=await db.Relocations.Where(x=> ((x.Status=="PendingVerification" || x.Status=="CancelHeld") && x.DestinationCode==code) ||
             (x.Status=="Promoted" && x.SourceCode==code)).SumAsync(x=>(long?)x.SizeBytes,ct)??0;
-        replicas+=await db.VariantRelocations.Where(x=>(x.Status=="Pending" && x.DestinationCode==code) ||
+        replicas+=await db.VariantRelocations.Where(x=>((x.Status=="Pending" || x.Status=="CancelHeld") && x.DestinationCode==code) ||
             (x.Status=="Promoted" && x.SourceCode==code)).SumAsync(x=>(long?)x.SizeBytes,ct)??0;
         return bytes<=location.CapacityBytes && originals<=location.CapacityBytes-bytes &&
             reserved<=location.CapacityBytes-bytes-originals && variants<=location.CapacityBytes-bytes-originals-reserved && replicas<=location.CapacityBytes-bytes-originals-reserved-variants;
