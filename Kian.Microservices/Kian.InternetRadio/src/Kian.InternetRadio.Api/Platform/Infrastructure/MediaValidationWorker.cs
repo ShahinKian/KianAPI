@@ -191,6 +191,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
         if (row.SizeBytes <= 0 || available < row.SizeBytes + 1024L * 1024 * 1024)
             throw new IOException("Insufficient media workspace.");
         var file = Path.Combine(workDir, Guid.NewGuid().ToString("N"));
+        var logoPath=file+".logo";
         try
         {
             using var downloadTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -282,13 +283,24 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                 }
                 var watermark=valid && row.ContentType.StartsWith("video/",StringComparison.Ordinal)
                     ? await db.WatermarkPolicies.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant,ct):null;
+                if(watermark?.Enabled==true && watermark.LogoAssetId is Guid logoId)
+                {
+                    var logo=await db.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==logoId &&
+                        x.Status=="Ready" && (x.ContentType=="image/png" || x.ContentType=="image/jpeg" || x.ContentType=="image/webp") &&
+                        x.SizeBytes<=5*1024*1024 && x.Width>0 && x.Width<=4096 && x.Height>0 && x.Height<=4096,ct);
+                    if(logo is null || logo.StorageKey!=MultipartMediaStore.Key(tenant,logoId)) throw new InvalidDataException("Watermark logo unavailable.");
+                    using var image=await storage.GetObjectAsync(new GetObjectRequest { BucketName=options.Bucket,Key=logo.StorageKey },ct);
+                    if(image.ContentLength!=logo.SizeBytes) throw new InvalidDataException("Watermark logo size changed.");
+                    await using var target=File.Create(logoPath);
+                    await image.ResponseStream.CopyToAsync(target,ct);
+                }
                 if(watermark?.Enabled==true && !config.GetValue<bool>("MediaWorker:HlsEnabled"))
                     throw new InvalidOperationException("Watermark requires HLS processing.");
                 if (valid && config.GetValue<bool>("MediaWorker:HlsEnabled") &&
                     (row.ContentType.StartsWith("audio/", StringComparison.Ordinal) || row.ContentType.StartsWith("video/", StringComparison.Ordinal)))
                 {
                     if (reprocess || !await db.Variants.AnyAsync(x => x.TenantId == row.TenantId && x.AssetId == row.Id && x.Format == "HLS" && x.IsActive, ct))
-                        db.Variants.Add(await transcoder.CreateAsync(row, file, ct, budget==long.MaxValue?budget:Math.Max(0,budget-(config.GetValue<bool>("MediaWorker:PreviewsEnabled")?5*1024*1024:0)),tracks,watermark));
+                        db.Variants.Add(await transcoder.CreateAsync(row, file, ct, budget==long.MaxValue?budget:Math.Max(0,budget-(config.GetValue<bool>("MediaWorker:PreviewsEnabled")?5*1024*1024:0)),tracks,watermark,File.Exists(logoPath)?logoPath:null));
                 }
                 if (valid)
                 {
@@ -322,6 +334,6 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                 if (!process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(CancellationToken.None); }
             }
         }
-        finally { File.Delete(file); }
+        finally { File.Delete(file); File.Delete(logoPath); }
     }
 }

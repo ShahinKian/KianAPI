@@ -11,7 +11,7 @@ public sealed class HlsTranscoder(IAmazonS3 storage, PrivateMediaOptions options
 {
     private static string Number(int n) => n.ToString(CultureInfo.InvariantCulture);
 
-    public async Task<MediaVariant> CreateAsync(MediaAsset asset, string input, CancellationToken ct, long byteBudget = long.MaxValue, IReadOnlyList<MediaTrack>? tracks = null, MediaWatermarkPolicy? watermark = null)
+    public async Task<MediaVariant> CreateAsync(MediaAsset asset, string input, CancellationToken ct, long byteBudget = long.MaxValue, IReadOnlyList<MediaTrack>? tracks = null, MediaWatermarkPolicy? watermark = null,string? logoPath = null)
     {
         var dir = Path.Combine(Path.GetTempPath(), "kian-hls-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
@@ -58,7 +58,7 @@ public sealed class HlsTranscoder(IAmazonS3 storage, PrivateMediaOptions options
                     var folder = "v" + Number(profile.Height);
                     var output = Path.Combine(dir,folder);
                     Directory.CreateDirectory(output);
-                    await EncodeAsync(input,output,profile,ct,videoOnly:separateAudio,watermark:watermark);
+                    await EncodeAsync(input,output,profile,ct,videoOnly:separateAudio,watermark:watermark,logoPath:logoPath);
                     if(watermark?.Enabled==true) File.Delete(Path.Combine(output,"watermark.txt"));
                     await UploadPlaylistAsync(output,folder + "/",variant,uploaded,ct,byteBudget);
                     Directory.Delete(output,recursive:true);
@@ -114,17 +114,21 @@ public sealed class HlsTranscoder(IAmazonS3 storage, PrivateMediaOptions options
         finally { Directory.Delete(dir,recursive:true); }
     }
 
-    private async Task EncodeAsync(string input,string directory,HlsRenditionProfile? profile,CancellationToken ct,int? audioIndex=null,bool videoOnly=false,MediaWatermarkPolicy? watermark=null)
+    private async Task EncodeAsync(string input,string directory,HlsRenditionProfile? profile,CancellationToken ct,int? audioIndex=null,bool videoOnly=false,MediaWatermarkPolicy? watermark=null,string? logoPath=null)
     {
         var args = new List<string> { "-nostdin","-v","error","-protocol_whitelist","file,pipe",
-            "-i",input,"-map_metadata","-1","-map_chapters","-1" };
+            "-i",input };
+        if(profile is not null && logoPath is not null) args.AddRange(["-i",logoPath]);
+        args.AddRange(["-map_metadata","-1","-map_chapters","-1"]);
         if (profile is not null)
         {
-            args.AddRange(["-map","0:v:0"]);
+            if(logoPath is null) args.AddRange(["-map","0:v:0"]);
             if (!videoOnly) args.AddRange(["-map","0:a:0?"]);
             var filter=$"scale={Number(profile.Width)}:{Number(profile.Height)}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={Number(profile.Width)}:{Number(profile.Height)}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30";
-            if(watermark?.Enabled==true) filter+=","+await VideoWatermarkFilter.BuildAsync(watermark,directory,ct);
-            args.AddRange(["-vf",filter,
+            if(watermark?.Enabled==true && !string.IsNullOrWhiteSpace(watermark.Text)) filter+=","+await VideoWatermarkFilter.BuildAsync(watermark,directory,ct);
+            if(logoPath is not null && watermark is not null) args.AddRange(["-filter_complex",VideoWatermarkFilter.LogoGraph(watermark,profile.Width,profile.Height,filter),"-map","[out]"]);
+            else args.AddRange(["-vf",filter]);
+            args.AddRange([
                 "-c:v","libx264","-pix_fmt","yuv420p","-preset","fast",
                 "-b:v",Number(profile.VideoKbps)+"k","-maxrate",Number(profile.VideoKbps)+"k",
                 "-bufsize",Number(profile.VideoKbps*2)+"k","-sc_threshold","0","-g","180","-keyint_min","180","-flags","+cgop",

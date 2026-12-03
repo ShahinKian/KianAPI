@@ -19,6 +19,7 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
         {
             e.ToTable("MediaWatermarkPolicy"); e.HasKey(x=>x.TenantId);
             e.Property(x=>x.Text).HasMaxLength(100);
+            e.HasOne<MediaAsset>().WithMany().HasForeignKey(x=>new { x.TenantId,x.LogoAssetId }).HasPrincipalKey(x=>new { x.TenantId,x.Id }).OnDelete(DeleteBehavior.Restrict);
             e.Property(x=>x.Position).HasMaxLength(20);
             e.Property(x=>x.RowVersion).IsRowVersion();
         });

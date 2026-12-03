@@ -32,6 +32,7 @@ public static class MediaCapacityReconciliationEndpoints
             row.CreatedUtc>DateTimeOffset.UtcNow.AddDays(-7)) return Results.Conflict("Only old rejected assets are eligible.");
         if (await db.MultipartUploads.AnyAsync(x=>x.TenantId==tenant && x.AssetId==asset,ct) ||
             await db.Covers.AnyAsync(x=>x.TenantId==tenant && x.AssetId==asset,ct) ||
+            await db.WatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.LogoAssetId==asset,ct) ||
             await db.Captions.AnyAsync(x=>x.TenantId==tenant && x.AssetId==asset,ct) ||
             await db.Variants.AnyAsync(x=>x.TenantId==tenant && x.AssetId==asset,ct)) return Results.Conflict("Asset has dependencies.");
         if (await library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==row.ContentId && x.Status!="Draft" && x.Status!="Archived",ct))
