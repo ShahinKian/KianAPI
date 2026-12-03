@@ -8,6 +8,8 @@ public sealed class MediaVariantReplica
     public Guid VariantId { get; set; }
     public string SourceCode { get; set; } = "";
     public string DestinationCode { get; set; } = "";
+    public string Purpose { get; set; } = "Replica";
+    public Guid? ArchiveSourceReplicaId { get; set; }
     public long SizeBytes { get; set; }
     public string Status { get; set; } = "Queued";
     public int Attempts { get; set; }

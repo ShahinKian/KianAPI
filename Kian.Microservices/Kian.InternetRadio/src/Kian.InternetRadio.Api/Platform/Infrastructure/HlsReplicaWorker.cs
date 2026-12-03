@@ -68,10 +68,19 @@ public sealed class HlsReplicaWorker(IServiceScopeFactory scopes,MediaStorageRou
         var variant=await db.Variants.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==row.TenantId &&
             x.AssetId==row.AssetId && x.Id==row.VariantId && x.Format=="HLS",ct);
         var prefix=$"tenants/{row.TenantId:D}/assets/{row.AssetId:D}/hls/{row.VariantId:D}/";
-        if(variant is null || variant.ObjectPrefix!=prefix || variant.StorageLocationCode!=row.SourceCode ||
+        if(variant is null || variant.ObjectPrefix!=prefix || (row.Purpose!="Restore" && variant.StorageLocationCode!=row.SourceCode) ||
             variant.SizeBytes!=row.SizeBytes || row.SourceCode==row.DestinationCode ||
             variant.ManifestName is not ("master.m3u8" or "index.m3u8"))
             throw new InvalidDataException("Variant changed.");
+        if(row.Purpose=="Restore")
+        {
+            var archive=await db.VariantReplicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==row.TenantId &&
+                x.Id==row.ArchiveSourceReplicaId && x.AssetId==row.AssetId && x.VariantId==row.VariantId &&
+                x.Purpose=="Archive" && x.Status=="Verified" && x.DestinationCode==row.SourceCode && x.SizeBytes==row.SizeBytes,ct);
+            if(archive is null || await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==row.TenantId &&
+                x.Kind=="HLS" && x.ReplicaId==archive.Id && x.Status=="Held",ct)) throw new InvalidDataException("Archive unavailable.");
+            prefix=Prefix(archive);
+        }
         var source=router.Resolve(row.SourceCode);
         var target=router.Resolve(row.DestinationCode);
         var objects=await InventoryAsync(source,prefix,row.SizeBytes,ct);

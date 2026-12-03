@@ -65,6 +65,8 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
         model.Entity<MediaVariantReplica>(e =>
         {
             e.ToTable("MediaVariantReplica"); e.HasKey(x=>x.Id);
+            e.Property(x=>x.Purpose).HasMaxLength(20);
+            e.HasIndex(x=>new { x.TenantId,x.ArchiveSourceReplicaId });
             e.Property(x=>x.SourceCode).HasMaxLength(40);
             e.Property(x=>x.DestinationCode).HasMaxLength(40);
             e.Property(x=>x.Status).HasMaxLength(20);
