@@ -25,7 +25,7 @@ public static partial class HlsEndpoints
     }
 
     private static async Task<IResult> Manifest(Guid tenant, Guid asset, MediaAssetDbContext db,
-        LibraryDbContext library, TenantAccess access, ClaimsPrincipal user, MediaStorageRouter router, IConfiguration configuration, StorageHealthRegistry health, HttpContext http, CancellationToken ct, Guid sessionId, string? rendition = null, Guid? version = null, string? segment = null, HlsSegmentConcurrency? segmentConcurrency = null)
+        LibraryDbContext library, TenantAccess access, ClaimsPrincipal user, MediaStorageRouter router, IConfiguration configuration, StorageHealthRegistry health, HttpContext http, CancellationToken ct, Guid sessionId, string? rendition = null, Guid? version = null, string? segment = null, HlsSegmentConcurrency? segmentConcurrency = null, int? keyGroup = null, string? keyVersion = null)
     {
         var row = await db.Assets.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant &&
             x.Id == asset && x.Status == "Ready", ct);
@@ -53,13 +53,28 @@ public static partial class HlsEndpoints
             return Results.NotFound();
         var embedded=session.MediaKind=="Video" && session.WatermarkCode!=null &&
             configuration.GetValue<bool>("MediaProtection:EmbeddedSessionWatermarkEnabled");
-        if(embedded && !configuration.GetValue<bool>("Storage:HlsSegmentProxyEnabled"))
+        var encrypted=HlsSessionEncryption.Enabled(configuration);
+        var encryption=http.RequestServices.GetRequiredService<HlsSessionEncryption>();
+        // Versions are pinned in child playlist, segment and key URLs.
+        if(keyVersion is not null && !HlsSessionEncryption.ValidVersion(keyVersion)) return Results.BadRequest();
+        if(!encrypted && (keyGroup.HasValue || keyVersion is not null)) return Results.NotFound();
+        if((embedded || encrypted) && !configuration.GetValue<bool>("Storage:HlsSegmentProxyEnabled"))
             return Results.StatusCode(503);
+        if(keyGroup.HasValue)
+        {
+            if(!encrypted || segment is not null || !version.HasValue || keyVersion is null ||
+                keyGroup.Value is <0 or >99999 || (variant.ManifestName=="master.m3u8" && rendition is null) ||
+                rendition?.StartsWith("s",StringComparison.Ordinal)==true) return Results.NotFound();
+            http.Response.Headers.CacheControl="private, no-store";
+            try { return Results.Bytes(encryption.Derive(session,variant.Id,rendition,keyGroup.Value,keyVersion),"application/octet-stream"); }
+            catch(Exception) { return Results.StatusCode(503); }
+        }
         if(segment is not null)
         {
             if(!configuration.GetValue<bool>("Storage:HlsSegmentProxyEnabled") || !version.HasValue ||
                 !SegmentPattern().IsMatch(segment) || (variant.ManifestName=="master.m3u8" && rendition is null))
                 return Results.NotFound();
+            if(encrypted && segment.EndsWith(".ts",StringComparison.Ordinal) && keyVersion is null) return Results.NotFound();
             if(segmentConcurrency is null || !segmentConcurrency.TryEnter()) return Results.StatusCode(429);
             // Hold the concurrency slot until the buffered response is finished.
             http.Response.OnCompleted(()=>{ segmentConcurrency.Exit(); return Task.CompletedTask; });
@@ -79,9 +94,20 @@ public static partial class HlsEndpoints
                 catch(Exception) when(!ct.IsCancellationRequested)
                 { return Results.StatusCode(503); }
             }
+            if(encrypted && segment.EndsWith(".ts",StringComparison.Ordinal))
+            {
+                try { segmentBytes=encryption.Encrypt(segmentBytes,session,variant.Id,rendition,segment,keyVersion!); }
+                catch(Exception) { return Results.StatusCode(503); }
+            }
             http.Response.Headers.CacheControl="private, no-store";
             return Results.Bytes(segmentBytes,segment.EndsWith(".vtt",StringComparison.Ordinal)?"text/vtt":"video/mp2t");
         }
+        if(encrypted)
+        {
+            try { keyVersion??=encryption.ActiveVersion(); }
+            catch(Exception) { return Results.StatusCode(503); }
+        }
+        var versionQuery=encrypted?$"&keyVersion={keyVersion}":"";
         var master = variant.ManifestName == "master.m3u8" && rendition is null;
         var folder=rendition is null?"":rendition+"/";
         var relative=master?"master.m3u8":folder+"index.m3u8";
@@ -103,7 +129,7 @@ public static partial class HlsEndpoints
                 var match=Regex.Match(line,",URI=\"([as][0-7])/index\\.m3u8\"$");
                 if (!match.Success || line.IndexOf("URI=",StringComparison.OrdinalIgnoreCase)!=match.Index+1)
                     return Results.Problem("Invalid track URI.");
-                content.AppendLine(line[..match.Index]+$",URI=\"?sessionId={sessionId:D}&version={variant.Id:D}&rendition={match.Groups[1].Value}\"");
+                content.AppendLine(line[..match.Index]+$",URI=\"?sessionId={sessionId:D}&version={variant.Id:D}&rendition={match.Groups[1].Value}{versionQuery}\"");
                 continue;
             }
             if (line.StartsWith('#') || string.IsNullOrWhiteSpace(line)) content.AppendLine(line);
@@ -114,14 +140,23 @@ public static partial class HlsEndpoints
                     var parts = line.Split('/');
                     if (parts.Length != 2 || !RenditionPattern().IsMatch(parts[0]) || parts[1] != "index.m3u8")
                         return Results.Problem("Invalid rendition.");
-                    content.AppendLine($"?sessionId={sessionId:D}&version={variant.Id:D}&rendition={parts[0]}");
+                    content.AppendLine($"?sessionId={sessionId:D}&version={variant.Id:D}&rendition={parts[0]}{versionQuery}");
                     continue;
                 }
                 if (!SegmentPattern().IsMatch(line)) return Results.Problem("Invalid segment.");
+                if(encrypted && line.EndsWith(".ts",StringComparison.Ordinal))
+                {
+                    var sequence=HlsSessionEncryption.Sequence(line);
+                    var group=sequence/HlsSessionEncryption.SegmentsPerKey;
+                    var iv=Convert.ToHexString(HlsSessionEncryption.Iv(sequence));
+                    var keyUri=$"?sessionId={sessionId:D}&version={variant.Id:D}"+
+                        (rendition is null?"":$"&rendition={rendition}")+$"&keyGroup={group}{versionQuery}";
+                    content.AppendLine($"#EXT-X-KEY:METHOD=AES-128,URI=\"{keyUri}\",IV=0x{iv}");
+                }
                 if(configuration.GetValue<bool>("Storage:HlsSegmentProxyEnabled"))
                 {
                     content.AppendLine($"?sessionId={sessionId:D}&version={variant.Id:D}"+
-                        (rendition is null?"":$"&rendition={rendition}")+$"&segment={line}");
+                        (rendition is null?"":$"&rendition={rendition}")+$"&segment={line}{versionQuery}");
                     continue;
                 }
                 content.AppendLine(storage.GetPreSignedURL(new GetPreSignedUrlRequest

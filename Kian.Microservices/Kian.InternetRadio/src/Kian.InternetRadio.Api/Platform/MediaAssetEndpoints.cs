@@ -56,7 +56,7 @@ public static class MediaAssetEndpoints
     }
 
     private static async Task<IResult> ReadUrl(Guid tenant, Guid asset, MediaAssetDbContext db,
-        LibraryDbContext library, MediaStorageRouter router, TenantAccess access, ClaimsPrincipal user, CancellationToken ct, Guid sessionId)
+        LibraryDbContext library, MediaStorageRouter router, TenantAccess access, ClaimsPrincipal user, CancellationToken ct, Guid sessionId,IConfiguration configuration)
     {
         if (!await access.Companies(user).AnyAsync(x => x.PublicId == tenant, ct)) return Results.NotFound();
         var row = await db.Assets.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant && x.Id == asset && x.Status == "Ready", ct);
@@ -65,6 +65,7 @@ public static class MediaAssetEndpoints
             x.TenantId == tenant && x.UserId == uid && x.ContentId == row.ContentId && x.AssetId == asset && x.EndedUtc == null &&
             x.ExpiresUtc > DateTimeOffset.UtcNow, ct);
         if (session is null) return Results.NotFound();
+        if(HlsSessionEncryption.Enabled(configuration)) return Results.Conflict("Original delivery disabled by HLS protection.");
         if(session.MediaKind=="Video" && await library.PlaybackWatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled,ct))
             return Results.Conflict("Original download blocked by playback watermark policy.");
         var centers = await access.Centers(user, tenant).Select(x => x.PublicId).ToListAsync(ct);
