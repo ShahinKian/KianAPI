@@ -49,6 +49,7 @@ public static class PlatformModules
             MediaStorageLocationEndpoints.Map(app);
             MediaQuarantineEndpoints.Map(app);
             MediaRetentionEndpoints.Map(app);
+            MediaVariantDisposalEndpoints.Map(app);
             MediaReplicaEndpoints.Map(app);
             MediaVariantReplicaEndpoints.Map(app);
             MediaCapacityReconciliationEndpoints.Map(app);

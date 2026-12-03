@@ -41,6 +41,8 @@ public static partial class HlsEndpoints
         var variant = await db.Variants.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant &&
             x.AssetId == asset && x.Format == "HLS" && (version.HasValue ? x.Id==version.Value : x.IsActive), ct);
         if (variant is null) return Results.NotFound();
+        if(await db.VariantDisposals.AnyAsync(x=>x.TenantId==tenant && x.VariantId==variant.Id && x.Status=="Held",ct))
+            return Results.StatusCode(410);
         if (row.ContentType.StartsWith("video/",StringComparison.Ordinal) &&
             await db.WatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled && (variant.WatermarkRevision==null || x.Revision!=variant.WatermarkRevision),ct))
             return Results.Conflict("Video requires watermark reprocessing.");
