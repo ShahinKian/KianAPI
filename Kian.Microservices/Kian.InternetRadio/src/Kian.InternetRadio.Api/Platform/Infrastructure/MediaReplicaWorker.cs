@@ -30,7 +30,7 @@ public sealed class MediaReplicaWorker(IServiceScopeFactory scopes,MediaStorageR
         await db.Replicas.Where(x=>x.Status=="Copying" && x.LeaseUntilUtc<=now && x.Attempts>=3)
             .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,"Failed").SetProperty(x=>x.Error,"AttemptsExhausted")
                 .SetProperty(x=>x.LeaseId,(Guid?)null).SetProperty(x=>x.LeaseUntilUtc,(DateTimeOffset?)null),ct);
-        var id=await db.Replicas.AsNoTracking().Where(x=>x.Attempts<3 && (x.Status=="Queued" ||
+        var id=await db.Replicas.AsNoTracking().Where(x=>x.Attempts<3 && !db.ReplicaDisposals.Any(d=>d.TenantId==x.TenantId && d.Kind=="Original" && d.ReplicaId==x.Id && d.Status=="Held") && (x.Status=="Queued" ||
             (x.Status=="Copying" && x.LeaseUntilUtc<=now))).OrderBy(x=>x.CreatedUtc).ThenBy(x=>x.Id)
             .Select(x=>(Guid?)x.Id).FirstOrDefaultAsync(ct);
         if(id is null) return;

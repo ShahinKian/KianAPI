@@ -33,7 +33,7 @@ public sealed class HlsReplicaWorker(IServiceScopeFactory scopes,MediaStorageRou
         await db.VariantReplicas.Where(x=>x.Status=="Copying" && x.LeaseUntilUtc<=now && x.Attempts>=3)
             .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,"Failed").SetProperty(x=>x.Error,"AttemptsExhausted")
                 .SetProperty(x=>x.LeaseId,(Guid?)null).SetProperty(x=>x.LeaseUntilUtc,(DateTimeOffset?)null),ct);
-        var eligible=db.VariantReplicas.Where(x=>x.Attempts<3 && (x.Status=="Queued" ||
+        var eligible=db.VariantReplicas.Where(x=>x.Attempts<3 && !db.ReplicaDisposals.Any(d=>d.TenantId==x.TenantId && d.Kind=="HLS" && d.ReplicaId==x.Id && d.Status=="Held") && (x.Status=="Queued" ||
             (x.Status=="Copying" && x.LeaseUntilUtc<=now)));
         var id=await eligible.OrderBy(x=>x.CreatedUtc).ThenBy(x=>x.Id).Select(x=>(Guid?)x.Id).FirstOrDefaultAsync(ct);
         if(id is null) return;

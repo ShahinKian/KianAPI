@@ -15,6 +15,8 @@ public static partial class MediaReplicaDisposalEndpoints
         g.MapGet("/",List);
         g.MapPost("/{kind}/{replica:guid}/hold",Hold);
         g.MapPost("/{id:guid}/release",Release);
+        g.MapPost("/{id:guid}/delete-objects",DeleteObjects);
+        g.MapPost("/{id:guid}/confirm-absence",Confirm);
     }
     private static Task<bool> Allowed(TenantAccess access,ClaimsPrincipal user,Guid tenant,CancellationToken ct)=>
         access.Companies(user).AnyAsync(x=>x.PublicId==tenant,ct);
