@@ -58,7 +58,9 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
             e.Property(x => x.Status).HasMaxLength(20);
             e.Property(x => x.RowVersion).IsRowVersion();
             e.HasIndex(x => new { x.TenantId, x.Status, x.EligibleUtc });
-            e.HasIndex(x => new { x.TenantId, x.ObjectKey }).IsUnique().HasFilter("[Status]='Held'");
+            e.Property(x=>x.StorageLocationCode).HasMaxLength(40);
+            e.HasOne<MediaStorageLocation>().WithMany().HasForeignKey(x=>x.StorageLocationCode).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x => new { x.TenantId, x.StorageLocationCode, x.ObjectKey }).IsUnique().HasFilter("[Status]='Held'");
         });
         model.Entity<MediaCover>(e =>
         {

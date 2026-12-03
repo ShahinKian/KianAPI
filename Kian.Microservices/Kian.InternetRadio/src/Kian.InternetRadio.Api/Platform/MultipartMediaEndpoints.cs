@@ -32,7 +32,7 @@ public static class MultipartMediaEndpoints
 
     public sealed record StartRequest(string Name,string ContentType,long SizeBytes);
     private static async Task<IResult> Start(Guid tenant, Guid content, StartRequest input, MediaAssetDbContext db,
-        LibraryDbContext library, MediaStorageRouter router, MediaStorageQuota quota, TenantPermissionService permissions, ClaimsPrincipal user, CancellationToken ct)
+        LibraryDbContext library, MediaStorageRouter router, MediaStorageQuota quota, IConfiguration configuration, TenantPermissionService permissions, ClaimsPrincipal user, CancellationToken ct)
     {
         if (!await Allowed(permissions,user,tenant,ct)) return Results.NotFound();
         if (input.SizeBytes <= 20*1024*1024 || input.SizeBytes > MaxSize || string.IsNullOrWhiteSpace(input.Name) ||
@@ -46,7 +46,7 @@ public static class MultipartMediaEndpoints
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         if (!await quota.CanReserveAsync(db,tenant,row.SizeBytes,limit,ct))
             return Results.Conflict("Storage quota exceeded or no paid active subscription.");
-        var location=await StorageAdmission.SelectAsync(db,router,tenant,row.SizeBytes,ct);
+        var location=await StorageAdmission.SelectAsync(db,router,tenant,row.SizeBytes,ct,configuration.GetValue<bool>("Storage:AutomaticPlacement"));
         if(location is null) return Results.Conflict("Storage location unavailable or full.");
         row.StorageLocationCode=location;
         var target=router.Resolve(row.StorageLocationCode);

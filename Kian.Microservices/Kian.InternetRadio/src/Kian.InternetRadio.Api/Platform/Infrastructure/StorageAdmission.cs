@@ -20,9 +20,28 @@ public static class StorageAdmission
         return bytes<=location.CapacityBytes && originals<=location.CapacityBytes-bytes &&
             reserved<=location.CapacityBytes-bytes-originals && variants<=location.CapacityBytes-bytes-originals-reserved;
     }
-    public static async Task<string?> SelectAsync(MediaAssetDbContext db,MediaStorageRouter router,Guid tenant,long bytes,CancellationToken ct)
+    public static async Task<string?> SelectAsync(MediaAssetDbContext db,MediaStorageRouter router,Guid tenant,long bytes,CancellationToken ct,bool automatic=false)
     {
-        var code=await db.StoragePlacements.Where(x=>x.TenantId==tenant).Select(x=>x.LocationCode).SingleOrDefaultAsync(ct)??"primary";
-        return router.Contains(code) && await FitsAsync(db,code,bytes,ct)?code:null;
+        var code=await db.StoragePlacements.Where(x=>x.TenantId==tenant).Select(x=>x.LocationCode).SingleOrDefaultAsync(ct);
+        if(code is not null || !automatic)
+        {
+            code??="primary";
+            return router.Contains(code) && await FitsAsync(db,code,bytes,ct)?code:null;
+        }
+        // Only explicitly bounded, enabled destinations participate in automatic placement.
+        var candidates=await db.StorageLocations.AsNoTracking().Where(x=>x.Enabled && x.CapacityBytes>0).ToListAsync(ct);
+        var originals=await db.Assets.Where(x=>x.Status!="Deleted").GroupBy(x=>x.StorageLocationCode)
+            .Select(g=>new { Code=g.Key,Bytes=g.Sum(x=>x.SizeBytes) }).ToListAsync(ct);
+        var reservations=await db.Assets.GroupBy(x=>x.StorageLocationCode)
+            .Select(g=>new { Code=g.Key,Bytes=g.Sum(x=>x.ReservedDerivativeBytes) }).ToListAsync(ct);
+        var variants=await db.Variants.GroupBy(x=>x.StorageLocationCode)
+            .Select(g=>new { Code=g.Key,Bytes=g.Sum(x=>x.SizeBytes) }).ToListAsync(ct);
+        var ranked=candidates.Where(x=>router.Contains(x.Code)).Select(x=>new {
+            x.Code, Free=(decimal)x.CapacityBytes-(originals.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0)
+                -(reservations.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0)-(variants.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0)
+        }).Where(x=>x.Free>=bytes).OrderByDescending(x=>x.Free).ThenBy(x=>x.Code,StringComparer.Ordinal);
+        foreach(var candidate in ranked)
+            if(await FitsAsync(db,candidate.Code,bytes,ct)) return candidate.Code;
+        return null;
     }
 }

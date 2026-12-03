@@ -20,7 +20,7 @@ public static class MediaAssetEndpoints
     }
 
     private static async Task<IResult> Upload(Guid tenant, Guid content, IFormFile file, MediaAssetDbContext db,
-        LibraryDbContext library, MediaStorageRouter router, MediaStorageQuota quota, TenantPermissionService permissions, ClaimsPrincipal user, CancellationToken ct)
+        LibraryDbContext library, MediaStorageRouter router, MediaStorageQuota quota, IConfiguration configuration, TenantPermissionService permissions, ClaimsPrincipal user, CancellationToken ct)
     {
         if (!await permissions.AllowsAsync(user, tenant, TenantPermissions.MediaUpload, null, ct) ||
             !await library.Contents.AnyAsync(x => x.TenantId == tenant && x.Id == content && x.Status == "Draft", ct)) return Results.NotFound();
@@ -36,7 +36,7 @@ public static class MediaAssetEndpoints
         {
             if (!await quota.CanReserveAsync(db,tenant,row.SizeBytes,limit,ct))
                 return Results.Conflict("Storage quota exceeded or no paid active subscription.");
-            var location=await StorageAdmission.SelectAsync(db,router,tenant,row.SizeBytes,ct);
+            var location=await StorageAdmission.SelectAsync(db,router,tenant,row.SizeBytes,ct,configuration.GetValue<bool>("Storage:AutomaticPlacement"));
             if(location is null) return Results.Conflict("Storage location unavailable or full.");
             row.StorageLocationCode=location; row.StorageKey=MultipartMediaStore.Key(tenant,row.Id);
             db.Assets.Add(row);

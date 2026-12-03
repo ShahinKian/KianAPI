@@ -35,11 +35,14 @@ public static class MediaQuarantineEndpoints
             .OrderByDescending(x=>x.CreatedUtc).ThenBy(x=>x.Id).Skip((page-1)*size).Take(size).ToListAsync(ct));
     }
 
-    public sealed record HoldRequest(Guid AssetId,string ObjectKey);
+    public sealed record HoldRequest(Guid AssetId,string ObjectKey,string StorageLocationCode="primary");
     private static async Task<IResult> Hold(Guid tenant,HoldRequest input,MediaAssetDbContext db,
-        IAmazonS3 storage,PrivateMediaOptions options,TenantAccess access,ClaimsPrincipal user,CancellationToken ct)
+        MediaStorageRouter router,TenantAccess access,ClaimsPrincipal user,CancellationToken ct)
     {
         if (!await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        if(string.IsNullOrWhiteSpace(input.StorageLocationCode) || !router.Contains(input.StorageLocationCode) ||
+            !await db.StorageLocations.AnyAsync(x=>x.Code==input.StorageLocationCode,ct)) return Results.BadRequest();
+        var (storage,options)=router.Resolve(input.StorageLocationCode);
         var prefix=$"tenants/{tenant:D}/assets/{input.AssetId:D}/";
         if (input.AssetId==Guid.Empty || string.IsNullOrWhiteSpace(input.ObjectKey) || input.ObjectKey.Length>500 ||
             !input.ObjectKey.StartsWith(prefix,StringComparison.Ordinal) || input.ObjectKey.Length==prefix.Length ||
@@ -47,7 +50,7 @@ public static class MediaQuarantineEndpoints
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         // Initial quarantine is deliberately restricted to objects with no asset record.
         if (await db.Assets.AnyAsync(x=>x.TenantId==tenant && x.Id==input.AssetId,ct)) return Results.Conflict("Asset exists.");
-        if (await db.Quarantine.AnyAsync(x=>x.TenantId==tenant && x.ObjectKey==input.ObjectKey && x.Status=="Held",ct))
+        if (await db.Quarantine.AnyAsync(x=>x.TenantId==tenant && x.ObjectKey==input.ObjectKey && x.StorageLocationCode==input.StorageLocationCode && x.Status=="Held",ct))
             return Results.Conflict();
         GetObjectMetadataResponse metadata;
         try { metadata=await storage.GetObjectMetadataAsync(new GetObjectMetadataRequest
@@ -55,7 +58,7 @@ public static class MediaQuarantineEndpoints
         catch (AmazonS3Exception ex) when (ex.StatusCode==System.Net.HttpStatusCode.NotFound) { return Results.NotFound(); }
         if (string.IsNullOrWhiteSpace(metadata.ETag) || metadata.ETag.Length>200) return Results.Conflict();
         var now=DateTimeOffset.UtcNow;
-        var row=new MediaQuarantine { TenantId=tenant,AssetId=input.AssetId,ObjectKey=input.ObjectKey,
+        var row=new MediaQuarantine { TenantId=tenant,AssetId=input.AssetId,ObjectKey=input.ObjectKey,StorageLocationCode=input.StorageLocationCode,
             ETag=metadata.ETag,SizeBytes=metadata.ContentLength,CreatedUtc=now,EligibleUtc=now.AddDays(7),CreatedBy=Actor(user) };
         db.Quarantine.Add(row);
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
@@ -66,7 +69,7 @@ public static class MediaQuarantineEndpoints
     // during an exclusive maintenance window, not by the publicly reachable API.
     // Confirm absence reconciles the journal only after HEAD returns a definitive 404.
     private static async Task<IResult> ConfirmAbsence(Guid tenant,Guid id,ReleaseRequest input,
-        MediaAssetDbContext db,IAmazonS3 storage,PrivateMediaOptions options,MediaReferenceCheck references,
+        MediaAssetDbContext db,MediaStorageRouter router,MediaReferenceCheck references,
         TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
     {
         if (!await Allowed(access,user,tenant,ct)) return Results.NotFound();
@@ -78,6 +81,7 @@ public static class MediaQuarantineEndpoints
             !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
         if (await db.Assets.AnyAsync(x=>x.TenantId==tenant && x.Id==row.AssetId,ct) ||
             !await references.IsUnreferencedAsync(tenant,row.AssetId,row.ObjectKey,ct)) return Results.Conflict("Reference exists or cannot be verified.");
+        var (storage,options)=router.Resolve(row.StorageLocationCode);
         try
         {
             await storage.GetObjectMetadataAsync(new GetObjectMetadataRequest

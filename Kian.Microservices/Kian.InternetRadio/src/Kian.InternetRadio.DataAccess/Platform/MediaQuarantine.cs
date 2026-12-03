@@ -5,6 +5,7 @@ public sealed class MediaQuarantine
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid TenantId { get; set; }
     public Guid AssetId { get; set; }
+    public string StorageLocationCode { get; set; } = "primary";
     public string ObjectKey { get; set; } = "";
     public string ETag { get; set; } = "";
     public long SizeBytes { get; set; }
