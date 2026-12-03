@@ -39,6 +39,8 @@ public static class PlatformInfrastructure
             services.AddSingleton<MediaInventoryService>();
             if(config.GetValue<bool>("MediaWorker:ReplicaEnabled") && !string.IsNullOrWhiteSpace(config.GetConnectionString("Media")))
                 services.AddHostedService<MediaReplicaWorker>();
+            if(config.GetValue<bool>("MediaWorker:VariantReplicaEnabled") && !string.IsNullOrWhiteSpace(config.GetConnectionString("Media")))
+                services.AddHostedService<HlsReplicaWorker>();
             if (config.GetValue<bool>("MediaWorker:CleanupEnabled") && !string.IsNullOrWhiteSpace(config.GetConnectionString("Media")))
                 services.AddHostedService<ExpiredMultipartWorker>();
             if (config.GetValue<bool>("MediaWorker:Enabled") && !string.IsNullOrWhiteSpace(config.GetConnectionString("Media")) && !string.IsNullOrWhiteSpace(config.GetConnectionString("RabbitMQ")))
