@@ -4,6 +4,7 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 
 public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> options) : DbContext(options)
 {
+    public DbSet<MediaStorageLocation> StorageLocations => Set<MediaStorageLocation>();
     public DbSet<MediaWatermarkPolicy> WatermarkPolicies => Set<MediaWatermarkPolicy>();
     public DbSet<MediaCaption> Captions => Set<MediaCaption>();
     public DbSet<MediaQuarantine> Quarantine => Set<MediaQuarantine>();
@@ -15,6 +16,13 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
 
     protected override void OnModelCreating(ModelBuilder model)
     {
+        model.Entity<MediaStorageLocation>(e =>
+        {
+            e.ToTable("MediaStorageLocation"); e.HasKey(x=>x.Code);
+            e.Property(x=>x.Code).HasMaxLength(40);
+            e.Property(x=>x.Name).HasMaxLength(100);
+            e.Property(x=>x.RowVersion).IsRowVersion();
+        });
         model.Entity<MediaWatermarkPolicy>(e =>
         {
             e.ToTable("MediaWatermarkPolicy"); e.HasKey(x=>x.TenantId);
@@ -71,6 +79,8 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
             e.Property(x => x.ContentType).HasMaxLength(100);
             e.Property(x => x.Status).HasMaxLength(20);
             e.Property(x => x.StorageKey).HasMaxLength(500);
+            e.Property(x=>x.StorageLocationCode).HasMaxLength(40);
+            e.HasOne<MediaStorageLocation>().WithMany().HasForeignKey(x=>x.StorageLocationCode).OnDelete(DeleteBehavior.Restrict);
             e.Property(x => x.Sha256).HasMaxLength(64);
             e.Property(x => x.ProcessingError).HasMaxLength(100);
             e.HasIndex(x => new { x.Status, x.ProcessingLeaseUntilUtc });
@@ -85,6 +95,8 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
                 .HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
             e.Property(x => x.Format).HasMaxLength(20);
             e.Property(x => x.ObjectPrefix).HasMaxLength(500);
+            e.Property(x=>x.StorageLocationCode).HasMaxLength(40);
+            e.HasOne<MediaStorageLocation>().WithMany().HasForeignKey(x=>x.StorageLocationCode).OnDelete(DeleteBehavior.Restrict);
             e.Property(x => x.ManifestName).HasMaxLength(100);
         });
         model.Entity<MediaOutbox>(e =>

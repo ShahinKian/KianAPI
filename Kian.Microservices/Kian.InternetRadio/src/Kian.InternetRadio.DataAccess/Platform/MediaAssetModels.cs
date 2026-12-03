@@ -20,6 +20,7 @@ public sealed class MediaAsset
     public Guid? ProcessingLeaseId { get; set; }
     public DateTimeOffset? ProcessingLeaseUntilUtc { get; set; }
     public string? ProcessingError { get; set; }
+    public string StorageLocationCode { get; set; } = "primary";
     public string StorageKey { get; set; } = "";
     public DateTimeOffset CreatedUtc { get; set; }
     public byte[] RowVersion { get; set; } = [];

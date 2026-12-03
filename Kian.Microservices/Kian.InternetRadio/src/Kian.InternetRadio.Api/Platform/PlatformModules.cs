@@ -46,6 +46,7 @@ public static class PlatformModules
             MediaWatermarkEndpoints.Map(app);
             MediaJobEndpoints.Map(app);
             MediaInventoryEndpoints.Map(app);
+            MediaStorageLocationEndpoints.Map(app);
             MediaQuarantineEndpoints.Map(app);
             MediaCapacityReconciliationEndpoints.Map(app);
         }
