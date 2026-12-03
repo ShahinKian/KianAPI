@@ -55,12 +55,17 @@ public static partial class MediaReplicaDisposalEndpoints
         MediaStorageRouter router,TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
     {
         if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        return await DeleteBatchAsync(tenant,id,input,db,library,router,config,false,ct);
+    }
+    internal static async Task<IResult> DeleteBatchAsync(Guid tenant,Guid id,Request input,MediaAssetDbContext db,
+        LibraryDbContext library,MediaStorageRouter router,IConfiguration config,bool workerOnly,CancellationToken ct)
+    {
         if(!config.GetValue<bool>("MediaMaintenance:ReconciliationEnabled") ||
             !config.GetValue<bool>("MediaMaintenance:ReplicaDeletionEnabled")) return Results.StatusCode(503);
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var hold=await db.ReplicaDisposals.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
         if(hold is null) return Results.NotFound();
-        if(hold.Status!="Held" || hold.EligibleUtc>DateTimeOffset.UtcNow || input.RowVersion is null ||
+        if(hold.Status!="Held" || (workerOnly && !hold.DeletionStarted) || hold.EligibleUtc>DateTimeOffset.UtcNow || input.RowVersion is null ||
             !hold.RowVersion.SequenceEqual(input.RowVersion) || !await EligibleAsync(db,library,hold,ct)) return Results.Conflict();
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromMinutes(10));

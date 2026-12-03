@@ -76,14 +76,17 @@ public static class MediaVariantDisposalEndpoints
         MediaStorageRouter router,TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
     {
         if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
-        // This is an explicit maintenance-only destructive operation. The operator must
-        // drain writers and verify the bucket is unversioned before enabling it.
+        return await DeleteBatchAsync(tenant,id,input,db,library,router,config,false,ct);
+    }
+    internal static async Task<IResult> DeleteBatchAsync(Guid tenant,Guid id,Request input,MediaAssetDbContext db,
+        LibraryDbContext library,MediaStorageRouter router,IConfiguration config,bool workerOnly,CancellationToken ct)
+    {
         if(!config.GetValue<bool>("MediaMaintenance:ReconciliationEnabled") ||
             !config.GetValue<bool>("MediaMaintenance:RetiredVariantDeletionEnabled")) return Results.StatusCode(503);
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var hold=await db.VariantDisposals.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
         if(hold is null) return Results.NotFound();
-        if(hold.Status!="Held" || hold.EligibleUtc>DateTimeOffset.UtcNow || input.RowVersion is null ||
+        if(hold.Status!="Held" || (workerOnly && !hold.DeletionStarted) || hold.EligibleUtc>DateTimeOffset.UtcNow || input.RowVersion is null ||
             !hold.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
         var row=await db.Variants.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==hold.VariantId && x.AssetId==hold.AssetId,ct);
         if(row is null || row.ObjectPrefix!=hold.ObjectPrefix || row.StorageLocationCode!=hold.LocationCode ||

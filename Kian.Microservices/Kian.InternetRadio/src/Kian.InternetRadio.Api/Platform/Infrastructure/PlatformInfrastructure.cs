@@ -40,6 +40,8 @@ public static class PlatformInfrastructure
             services.AddSingleton<DerivativeReservationService>();
             services.AddSingleton<MultipartMediaStore>();
             services.AddSingleton<MediaInventoryService>();
+            if(config.GetValue<bool>("MediaMaintenance:DisposalWorkerEnabled") && !string.IsNullOrWhiteSpace(config.GetConnectionString("Media")) && !string.IsNullOrWhiteSpace(config.GetConnectionString("Library")))
+                services.AddHostedService<MediaDisposalWorker>();
             if(config.GetValue<bool>("MediaMaintenance:RelocationEnabled") && config.GetValue<bool>("MediaMaintenance:RelocationCopyEnabled") && !string.IsNullOrWhiteSpace(config.GetConnectionString("Media")))
                 services.AddHostedService<MediaRelocationWorker>();
             if(config.GetValue<bool>("MediaWorker:ReplicaEnabled") && !string.IsNullOrWhiteSpace(config.GetConnectionString("Media")))

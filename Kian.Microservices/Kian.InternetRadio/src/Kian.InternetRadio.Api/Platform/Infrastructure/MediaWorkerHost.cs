@@ -20,6 +20,8 @@ public static class MediaWorkerHost
         builder.Services.AddDbContext<MediaAssetDbContext>(options=>options.UseSqlServer(media));
         if (config.GetConnectionString("Commercial") is { Length: > 0 } commercial)
             builder.Services.AddDbContext<CommercialDbContext>(options=>options.UseSqlServer(commercial));
+        if (config.GetConnectionString("Library") is { Length: > 0 } library)
+            builder.Services.AddDbContext<LibraryDbContext>(options=>options.UseSqlServer(library));
         builder.Services.AddScoped<MediaStorageQuota>();
         PlatformInfrastructure.Register(builder.Services,config);
         using var host=builder.Build();
