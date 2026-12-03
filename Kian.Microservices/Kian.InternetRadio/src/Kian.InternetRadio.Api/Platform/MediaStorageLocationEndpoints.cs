@@ -52,9 +52,12 @@ public static class MediaStorageLocationEndpoints
             .Select(g=>new { Code=g.Key,Bytes=g.Sum(x=>x.SizeBytes),Reserved=g.Sum(x=>x.ReservedDerivativeBytes) }).ToListAsync(ct);
         var derived=await db.Variants.GroupBy(x=>x.StorageLocationCode)
             .Select(g=>new { Code=g.Key,Bytes=g.Sum(x=>x.SizeBytes) }).ToListAsync(ct);
+        var copies=await db.Replicas.GroupBy(x=>x.DestinationCode)
+            .Select(g=>new { Code=g.Key,Bytes=g.Sum(x=>x.SizeBytes) }).ToListAsync(ct);
         return Results.Ok(locations.Select(x=>new { x.Code,x.Name,x.Enabled,x.CapacityBytes,
             originalBytes=original.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0,
             reservedBytes=original.FirstOrDefault(a=>a.Code==x.Code)?.Reserved??0,
+            replicaBytes=copies.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0,
             variantBytes=derived.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0 }));
     }
 }

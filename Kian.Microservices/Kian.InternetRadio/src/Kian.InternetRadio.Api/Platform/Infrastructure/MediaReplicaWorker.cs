@@ -1,0 +1,117 @@
+using Amazon.S3;
+using Amazon.S3.Model;
+using Kian.InternetRadio.DataAccess.Platform;
+using Microsoft.EntityFrameworkCore;
+using System.Security.Cryptography;
+
+namespace Kian.InternetRadio.Api.Platform.Infrastructure;
+
+public sealed class MediaReplicaWorker(IServiceScopeFactory scopes,MediaStorageRouter router,IConfiguration config,
+    ILogger<MediaReplicaWorker> logger) : BackgroundService
+{
+    private static readonly TimeSpan JobLimit=TimeSpan.FromHours(4);
+    // A longer lease prevents another worker from overwriting an in-flight destination.
+    private static readonly TimeSpan LeaseLimit=TimeSpan.FromHours(5);
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using var timer=new PeriodicTimer(TimeSpan.FromSeconds(15));
+        do
+        {
+            try { await SweepAsync(stoppingToken); }
+            catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { break; }
+            catch(Exception ex) { logger.LogWarning("Replica sweep failed: {ErrorType}",ex.GetType().Name); }
+        } while(await timer.WaitForNextTickAsync(stoppingToken));
+    }
+    private async Task SweepAsync(CancellationToken ct)
+    {
+        await using var scope=scopes.CreateAsyncScope();
+        var db=scope.ServiceProvider.GetRequiredService<MediaAssetDbContext>();
+        var now=DateTimeOffset.UtcNow;
+        await db.Replicas.Where(x=>x.Status=="Copying" && x.LeaseUntilUtc<=now && x.Attempts>=3)
+            .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,"Failed").SetProperty(x=>x.Error,"AttemptsExhausted")
+                .SetProperty(x=>x.LeaseId,(Guid?)null).SetProperty(x=>x.LeaseUntilUtc,(DateTimeOffset?)null),ct);
+        var id=await db.Replicas.AsNoTracking().Where(x=>x.Attempts<3 && (x.Status=="Queued" ||
+            (x.Status=="Copying" && x.LeaseUntilUtc<=now))).OrderBy(x=>x.CreatedUtc).ThenBy(x=>x.Id)
+            .Select(x=>(Guid?)x.Id).FirstOrDefaultAsync(ct);
+        if(id is null) return;
+        var lease=Guid.NewGuid();
+        var claimed=await db.Replicas.Where(x=>x.Id==id.Value && x.Attempts<3 && (x.Status=="Queued" ||
+            (x.Status=="Copying" && x.LeaseUntilUtc<=now)))
+            .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,"Copying").SetProperty(x=>x.LeaseId,(Guid?)lease)
+                .SetProperty(x=>x.LeaseUntilUtc,(DateTimeOffset?)now.Add(LeaseLimit)).SetProperty(x=>x.Attempts,x=>x.Attempts+1),ct);
+        if(claimed!=1) return;
+        var row=await db.Replicas.AsNoTracking().SingleAsync(x=>x.Id==id.Value && x.LeaseId==lease,ct);
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(JobLimit);
+        try
+        {
+            await CopyAsync(db,row,deadline.Token);
+            var finished=DateTimeOffset.UtcNow;
+            await db.Replicas.Where(x=>x.Id==row.Id && x.LeaseId==lease && x.Status=="Copying" && x.LeaseUntilUtc>finished)
+                .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,"Verified").SetProperty(x=>x.VerifiedUtc,(DateTimeOffset?)finished)
+                    .SetProperty(x=>x.LeaseId,(Guid?)null).SetProperty(x=>x.LeaseUntilUtc,(DateTimeOffset?)null)
+                    .SetProperty(x=>x.Error,(string?)null),ct);
+        }
+        catch(Exception ex) when(!ct.IsCancellationRequested)
+        {
+            var error=ex.GetType().Name;
+            await db.Replicas.Where(x=>x.Id==row.Id && x.LeaseId==lease && x.Status=="Copying")
+                .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,x=>x.Attempts>=3?"Failed":"Queued")
+                    .SetProperty(x=>x.Error,error).SetProperty(x=>x.LeaseId,(Guid?)null)
+                    .SetProperty(x=>x.LeaseUntilUtc,(DateTimeOffset?)null),ct);
+            logger.LogWarning("Replica copy failed: {ReplicaId} {ErrorType}",row.Id,error);
+        }
+    }
+
+    private async Task CopyAsync(MediaAssetDbContext db,MediaReplica row,CancellationToken ct)
+    {
+        var asset=await db.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==row.AssetId && x.TenantId==row.TenantId,ct);
+        if(asset is null || asset.Status!="Ready" || asset.StorageLocationCode!=row.SourceCode ||
+            asset.SizeBytes!=row.SizeBytes || asset.Sha256!=row.Sha256 || row.SizeBytes<=0 ||
+            row.SizeBytes>MediaReplicaEndpoints.MaxCopyBytes || row.SourceCode==row.DestinationCode)
+            throw new InvalidDataException("Replica source changed.");
+        var key=MultipartMediaStore.Key(row.TenantId,row.AssetId);
+        if(asset.StorageKey!=key) throw new InvalidDataException("Invalid source key.");
+        var source=router.Resolve(row.SourceCode);
+        var destination=router.Resolve(row.DestinationCode);
+        // Replica objects use a dedicated immutable key. Never overwrite an original.
+        var replicaKey=Key(row);
+        if(await VerifyAsync(destination,replicaKey,row,ct)) return;
+        var directory=Path.GetFullPath(config["MediaWorker:InputDirectory"]??Path.GetTempPath());
+        Directory.CreateDirectory(directory);
+        if(new DriveInfo(Path.GetPathRoot(directory)!).AvailableFreeSpace<row.SizeBytes+512L*1024*1024)
+            throw new IOException("Insufficient replica workspace.");
+        var file=Path.Combine(directory,"replica-"+Guid.NewGuid().ToString("N"));
+        try
+        {
+            using(var response=await source.Client.GetObjectAsync(new GetObjectRequest{BucketName=source.Options.Bucket,Key=key},ct))
+            {
+                if(response.ContentLength!=row.SizeBytes) throw new InvalidDataException("Source length mismatch.");
+                await using var output=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+                await response.ResponseStream.CopyToAsync(output,ct);
+            }
+            await using(var stream=File.OpenRead(file))
+            {
+                if(stream.Length!=row.SizeBytes || !string.Equals(Convert.ToHexString(await SHA256.HashDataAsync(stream,ct)),row.Sha256,StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Source checksum mismatch.");
+                stream.Position=0;
+                await destination.Client.PutObjectAsync(new PutObjectRequest{BucketName=destination.Options.Bucket,Key=replicaKey,
+                    InputStream=stream,ContentType=asset.ContentType},ct);
+            }
+            if(!await VerifyAsync(destination,replicaKey,row,ct)) throw new InvalidDataException("Destination verification failed.");
+        }
+        finally { File.Delete(file); }
+    }
+
+    public static string Key(MediaReplica row)=>$"tenants/{row.TenantId:D}/replicas/{row.AssetId:D}/{row.Id:D}/original";
+    private static async Task<bool> VerifyAsync(MediaStorageTarget target,string key,MediaReplica row,CancellationToken ct)
+    {
+        try
+        {
+            using var response=await target.Client.GetObjectAsync(new GetObjectRequest{BucketName=target.Options.Bucket,Key=key},ct);
+            return response.ContentLength==row.SizeBytes &&
+                string.Equals(Convert.ToHexString(await SHA256.HashDataAsync(response.ResponseStream,ct)),row.Sha256,StringComparison.OrdinalIgnoreCase);
+        }
+        catch(AmazonS3Exception ex) when(ex.StatusCode==System.Net.HttpStatusCode.NotFound) { return false; }
+    }
+}
