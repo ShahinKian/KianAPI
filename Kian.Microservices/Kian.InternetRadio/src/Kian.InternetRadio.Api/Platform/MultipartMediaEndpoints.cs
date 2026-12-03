@@ -46,6 +46,9 @@ public static class MultipartMediaEndpoints
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         if (!await quota.CanReserveAsync(db,tenant,row.SizeBytes,limit,ct))
             return Results.Conflict("Storage quota exceeded or no paid active subscription.");
+        var location=await StorageAdmission.SelectAsync(db,router,tenant,row.SizeBytes,ct);
+        if(location is null) return Results.Conflict("Storage location unavailable or full.");
+        row.StorageLocationCode=location;
         var target=router.Resolve(row.StorageLocationCode);
         var store=new MultipartMediaStore(target.Client,target.Options);
         var uploadId = await store.StartAsync(tenant,row.Id,row.ContentType,ct);

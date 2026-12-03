@@ -4,6 +4,7 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 
 public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> options) : DbContext(options)
 {
+    public DbSet<TenantStoragePlacement> StoragePlacements => Set<TenantStoragePlacement>();
     public DbSet<MediaStorageLocation> StorageLocations => Set<MediaStorageLocation>();
     public DbSet<MediaWatermarkPolicy> WatermarkPolicies => Set<MediaWatermarkPolicy>();
     public DbSet<MediaCaption> Captions => Set<MediaCaption>();
@@ -16,6 +17,13 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
 
     protected override void OnModelCreating(ModelBuilder model)
     {
+        model.Entity<TenantStoragePlacement>(e =>
+        {
+            e.ToTable("TenantStoragePlacement"); e.HasKey(x=>x.TenantId);
+            e.Property(x=>x.LocationCode).HasMaxLength(40);
+            e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasOne<MediaStorageLocation>().WithMany().HasForeignKey(x=>x.LocationCode).OnDelete(DeleteBehavior.Restrict);
+        });
         model.Entity<MediaStorageLocation>(e =>
         {
             e.ToTable("MediaStorageLocation"); e.HasKey(x=>x.Code);

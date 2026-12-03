@@ -8,7 +8,7 @@ public sealed class DerivativeReservationService(IServiceScopeFactory scopes, IC
     public async Task<long> ReserveAsync(Guid tenant,Guid asset,Guid lease,long duration,int? width,int? height,
         string contentType,CancellationToken ct,int audioTracks=1,int subtitleTracks=0)
     {
-        if (!configuration.GetValue<bool>("MediaQuota:Enforce")) return long.MaxValue;
+
         var budget=0L;
         if (configuration.GetValue<bool>("MediaWorker:HlsEnabled") && duration>0)
         {
@@ -35,6 +35,8 @@ public sealed class DerivativeReservationService(IServiceScopeFactory scopes, IC
         var additional=required-row.ReservedDerivativeBytes;
         if (additional>0 && !await quota.CanReserveAsync(db,tenant,additional,limit,ct))
             throw new InvalidOperationException("Derivative quota exceeded.");
+        if (!await StorageAdmission.FitsAsync(db,row.StorageLocationCode,additional,ct,newAsset:false))
+            throw new InvalidOperationException("Storage location capacity exceeded.");
         row.ReservedDerivativeBytes=required;
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return required;
