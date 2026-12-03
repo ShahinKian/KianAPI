@@ -43,6 +43,7 @@ public static class PlatformModules
             MediaCoverEndpoints.Map(app);
             MediaJobEndpoints.Map(app);
             MediaInventoryEndpoints.Map(app);
+            MediaQuarantineEndpoints.Map(app);
         }
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Library")))
         {

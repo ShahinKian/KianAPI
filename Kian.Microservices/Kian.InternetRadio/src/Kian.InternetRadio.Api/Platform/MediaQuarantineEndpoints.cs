@@ -1,0 +1,77 @@
+using System.Security.Claims;
+using Amazon.S3;
+using Amazon.S3.Model;
+using Kian.InternetRadio.Api.Platform.Infrastructure;
+using Kian.InternetRadio.Api.Tenancy;
+using Kian.InternetRadio.DataAccess.Platform;
+using Microsoft.EntityFrameworkCore;
+
+namespace Kian.InternetRadio.Api.Platform;
+
+public static class MediaQuarantineEndpoints
+{
+    public static void Map(WebApplication app)
+    {
+        var g=app.MapGroup("/api/v1/tenants/{tenant:guid}/media-quarantine")
+            .RequireAuthorization("PlatformAdmin").RequireRateLimiting("tenant-api");
+        g.MapGet("/",List);
+        g.MapPost("/",Hold);
+        g.MapPost("/{id:guid}/release",Release);
+    }
+
+    private static long Actor(ClaimsPrincipal user) =>
+        long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var id)?id:0;
+
+    private static Task<bool> Allowed(TenantAccess access,ClaimsPrincipal user,Guid tenant,CancellationToken ct) =>
+        access.Companies(user).AnyAsync(x=>x.PublicId==tenant,ct);
+
+    private static async Task<IResult> List(Guid tenant,MediaAssetDbContext db,TenantAccess access,
+        ClaimsPrincipal user,CancellationToken ct,int page=1,int size=25)
+    {
+        if (!await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        if (page is <1 or >100000 || size is <1 or >100) return Results.BadRequest();
+        return Results.Ok(await db.Quarantine.AsNoTracking().Where(x=>x.TenantId==tenant)
+            .OrderByDescending(x=>x.CreatedUtc).ThenBy(x=>x.Id).Skip((page-1)*size).Take(size).ToListAsync(ct));
+    }
+
+    public sealed record HoldRequest(Guid AssetId,string ObjectKey);
+    private static async Task<IResult> Hold(Guid tenant,HoldRequest input,MediaAssetDbContext db,
+        IAmazonS3 storage,PrivateMediaOptions options,TenantAccess access,ClaimsPrincipal user,CancellationToken ct)
+    {
+        if (!await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        var prefix=$"tenants/{tenant:D}/assets/{input.AssetId:D}/";
+        if (input.AssetId==Guid.Empty || string.IsNullOrWhiteSpace(input.ObjectKey) || input.ObjectKey.Length>500 ||
+            !input.ObjectKey.StartsWith(prefix,StringComparison.Ordinal) || input.ObjectKey.Length==prefix.Length ||
+            input.ObjectKey.Contains("..",StringComparison.Ordinal) || input.ObjectKey.Contains('\\')) return Results.BadRequest();
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+        // Initial quarantine is deliberately restricted to objects with no asset record.
+        if (await db.Assets.AnyAsync(x=>x.TenantId==tenant && x.Id==input.AssetId,ct)) return Results.Conflict("Asset exists.");
+        if (await db.Quarantine.AnyAsync(x=>x.TenantId==tenant && x.ObjectKey==input.ObjectKey && x.Status=="Held",ct))
+            return Results.Conflict();
+        GetObjectMetadataResponse metadata;
+        try { metadata=await storage.GetObjectMetadataAsync(new GetObjectMetadataRequest
+            { BucketName=options.Bucket,Key=input.ObjectKey },ct); }
+        catch (AmazonS3Exception ex) when (ex.StatusCode==System.Net.HttpStatusCode.NotFound) { return Results.NotFound(); }
+        if (string.IsNullOrWhiteSpace(metadata.ETag) || metadata.ETag.Length>200) return Results.Conflict();
+        var now=DateTimeOffset.UtcNow;
+        var row=new MediaQuarantine { TenantId=tenant,AssetId=input.AssetId,ObjectKey=input.ObjectKey,
+            ETag=metadata.ETag,SizeBytes=metadata.ContentLength,CreatedUtc=now,EligibleUtc=now.AddDays(7),CreatedBy=Actor(user) };
+        db.Quarantine.Add(row);
+        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+        return Results.Ok(row);
+    }
+
+    public sealed record ReleaseRequest(byte[] RowVersion);
+    private static async Task<IResult> Release(Guid tenant,Guid id,ReleaseRequest input,MediaAssetDbContext db,
+        TenantAccess access,ClaimsPrincipal user,CancellationToken ct)
+    {
+        if (!await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        var row=await db.Quarantine.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
+        if (row is null) return Results.NotFound();
+        if (row.Status!="Held" || input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
+        row.Status="Released"; row.ResolvedUtc=DateTimeOffset.UtcNow; row.ResolvedBy=Actor(user);
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
+        return Results.NoContent();
+    }
+}
