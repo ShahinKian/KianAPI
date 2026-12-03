@@ -50,6 +50,7 @@ public static class PlatformModules
             MediaQuarantineEndpoints.Map(app);
             MediaRetentionEndpoints.Map(app);
             MediaReplicaEndpoints.Map(app);
+            MediaVariantReplicaEndpoints.Map(app);
             MediaCapacityReconciliationEndpoints.Map(app);
         }
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Library")))
