@@ -59,6 +59,7 @@ public static class PlatformInfrastructure
                     string.IsNullOrWhiteSpace(config.GetConnectionString("RabbitMQ")) ||
                     string.IsNullOrWhiteSpace(config.GetConnectionString("Library")))
                     throw new InvalidOperationException("Queued watermark requires RabbitMQ, Library and distributed watermark cache/admission.");
+                services.AddSingleton<WatermarkQueueReservation>();
                 services.AddSingleton<WatermarkJobQueue>();
                 if(config.GetValue<bool>("MediaProtection:WatermarkWorkerEnabled"))
                     services.AddHostedService<WatermarkJobWorker>();

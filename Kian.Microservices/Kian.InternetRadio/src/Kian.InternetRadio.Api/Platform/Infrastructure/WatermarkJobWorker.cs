@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 
 public sealed class WatermarkJobWorker(ConnectionFactory factory,IServiceScopeFactory scopes,MediaStorageRouter router,
-    StorageHealthRegistry health,SessionWatermarkCache cache,IConfiguration config,ILogger<WatermarkJobWorker> logger) : BackgroundService
+    StorageHealthRegistry health,SessionWatermarkCache cache,WatermarkQueueReservation reservations,WatermarkJobQueue queue,IConfiguration config,ILogger<WatermarkJobWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -24,21 +24,42 @@ public sealed class WatermarkJobWorker(ConnectionFactory factory,IServiceScopeFa
                 var consumer=new AsyncEventingBasicConsumer(channel);
                 consumer.ReceivedAsync+=async (_,delivery)=>
                 {
-                    bool ok=false;
+                    bool ok=false; bool transient=false; WatermarkJob? job=null;
                     try
                     {
                         if(delivery.Body.Length>4096) throw new InvalidDataException("Invalid job envelope.");
-                        var job=JsonSerializer.Deserialize<WatermarkJob>(delivery.Body.Span)
+                        job=JsonSerializer.Deserialize<WatermarkJob>(delivery.Body.Span)
                             ??throw new InvalidDataException("Invalid job.");
+                        if(job.ReservationId==Guid.Empty || job.Attempt is <1 or >3 || !await reservations.IsCurrentAsync(job,stoppingToken))
+                        {
+                            await channel.BasicNackAsync(delivery.DeliveryTag,false,false,stoppingToken);
+                            return;
+                        }
                         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-                        timeout.CancelAfter(TimeSpan.FromSeconds(40));
-                        ok=await ProcessAsync(job,timeout.Token);
+                        var remaining=job.DeadlineUtc-DateTimeOffset.UtcNow;
+                        if(remaining>TimeSpan.Zero) timeout.CancelAfter(remaining<TimeSpan.FromSeconds(40)?remaining:TimeSpan.FromSeconds(40));
+                        else timeout.Cancel();
+                        var result=await ProcessAsync(job,timeout.Token);
+                        ok=result==1; transient=result==2;
                     }
                     catch(Exception ex) when(!stoppingToken.IsCancellationRequested)
-                    { logger.LogWarning("Watermark job failed: {ErrorType}",ex.GetType().Name); }
+                    { transient=true; logger.LogWarning("Watermark job failed: {ErrorType}",ex.GetType().Name); }
                     if(stoppingToken.IsCancellationRequested) return;
+                    if(!ok && transient && job is not null && job.Attempt is >=1 and <3 &&
+                        job.DeadlineUtc>DateTimeOffset.UtcNow.AddSeconds(5))
+                    {
+                        try
+                        {
+                            await queue.PublishAsync(job with {Attempt=job.Attempt+1},WatermarkJobQueue.Retry,stoppingToken);
+                            await channel.BasicAckAsync(delivery.DeliveryTag,false,stoppingToken);
+                            return;
+                        }
+                        catch(Exception ex) when(!stoppingToken.IsCancellationRequested)
+                        { logger.LogWarning("Watermark retry publication failed: {ErrorType}",ex.GetType().Name); }
+                    }
                     if(ok) await channel.BasicAckAsync(delivery.DeliveryTag,false,stoppingToken);
                     else await channel.BasicNackAsync(delivery.DeliveryTag,false,false,stoppingToken);
+                    if(job is not null && job.ReservationId!=Guid.Empty) await reservations.ReleaseAsync(job);
                 };
                 await channel.BasicConsumeAsync(WatermarkJobQueue.Queue,false,consumer,stoppingToken);
                 while(connection.IsOpen && channel.IsOpen) await Task.Delay(TimeSpan.FromSeconds(2),stoppingToken);
@@ -52,14 +73,14 @@ public sealed class WatermarkJobWorker(ConnectionFactory factory,IServiceScopeFa
         }
     }
 
-    private async Task<bool> ProcessAsync(WatermarkJob job,CancellationToken ct)
+    private async Task<int> ProcessAsync(WatermarkJob job,CancellationToken ct)
     {
         var now=DateTimeOffset.UtcNow;
         if(job.DeadlineUtc<=now || job.DeadlineUtc>now.AddSeconds(45) || job.TenantId==Guid.Empty ||
             job.SessionId==Guid.Empty || job.AssetId==Guid.Empty || job.VariantId==Guid.Empty ||
             job.SourceHash is not {Length:64} || !job.SourceHash.All(char.IsAsciiHexDigit) ||
             job.Segment is null || !Regex.IsMatch(job.Segment,@"^seg[0-9]{6}\.ts$") ||
-            (job.Rendition is not null && !Regex.IsMatch(job.Rendition,@"^v[0-9]{1,4}$"))) return false;
+            (job.Rendition is not null && !Regex.IsMatch(job.Rendition,@"^v[0-9]{1,4}$"))) return 0;
         await using var scope=scopes.CreateAsyncScope();
         var library=scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
         var media=scope.ServiceProvider.GetRequiredService<MediaAssetDbContext>();
@@ -67,7 +88,7 @@ public sealed class WatermarkJobWorker(ConnectionFactory factory,IServiceScopeFa
             x.Id==job.SessionId && x.AssetId==job.AssetId && x.HlsVariantId==job.VariantId && x.MediaKind=="Video" &&
             x.EmbeddedWatermarkRequired && x.EndedUtc==null && x.ExpiresUtc>now,ct);
         if(session is null || !await PlaybackWatermark.IsCurrentAsync(library,session,ct) ||
-            !await PlaybackAccess.IsPublishedAsync(library,job.TenantId,session.CenterId,session.ContentId,now,ct)) return false;
+            !await PlaybackAccess.IsPublishedAsync(library,job.TenantId,session.CenterId,session.ContentId,now,ct)) return 0;
         var asset=await media.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==job.TenantId && x.Id==job.AssetId &&
             x.ContentId==session.ContentId && x.Status=="Ready",ct);
         var variant=await media.Variants.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==job.TenantId && x.Id==job.VariantId &&
@@ -75,10 +96,11 @@ public sealed class WatermarkJobWorker(ConnectionFactory factory,IServiceScopeFa
         if(asset is null || variant is null || variant.ObjectPrefix!=$"tenants/{job.TenantId:D}/assets/{job.AssetId:D}/hls/{job.VariantId:D}/" ||
             (job.Rendition is null?variant.ManifestName!="index.m3u8":variant.ManifestName!="master.m3u8") ||
             await media.VariantDisposals.AnyAsync(x=>x.TenantId==job.TenantId && x.VariantId==job.VariantId && x.Status=="Held",ct) ||
-            await media.WatermarkPolicies.AnyAsync(x=>x.TenantId==job.TenantId && x.Enabled && (variant.WatermarkRevision==null || x.Revision!=variant.WatermarkRevision),ct)) return false;
+            await media.WatermarkPolicies.AnyAsync(x=>x.TenantId==job.TenantId && x.Enabled && (variant.WatermarkRevision==null || x.Revision!=variant.WatermarkRevision),ct)) return 0;
         var bytes=await HlsSegmentSource.ReadAsync(media,router,variant,(job.Rendition is null?"":job.Rendition+"/")+job.Segment,config,health,ct);
-        if(bytes is null || !string.Equals(Convert.ToHexString(SHA256.HashData(bytes)),job.SourceHash,StringComparison.Ordinal)) return false;
+        if(bytes is null) return 2;
+        if(!string.Equals(Convert.ToHexString(SHA256.HashData(bytes)),job.SourceHash,StringComparison.Ordinal)) return 0;
         // Only worker-side call may render in queued mode. The normal cache handles distributed leases.
-        return await cache.RenderAsync(bytes,session,variant.Id,job.Rendition,job.Segment,ct,worker:true) is not null;
+        return await cache.RenderAsync(bytes,session,variant.Id,job.Rendition,job.Segment,ct,worker:true) is not null?1:2;
     }
 }
