@@ -15,6 +15,8 @@ public static class MediaJobEndpoints
         group.MapGet("/",List);
         group.MapGet("/storage-usage",Usage);
         group.MapPost("/{asset:guid}/retry",Retry);
+        group.MapPost("/{asset:guid}/reprocess",Reprocess);
+        group.MapGet("/{asset:guid}/versions",Versions);
     }
 
     private static Task<bool> Allowed(TenantPermissionService permissions,ClaimsPrincipal user,Guid tenant,CancellationToken ct) =>
@@ -31,7 +33,7 @@ public static class MediaJobEndpoints
         if (status is not null) query=query.Where(x=>x.Status==status);
         return Results.Ok(await query.OrderByDescending(x=>x.CreatedUtc).ThenBy(x=>x.Id)
             .Skip((page-1)*size).Take(size).Select(x=>new { x.Id,x.ContentId,x.Name,x.Status,x.SizeBytes,
-                x.ProcessingAttempts,x.ProcessingError,x.ProcessingLeaseUntilUtc,x.CreatedUtc,x.RowVersion }).ToListAsync(ct));
+                x.ReprocessRequested,x.RequestedMaxHeight,x.ProcessingAttempts,x.ProcessingError,x.ProcessingLeaseUntilUtc,x.CreatedUtc,x.RowVersion }).ToListAsync(ct));
     }
 
     private static async Task<IResult> Usage(Guid tenant,MediaAssetDbContext db,
@@ -40,6 +42,39 @@ public static class MediaJobEndpoints
     {
         if (!await Allowed(permissions,user,tenant,ct)) return Results.NotFound();
         return Results.Ok(await quota.UsageAsync(db,tenant,await quota.LimitAsync(tenant,ct),ct));
+    }
+
+    public sealed record ReprocessRequest(int? MaxHeight,byte[] RowVersion);
+    private static async Task<IResult> Reprocess(Guid tenant,Guid asset,ReprocessRequest input,MediaAssetDbContext db,
+        LibraryDbContext library,TenantPermissionService permissions,ClaimsPrincipal user,CancellationToken ct)
+    {
+        if(!await Allowed(permissions,user,tenant,ct)) return Results.NotFound();
+        if(input.RowVersion is null || input.MaxHeight is not (null or 360 or 480 or 720 or 1080)) return Results.BadRequest();
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+        var row=await db.Assets.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==asset,ct);
+        if(row is null) return Results.NotFound();
+        if(row.Status!="Ready" || row.ReprocessRequested || row.ProcessingLeaseId!=null ||
+            !row.RowVersion.SequenceEqual(input.RowVersion) ||
+            !(row.ContentType.StartsWith("audio/",StringComparison.Ordinal) || row.ContentType.StartsWith("video/",StringComparison.Ordinal))) return Results.Conflict();
+        if(!await library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==row.ContentId && x.Status!="Archived",ct))
+            return Results.Conflict();
+        row.ReprocessRequested=true; row.RequestedMaxHeight=input.MaxHeight;
+        row.ProcessingAttempts=0; row.ProcessingError=null;
+        var now=DateTimeOffset.UtcNow;
+        db.Outbox.Add(new MediaOutbox { TenantId=tenant,Type="media.uploaded",CreatedUtc=now,NextAttemptUtc=now,
+            Payload=JsonSerializer.Serialize(new { assetId=asset,contentId=row.ContentId }) });
+        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+        return Results.Accepted(value:new { assetId=asset,row.ReprocessRequested,row.RowVersion });
+    }
+
+    private static async Task<IResult> Versions(Guid tenant,Guid asset,MediaAssetDbContext db,
+        TenantPermissionService permissions,ClaimsPrincipal user,CancellationToken ct,int page=1,int size=25)
+    {
+        if(!await Allowed(permissions,user,tenant,ct)) return Results.NotFound();
+        if(page is <1 or >100000 || size is <1 or >100) return Results.BadRequest();
+        return Results.Ok(await db.Variants.AsNoTracking().Where(x=>x.TenantId==tenant && x.AssetId==asset)
+            .OrderByDescending(x=>x.CreatedUtc).ThenBy(x=>x.Id).Skip((page-1)*size).Take(size)
+            .Select(x=>new { x.Id,x.Format,x.IsActive,x.Height,x.SizeBytes,x.CreatedUtc,x.RetiredUtc,x.WatermarkRevision }).ToListAsync(ct));
     }
 
     public sealed record RetryRequest(byte[] RowVersion);

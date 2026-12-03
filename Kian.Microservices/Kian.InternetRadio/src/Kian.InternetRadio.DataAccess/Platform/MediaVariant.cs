@@ -2,6 +2,8 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 
 public sealed class MediaVariant
 {
+    public bool IsActive { get; set; } = true;
+    public DateTimeOffset? RetiredUtc { get; set; }
     public Guid? WatermarkRevision { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid AssetId { get; set; }

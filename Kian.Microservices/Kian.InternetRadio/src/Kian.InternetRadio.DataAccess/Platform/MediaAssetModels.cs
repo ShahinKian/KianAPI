@@ -13,6 +13,8 @@ public sealed class MediaAsset
     public int? Width { get; set; }
     public int? Height { get; set; }
     public string? Sha256 { get; set; }
+    public bool ReprocessRequested { get; set; }
+    public int? RequestedMaxHeight { get; set; }
     public long ReservedDerivativeBytes { get; set; }
     public int ProcessingAttempts { get; set; }
     public Guid? ProcessingLeaseId { get; set; }

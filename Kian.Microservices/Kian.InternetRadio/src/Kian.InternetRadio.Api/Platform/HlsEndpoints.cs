@@ -26,7 +26,7 @@ public static partial class HlsEndpoints
 
     private static async Task<IResult> Manifest(Guid tenant, Guid asset, MediaAssetDbContext db,
         LibraryDbContext library, TenantAccess access, ClaimsPrincipal user, IAmazonS3 storage,
-        PrivateMediaOptions options, HttpContext http, CancellationToken ct, Guid sessionId, string? rendition = null)
+        PrivateMediaOptions options, HttpContext http, CancellationToken ct, Guid sessionId, string? rendition = null, Guid? version = null)
     {
         var row = await db.Assets.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant &&
             x.Id == asset && x.Status == "Ready", ct);
@@ -40,7 +40,7 @@ public static partial class HlsEndpoints
         var now = DateTimeOffset.UtcNow;
         if (!await PlaybackAccess.IsPublishedAsync(library,tenant,session.CenterId,row.ContentId,now,ct)) return Results.NotFound();
         var variant = await db.Variants.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant &&
-            x.AssetId == asset && x.Format == "HLS", ct);
+            x.AssetId == asset && x.Format == "HLS" && (version.HasValue ? x.Id==version.Value : x.IsActive), ct);
         if (variant is null) return Results.NotFound();
         if (row.ContentType.StartsWith("video/",StringComparison.Ordinal) &&
             await db.WatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled && (variant.WatermarkRevision==null || x.Revision!=variant.WatermarkRevision),ct))
@@ -67,7 +67,7 @@ public static partial class HlsEndpoints
                 var match=Regex.Match(line,",URI=\"([as][0-7])/index\\.m3u8\"$");
                 if (!match.Success || line.IndexOf("URI=",StringComparison.OrdinalIgnoreCase)!=match.Index+1)
                     return Results.Problem("Invalid track URI.");
-                content.AppendLine(line[..match.Index]+$",URI=\"?sessionId={sessionId:D}&rendition={match.Groups[1].Value}\"");
+                content.AppendLine(line[..match.Index]+$",URI=\"?sessionId={sessionId:D}&version={variant.Id:D}&rendition={match.Groups[1].Value}\"");
                 continue;
             }
             if (line.StartsWith('#') || string.IsNullOrWhiteSpace(line)) content.AppendLine(line);
@@ -78,7 +78,7 @@ public static partial class HlsEndpoints
                     var parts = line.Split('/');
                     if (parts.Length != 2 || !RenditionPattern().IsMatch(parts[0]) || parts[1] != "index.m3u8")
                         return Results.Problem("Invalid rendition.");
-                    content.AppendLine($"?sessionId={sessionId:D}&rendition={parts[0]}");
+                    content.AppendLine($"?sessionId={sessionId:D}&version={variant.Id:D}&rendition={parts[0]}");
                     continue;
                 }
                 if (!SegmentPattern().IsMatch(line)) return Results.Problem("Invalid segment.");

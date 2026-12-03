@@ -79,7 +79,7 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
         model.Entity<MediaVariant>(e =>
         {
             e.ToTable("MediaVariant"); e.HasKey(x => x.Id);
-            e.HasIndex(x => new { x.TenantId, x.AssetId, x.Format }).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.AssetId, x.Format }).IsUnique().HasFilter("[IsActive]=1");
             e.HasOne<MediaAsset>().WithMany().HasForeignKey(x => new { x.TenantId, x.AssetId })
                 .HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
             e.Property(x => x.Format).HasMaxLength(20);
