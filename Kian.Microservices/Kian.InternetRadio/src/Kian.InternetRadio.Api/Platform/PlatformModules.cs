@@ -53,6 +53,7 @@ public static class PlatformModules
             MediaReplicaEndpoints.Map(app);
             MediaColdRestoreEndpoints.Map(app);
             HlsColdRestoreEndpoints.Map(app);
+            MediaColdTransitionEndpoints.Map(app);
             MediaRelocationEndpoints.Map(app);
             MediaVariantReplicaEndpoints.Map(app);
             MediaVariantRelocationEndpoints.Map(app);
