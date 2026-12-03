@@ -67,7 +67,7 @@ public static class MediaVariantDisposalEndpoints
         if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
         var hold=await db.VariantDisposals.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
         if(hold is null) return Results.NotFound();
-        if(hold.Status!="Held" || input.RowVersion is null || !hold.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
+        if(hold.Status!="Held" || hold.DeletionStarted || input.RowVersion is null || !hold.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
         hold.Status="Released"; hold.ResolvedUtc=DateTimeOffset.UtcNow; hold.ResolvedBy=Actor(user);
         try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { return Results.Conflict(); }
         return Results.NoContent();
@@ -101,11 +101,17 @@ public static class MediaVariantDisposalEndpoints
                     @"^(master\.m3u8|((v[0-9]{1,4}|[as][0-7])/)?(index\.m3u8|seg[0-9]{6}\.(ts|vtt)))$"))
                 return Results.Conflict("Unexpected object; manual review required.");
         }
+        // Persist irreversible intent before issuing any destructive storage call.
+        if(!hold.DeletionStarted)
+        {
+            hold.DeletionStarted=true;
+            await db.SaveChangesAsync(ct);
+        }
+        await tx.CommitAsync(ct);
         foreach(var item in objects)
             await target.Client.DeleteObjectAsync(new DeleteObjectRequest
                 { BucketName=target.Options.Bucket,Key=item.Key },ct);
-        await tx.CommitAsync(ct);
-        return Results.Ok(new { processed=objects.Count,requiresAbsenceConfirmation=true });
+        return Results.Ok(new { processed=objects.Count,requiresAbsenceConfirmation=true,rowVersion=hold.RowVersion });
     }
     private static async Task<IResult> Confirm(Guid tenant,Guid id,Request input,MediaAssetDbContext db,LibraryDbContext library,
         MediaStorageRouter router,TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)

@@ -9,6 +9,7 @@ public sealed class MediaVariantDisposal
     public string LocationCode { get; set; } = "";
     public string ObjectPrefix { get; set; } = "";
     public long SizeBytes { get; set; }
+    public bool DeletionStarted { get; set; }
     public string Status { get; set; } = "Held";
     public DateTimeOffset CreatedUtc { get; set; }
     public DateTimeOffset EligibleUtc { get; set; }
