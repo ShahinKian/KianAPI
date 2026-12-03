@@ -5,7 +5,7 @@ using Kian.InternetRadio.DataAccess.Platform;
 namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 
 // Transport encryption for proxied TS segments. This is not DRM.
-public sealed class HlsSessionEncryption(IConfiguration config,IHlsMasterKeySource keys,RemoteHlsKeyDerivation remote)
+public sealed class HlsSessionEncryption(IConfiguration config,IHlsMasterKeySource keys,RemoteHlsKeyDerivation remote,HlsDerivedKeyCache cache)
 {
     public const int SegmentsPerKey=10;
     public static bool Enabled(IConfiguration configuration)=>configuration.GetValue<bool>("MediaProtection:HlsAes128Enabled");
@@ -32,7 +32,8 @@ public sealed class HlsSessionEncryption(IConfiguration config,IHlsMasterKeySour
         if(!ValidVersion(version) || group is <0 or >99999 || session.AssetId is null || session.HlsVariantId!=variant || !string.Equals(session.HlsKeyVersion,version,StringComparison.Ordinal))
             throw new InvalidDataException("Invalid key context.");
         var info=Encoding.UTF8.GetBytes($"kian:hls:aes128:v1:{version}:{session.TenantId:D}:{session.UserId}:{session.Id:D}:{session.AssetId:D}:{variant:D}:{rendition??"root"}:{group}");
-        if(remote.Enabled) return await remote.DeriveAsync(version,info,ct);
+        if(remote.Enabled) return await cache.GetAsync(info,version,session.TenantId,session.Id,session.ExpiresUtc,
+            token=>remote.DeriveAsync(version,info,token),ct);
         var master=keys.Read(version);
         try
         {

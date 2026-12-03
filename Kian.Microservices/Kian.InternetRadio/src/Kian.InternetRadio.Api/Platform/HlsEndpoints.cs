@@ -72,7 +72,20 @@ public static partial class HlsEndpoints
                 keyGroup.Value is <0 or >99999 || (variant.ManifestName=="master.m3u8" && rendition is null) ||
                 rendition?.StartsWith("s",StringComparison.Ordinal)==true) return Results.NotFound();
             http.Response.Headers.CacheControl="private, no-store";
-            try { return Results.Bytes(await encryption.DeriveAsync(session,variant.Id,rendition,keyGroup.Value,keyVersion,ct),"application/octet-stream"); }
+            try
+            {
+                var key=await encryption.DeriveAsync(session,variant.Id,rendition,keyGroup.Value,keyVersion,ct);
+                try
+                {
+                    if(!await StillAuthorized(library,session,configuration,ct))
+                    {
+                        System.Security.Cryptography.CryptographicOperations.ZeroMemory(key);
+                        return Results.StatusCode(410);
+                    }
+                    return new HlsKeyResponse(key);
+                }
+                catch { System.Security.Cryptography.CryptographicOperations.ZeroMemory(key); throw; }
+            }
             catch(Exception) { return Results.StatusCode(503); }
         }
         if(segment is not null)
@@ -105,6 +118,7 @@ public static partial class HlsEndpoints
                 try { segmentBytes=await encryption.EncryptAsync(segmentBytes,session,variant.Id,rendition,segment,keyVersion!,ct); }
                 catch(Exception) { return Results.StatusCode(503); }
             }
+            if(!await StillAuthorized(library,session,configuration,ct)) return Results.StatusCode(410);
             http.Response.Headers.CacheControl="private, no-store";
             return Results.Bytes(segmentBytes,segment.EndsWith(".vtt",StringComparison.Ordinal)?"text/vtt":"video/mp2t");
         }
@@ -173,5 +187,14 @@ public static partial class HlsEndpoints
         }
         http.Response.Headers.CacheControl = "private, no-store";
         return Results.Text(content.ToString(), "application/vnd.apple.mpegurl");
+    }
+    private static async Task<bool> StillAuthorized(LibraryDbContext db,PlaybackSession session,IConfiguration config,CancellationToken ct)
+    {
+        var now=DateTimeOffset.UtcNow;
+        return await db.PlaybackSessions.AnyAsync(x=>x.Id==session.Id && x.TenantId==session.TenantId &&
+            x.UserId==session.UserId && x.EndedUtc==null && x.ExpiresUtc>now,ct) &&
+            (session.HlsKeyVersion is null || await HlsKeyLifecycle.CanDeliverAsync(db,session.HlsKeyVersion,config,ct)) &&
+            await PlaybackWatermark.IsCurrentAsync(db,session,ct) &&
+            await PlaybackAccess.IsPublishedAsync(db,session.TenantId,session.CenterId,session.ContentId,now,ct);
     }
 }
