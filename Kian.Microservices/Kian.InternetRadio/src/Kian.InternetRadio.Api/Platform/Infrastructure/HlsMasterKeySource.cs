@@ -38,6 +38,7 @@ public sealed class HlsMasterKeySource(IConfiguration config) : IHlsMasterKeySou
             }
             catch { CryptographicOperations.ZeroMemory(material); throw; }
         }
+        else if(mode=="WrappedSecret") return new WrappedHlsMasterKeySource(config).Read(version);
         else throw new InvalidOperationException("Unsupported HLS key source.");
         if(material.Length==32) return material;
         CryptographicOperations.ZeroMemory(material);
