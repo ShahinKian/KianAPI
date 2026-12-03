@@ -1,6 +1,7 @@
 using Amazon.S3;
 using Amazon.Runtime;
 using RabbitMQ.Client;
+using StackExchange.Redis;
 
 namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 
@@ -34,6 +35,12 @@ public static class PlatformInfrastructure
             services.AddSingleton<HlsSegmentConcurrency>();
             services.AddSingleton<SessionSegmentWatermark>();
             services.AddSingleton<SessionWatermarkCache>();
+            if(config.GetValue<bool>("MediaProtection:DistributedWatermarkAdmissionEnabled"))
+            {
+                if(string.IsNullOrWhiteSpace(redis)) throw new InvalidOperationException("Distributed watermark admission requires Redis.");
+                services.AddSingleton<IConnectionMultiplexer>(_=>ConnectionMultiplexer.Connect(redis));
+                services.AddSingleton<DistributedWatermarkAdmission>();
+            }
             if(config.GetValue<bool>("Storage:HealthMonitoringEnabled")) services.AddHostedService<StorageHealthWorker>();
             services.AddSingleton<IPrivateMediaStore, S3MediaStore>();
             services.AddSingleton<HlsTranscoder>();

@@ -5,7 +5,7 @@ using System.Security.Cryptography;
 namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 
 // Dedicated bounded process-local cache; never shared with general application cache.
-public sealed class SessionWatermarkCache(IConfiguration config,SessionSegmentWatermark renderer) : IDisposable
+public sealed class SessionWatermarkCache(IConfiguration config,SessionSegmentWatermark renderer,IServiceProvider services) : IDisposable
 {
     private readonly MemoryCache cache=new(new MemoryCacheOptions
     {
@@ -35,6 +35,10 @@ public sealed class SessionWatermarkCache(IConfiguration config,SessionSegmentWa
         }
         try
         {
+            var distributed=config.GetValue<bool>("MediaProtection:DistributedWatermarkAdmissionEnabled");
+            var coordinator=distributed?services.GetRequiredService<DistributedWatermarkAdmission>():null;
+            await using var lease=coordinator is null?null:await coordinator.TryAcquireAsync(session.TenantId,key,ct);
+            if(distributed && lease is null) return null;
             var bytes=await renderer.RenderAsync(input,session,segment,ct);
             if(bytes is null) return null;
             var ttl=TimeSpan.FromSeconds(Math.Clamp(config.GetValue("MediaProtection:WatermarkCacheSeconds",60),5,120));
