@@ -6,7 +6,7 @@ using System.Security.Cryptography;
 
 namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 
-public sealed class MediaRelocationWorker(IServiceScopeFactory scopes,MediaStorageRouter router,ILogger<MediaRelocationWorker> logger) : BackgroundService
+public sealed class MediaRelocationWorker(IServiceScopeFactory scopes,MediaStorageRouter router,IConfiguration config,ILogger<MediaRelocationWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -64,6 +64,19 @@ public sealed class MediaRelocationWorker(IServiceScopeFactory scopes,MediaStora
             move.SizeBytes>20L*1024*1024*1024) throw new InvalidDataException("Relocation source changed.");
         var source=router.Resolve(move.SourceCode);
         var target=router.Resolve(move.DestinationCode);
+        var sourceKey=key;
+        if(move.RecoveryReplicaId is Guid replicaId)
+        {
+            if(!config.GetValue<bool>("MediaMaintenance:ReplicaRecoveryEnabled"))
+                throw new InvalidOperationException("Replica recovery disabled.");
+            var copy=await db.Replicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==move.TenantId &&
+                x.Id==replicaId && x.AssetId==move.AssetId && x.Status=="Verified" && x.LeaseId==null &&
+                x.DestinationCode==move.DestinationCode && x.Sha256==move.Sha256 && x.SizeBytes==move.SizeBytes,ct);
+            if(copy is null || !await db.StorageLocations.AnyAsync(x=>x.Code==move.DestinationCode && x.Enabled && !x.IsArchive,ct) ||
+                await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==move.TenantId && x.Kind=="Original" &&
+                    x.ReplicaId==replicaId && x.Status=="Held",ct)) throw new InvalidDataException("Recovery replica unavailable.");
+            source=target; sourceKey=MediaReplicaWorker.Key(copy);
+        }
         // Existing destination must match exactly; never replace a conflicting object.
         try
         {
@@ -73,7 +86,7 @@ public sealed class MediaRelocationWorker(IServiceScopeFactory scopes,MediaStora
             return;
         }
         catch(AmazonS3Exception ex) when(ex.StatusCode==System.Net.HttpStatusCode.NotFound) { }
-        using var original=await source.Client.GetObjectAsync(new GetObjectRequest{BucketName=source.Options.Bucket,Key=key},ct);
+        using var original=await source.Client.GetObjectAsync(new GetObjectRequest{BucketName=source.Options.Bucket,Key=sourceKey},ct);
         if(original.ContentLength!=move.SizeBytes) throw new InvalidDataException("Source size mismatch.");
         var upload=await target.Client.InitiateMultipartUploadAsync(new InitiateMultipartUploadRequest
             { BucketName=target.Options.Bucket,Key=key,ContentType=asset.ContentType },ct);

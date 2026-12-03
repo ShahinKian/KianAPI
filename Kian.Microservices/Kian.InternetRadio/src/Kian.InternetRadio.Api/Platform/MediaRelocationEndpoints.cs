@@ -19,6 +19,7 @@ public static class MediaRelocationEndpoints
             .RequireAuthorization("PlatformAdmin").RequireRateLimiting("tenant-api");
         g.MapGet("/",List);
         g.MapPost("/assets/{asset:guid}",Reserve);
+        g.MapPost("/replicas/{replica:guid}/recover",Recover);
         g.MapPost("/{id:guid}/promote",Promote);
         g.MapPost("/{id:guid}/retry-copy",RetryCopy);
         g.MapPost("/{id:guid}/cancel",Cancel);
@@ -74,6 +75,38 @@ public static class MediaRelocationEndpoints
         db.Relocations.Add(move); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return Results.Accepted(value:move);
     }
+    private static async Task<IResult> Recover(Guid tenant,Guid replica,MediaAssetDbContext db,LibraryDbContext library,
+        MediaStorageRouter router,MediaStorageQuota quota,TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
+    {
+        if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        if(!config.GetValue<bool>("MediaMaintenance:RelocationEnabled") ||
+            !config.GetValue<bool>("MediaMaintenance:RelocationCopyEnabled") ||
+            !config.GetValue<bool>("MediaMaintenance:ReplicaRecoveryEnabled")) return Results.StatusCode(503);
+        if(!long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor)) return Results.Forbid();
+        var limit=await quota.LimitAsync(tenant,ct);
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+        var copy=await db.Replicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==replica &&
+            x.Status=="Verified" && x.LeaseId==null,ct);
+        if(copy is null) return Results.NotFound();
+        var row=await db.Assets.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==copy.AssetId,ct);
+        if(row is null || !Eligible(row) || row.Sha256!=copy.Sha256 || row.SizeBytes!=copy.SizeBytes ||
+            row.SizeBytes>MediaReplicaEndpoints.MaxCopyBytes || row.StorageLocationCode==copy.DestinationCode ||
+            !router.Contains(row.StorageLocationCode) || !router.Contains(copy.DestinationCode) ||
+            !await db.StorageLocations.AnyAsync(x=>x.Code==copy.DestinationCode && x.Enabled && !x.IsArchive,ct) ||
+            await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==tenant && x.Kind=="Original" && x.ReplicaId==copy.Id && x.Status=="Held",ct) ||
+            await db.Relocations.AnyAsync(x=>x.TenantId==tenant && x.AssetId==row.Id && x.Status!="Released",ct) ||
+            await db.Replicas.AnyAsync(x=>x.TenantId==tenant && x.AssetId==row.Id && x.Status!="Verified",ct) ||
+            !await library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==row.ContentId && x.Status=="Archived",ct) ||
+            await library.PlaybackSessions.AnyAsync(x=>x.TenantId==tenant && x.AssetId==row.Id && x.EndedUtc==null && x.ExpiresUtc>DateTimeOffset.UtcNow,ct))
+            return Results.Conflict("Recovery requires an archived asset, verified active replica and no active jobs or sessions.");
+        if(!await quota.CanReserveAsync(db,tenant,row.SizeBytes,limit,ct) ||
+            !await StorageAdmission.FitsAsync(db,copy.DestinationCode,row.SizeBytes,ct)) return Results.Conflict("Insufficient capacity.");
+        var move=new MediaRelocation { TenantId=tenant,AssetId=row.Id,SourceCode=row.StorageLocationCode,
+            DestinationCode=copy.DestinationCode,Sha256=copy.Sha256,SizeBytes=copy.SizeBytes,RecoveryReplicaId=copy.Id,
+            CreatedBy=actor,CreatedUtc=DateTimeOffset.UtcNow,AutoCopy=true,Purpose="Restore" };
+        db.Relocations.Add(move); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+        return Results.Accepted(value:move);
+    }
     private static bool Eligible(MediaAsset row)=>row.Status=="Ready" && !row.ReprocessRequested &&
         row.ProcessingLeaseId==null && row.ReservedDerivativeBytes==0 && row.SizeBytes>0 &&
         row.Sha256 is {Length:64} && row.Sha256.All(char.IsAsciiHexDigit) &&
@@ -111,6 +144,7 @@ public static class MediaRelocationEndpoints
             return Results.Conflict("Source identity changed.");
         var key=MultipartMediaStore.Key(tenant,move.AssetId);
         var target=router.Resolve(move.DestinationCode);
+        if(!await StorageDeletionGuard.IsSafeAsync(target,key,ct)) return Results.Conflict("Unsafe destination storage state.");
         try
         {
             await target.Client.GetObjectMetadataAsync(new GetObjectMetadataRequest{BucketName=target.Options.Bucket,Key=key},ct);
@@ -164,7 +198,10 @@ public static class MediaRelocationEndpoints
             !current.RowVersion.SequenceEqual(input.RowVersion) ||
             await db.Replicas.AnyAsync(x=>x.TenantId==tenant && x.AssetId==row.Id && x.Status!="Verified",ct) ||
             !await db.StorageLocations.AnyAsync(x=>x.Code==move.DestinationCode && x.Enabled,ct)) return Results.Conflict();
-        if(move.Purpose=="Archive" && (!await library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==row.ContentId && x.Status=="Archived",ct) ||
+        if(move.RecoveryReplicaId!=null && (!config.GetValue<bool>("MediaMaintenance:ReplicaRecoveryEnabled") ||
+            !await db.Replicas.AnyAsync(x=>x.TenantId==tenant && x.Id==move.RecoveryReplicaId && x.AssetId==row.Id && x.Status=="Verified" && x.DestinationCode==move.DestinationCode && x.Sha256==move.Sha256 && x.SizeBytes==move.SizeBytes,ct) ||
+            !await db.StorageLocations.AnyAsync(x=>x.Code==move.DestinationCode && x.Enabled && !x.IsArchive,ct))) return Results.Conflict();
+        if((move.Purpose=="Archive" || move.RecoveryReplicaId!=null) && (!await library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==row.ContentId && x.Status=="Archived",ct) ||
             await library.PlaybackSessions.AnyAsync(x=>x.TenantId==tenant && x.AssetId==row.Id && x.EndedUtc==null && x.ExpiresUtc>DateTimeOffset.UtcNow,ct)))
             return Results.Conflict("Archive eligibility changed.");
         row.StorageLocationCode=move.DestinationCode;
@@ -201,6 +238,7 @@ public static class MediaRelocationEndpoints
         deadline.CancelAfter(TimeSpan.FromMinutes(10));
         if(!await VerifyAsync(destination,key,move.SizeBytes,move.Sha256,deadline.Token)) return Results.Conflict("Destination no longer verified.");
         var source=router.Resolve(move.SourceCode);
+        if(!await StorageDeletionGuard.IsSafeAsync(source,key,ct)) return Results.Conflict("Unsafe source storage state.");
         try
         {
             await source.Client.GetObjectMetadataAsync(new GetObjectMetadataRequest{BucketName=source.Options.Bucket,Key=key},ct);

@@ -11,6 +11,7 @@ public sealed class MediaRelocation
     public long SizeBytes { get; set; }
     public string Status { get; set; } = "PendingVerification";
     public string Purpose { get; set; } = "Move";
+    public Guid? RecoveryReplicaId { get; set; }
     public bool AutoCopy { get; set; }
     public int CopyAttempts { get; set; }
     public Guid? CopyLeaseId { get; set; }

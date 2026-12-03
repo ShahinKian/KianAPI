@@ -65,6 +65,7 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
         model.Entity<MediaRelocation>(e =>
         {
             e.ToTable("MediaRelocation"); e.HasKey(x=>x.Id);
+            e.HasIndex(x=>new { x.TenantId,x.RecoveryReplicaId });
             e.Property(x=>x.SourceCode).HasMaxLength(40);
             e.Property(x=>x.DestinationCode).HasMaxLength(40);
             e.Property(x=>x.Sha256).HasMaxLength(64);
