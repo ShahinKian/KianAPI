@@ -49,8 +49,7 @@ public static class MediaCoverEndpoints
     }
 
     private static async Task<IResult> Read(Guid tenant, Guid content, MediaAssetDbContext db, LibraryDbContext library,
-        TenantAccess access, TenantPermissionService permissions, ClaimsPrincipal user, IAmazonS3 storage,
-        PrivateMediaOptions options, HttpContext http, CancellationToken ct)
+        TenantAccess access, TenantPermissionService permissions, ClaimsPrincipal user, MediaStorageRouter router, HttpContext http, CancellationToken ct)
     {
         var item=await library.Contents.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==content,ct);
         if (item is null || !await access.Companies(user).AnyAsync(x=>x.PublicId==tenant,ct)) return Results.NotFound();
@@ -65,6 +64,7 @@ public static class MediaCoverEndpoints
         }
         var cover=await db.Covers.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.ContentId==content,ct);
         string? key=null;
+        var location="primary";
         var source="Default";
         if (cover is not null)
         {
@@ -72,7 +72,7 @@ public static class MediaCoverEndpoints
                 x.ContentId==content && x.Id==cover.AssetId && x.Status=="Ready" &&
                 (x.ContentType=="image/jpeg" || x.ContentType=="image/png" || x.ContentType=="image/webp"),ct);
             if (image is not null && image.StorageKey==MultipartMediaStore.Key(tenant,image.Id))
-            { key=image.StorageKey; source="Custom"; }
+            { key=image.StorageKey; location=image.StorageLocationCode; source="Custom"; }
         }
         if (key is null)
         {
@@ -86,10 +86,11 @@ public static class MediaCoverEndpoints
                 var prefix=$"tenants/{tenant:D}/assets/{preview.AssetId:D}/previews/{preview.Id:D}/";
                 var name=format=="Waveform"?"waveform.png":"thumbnail.jpg";
                 if (preview.ObjectPrefix==prefix && preview.ManifestName==name)
-                { key=prefix+name; source=format; }
+                { key=prefix+name; location=preview.StorageLocationCode; source=format; }
             }
         }
         http.Response.Headers.CacheControl="private, no-store";
+        var (storage,options)=router.Resolve(location);
         var url=key is null?null:storage.GetPreSignedURL(new GetPreSignedUrlRequest
         { BucketName=options.Bucket,Key=key,Verb=HttpVerb.GET,Expires=DateTime.UtcNow.AddMinutes(2) });
         return Results.Ok(new { source,url,expiresInSeconds=key is null?0:120,

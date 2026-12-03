@@ -18,7 +18,7 @@ public static class MediaPreviewEndpoints
 
     private static async Task<IResult> Read(Guid tenant,Guid asset,string kind,MediaAssetDbContext db,
         LibraryDbContext library,TenantAccess access,TenantPermissionService permissions,ClaimsPrincipal user,
-        IAmazonS3 storage,PrivateMediaOptions options,HttpContext http,CancellationToken ct)
+        MediaStorageRouter router,HttpContext http,CancellationToken ct)
     {
         var format = kind switch { "thumbnail"=>"Thumbnail","waveform"=>"Waveform",_=>null };
         if (format is null) return Results.NotFound();
@@ -37,6 +37,7 @@ public static class MediaPreviewEndpoints
         }
         var variant=await db.Variants.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.AssetId==asset && x.Format==format,ct);
         if (variant is null) return Results.NotFound();
+        var (storage,options)=router.Resolve(variant.StorageLocationCode);
         var prefix=$"tenants/{tenant:D}/assets/{asset:D}/previews/{variant.Id:D}/";
         var file=format=="Thumbnail"?"thumbnail.jpg":"waveform.png";
         if (variant.ObjectPrefix!=prefix || variant.ManifestName!=file) return Results.NotFound();

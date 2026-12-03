@@ -51,7 +51,7 @@ public static class MediaAssetEndpoints
     }
 
     private static async Task<IResult> ReadUrl(Guid tenant, Guid asset, MediaAssetDbContext db,
-        LibraryDbContext library, IPrivateMediaStore storage, TenantAccess access, ClaimsPrincipal user, CancellationToken ct, Guid sessionId)
+        LibraryDbContext library, MediaStorageRouter router, TenantAccess access, ClaimsPrincipal user, CancellationToken ct, Guid sessionId)
     {
         if (!await access.Companies(user).AnyAsync(x => x.PublicId == tenant, ct)) return Results.NotFound();
         var row = await db.Assets.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant && x.Id == asset && x.Status == "Ready", ct);
@@ -67,6 +67,7 @@ public static class MediaAssetEndpoints
         if (row.ContentType.StartsWith("video/",StringComparison.Ordinal) &&
             await db.WatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled,ct))
             return Results.Conflict("Original video delivery is disabled by watermark policy.");
-        return Results.Ok(new { url = storage.CreateReadUrl(tenant, asset, TimeSpan.FromMinutes(2)), expiresInSeconds = 120 });
+        var (client,options)=router.Resolve(row.StorageLocationCode);
+        return Results.Ok(new { url = new S3MediaStore(client,options).CreateReadUrl(tenant,asset,TimeSpan.FromMinutes(2)),expiresInSeconds=120 });
     }
 }

@@ -29,6 +29,7 @@ public static class PlatformInfrastructure
             services.AddSingleton<IAmazonS3>(_ => new AmazonS3Client(new BasicAWSCredentials(key, secret),
                 new AmazonS3Config { ServiceURL = endpoint, ForcePathStyle = true, AuthenticationRegion = "us-east-1" }));
             services.AddSingleton(new PrivateMediaOptions(bucket));
+            services.AddSingleton<MediaStorageRouter>();
             services.AddSingleton<IPrivateMediaStore, S3MediaStore>();
             services.AddSingleton<HlsTranscoder>();
             services.AddSingleton<MediaPreviewGenerator>();
