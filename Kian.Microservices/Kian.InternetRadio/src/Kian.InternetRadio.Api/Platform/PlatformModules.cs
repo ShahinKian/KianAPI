@@ -53,6 +53,7 @@ public static class PlatformModules
             MediaReplicaEndpoints.Map(app);
             MediaRelocationEndpoints.Map(app);
             MediaVariantReplicaEndpoints.Map(app);
+            MediaVariantRelocationEndpoints.Map(app);
             MediaReplicaDisposalEndpoints.Map(app);
             MediaCapacityReconciliationEndpoints.Map(app);
         }

@@ -32,6 +32,7 @@ public static class MediaStorageLocationEndpoints
             await db.Variants.AnyAsync(x=>x.StorageLocationCode==code,ct) ||
             await db.Replicas.AnyAsync(x=>x.SourceCode==code || x.DestinationCode==code,ct) ||
             await db.VariantReplicas.AnyAsync(x=>x.SourceCode==code || x.DestinationCode==code,ct) ||
+            await db.VariantRelocations.AnyAsync(x=>x.Status!="Released" && (x.SourceCode==code || x.DestinationCode==code),ct) ||
             await db.Relocations.AnyAsync(x=>x.Status!="Released" && (x.SourceCode==code || x.DestinationCode==code),ct)))
             return Results.Conflict("Cannot change storage class while media or moves exist.");
         row.IsArchive=input.IsArchive;
@@ -70,12 +71,16 @@ public static class MediaStorageLocationEndpoints
         var moves=await db.Relocations.Where(x=>x.Status!="Released")
             .GroupBy(x=>x.Status=="Promoted"?x.SourceCode:x.DestinationCode)
             .Select(g=>new { Code=g.Key,Bytes=g.Sum(x=>x.SizeBytes) }).ToListAsync(ct);
+        var variantMoves=await db.VariantRelocations.Where(x=>x.Status!="Released")
+            .GroupBy(x=>x.Status=="Promoted"?x.SourceCode:x.DestinationCode)
+            .Select(g=>new { Code=g.Key,Bytes=g.Sum(x=>x.SizeBytes) }).ToListAsync(ct);
         return Results.Ok(locations.Select(x=>new { x.Code,x.Name,x.Enabled,x.IsArchive,x.CapacityBytes,
             originalBytes=original.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0,
             reservedBytes=original.FirstOrDefault(a=>a.Code==x.Code)?.Reserved??0,
             replicaBytes=copies.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0,
             variantReplicaBytes=variantCopies.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0,
             archiveVariantReplicaBytes=variantCopies.FirstOrDefault(a=>a.Code==x.Code)?.ArchiveBytes??0,
+            variantRelocationReservedBytes=variantMoves.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0,
             relocationReservedBytes=moves.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0,
             variantBytes=derived.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0 }));
     }
