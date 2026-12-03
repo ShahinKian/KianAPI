@@ -59,7 +59,7 @@ public static class MediaReplicaEndpoints
     }
     // Recovery download is deliberately administrator-only, not a playback failover path.
     private static async Task<IResult> RecoveryUrl(Guid tenant,Guid id,MediaAssetDbContext db,MediaStorageRouter router,
-        TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct)
+        TenantAccess access,ClaimsPrincipal user,HttpContext http,IConfiguration config,CancellationToken ct)
     {
         if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
         var copy=await db.Replicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id && x.Status=="Verified",ct);
@@ -78,6 +78,15 @@ public static class MediaReplicaEndpoints
             var metadata=await target.Client.GetObjectMetadataAsync(new Amazon.S3.Model.GetObjectMetadataRequest
                 { BucketName=target.Options.Bucket,Key=key },ct);
             if(metadata.ContentLength!=copy.SizeBytes) return Results.Conflict("Replica size mismatch.");
+            if(metadata.StorageClass?.Value is "GLACIER" or "DEEP_ARCHIVE")
+            {
+                var until=DateTimeOffset.UtcNow.AddMinutes(3);
+                if(!config.GetValue<bool>("MediaMaintenance:ColdRestoreEnabled") ||
+                    !await db.ColdRestores.AnyAsync(x=>x.TenantId==tenant && x.ReplicaId==id && x.Status=="Available" &&
+                        x.AvailableUntilUtc>until && x.Sha256==copy.Sha256 && x.SizeBytes==copy.SizeBytes,ct) ||
+                    metadata.RestoreInProgress==true || metadata.RestoreExpiration is not DateTime expiry || expiry.ToUniversalTime()<=until.UtcDateTime)
+                    return Results.Conflict("Cold archive requires a verified restore.");
+            }
         }
         catch(Amazon.S3.AmazonS3Exception ex) when(ex.StatusCode==System.Net.HttpStatusCode.NotFound) { return Results.NotFound(); }
         http.Response.Headers.CacheControl="private, no-store";
