@@ -4,6 +4,7 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 
 public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> options) : DbContext(options)
 {
+    public DbSet<HlsColdRestore> HlsColdRestores => Set<HlsColdRestore>();
     public DbSet<MediaColdRestore> ColdRestores => Set<MediaColdRestore>();
     public DbSet<MediaVariantRelocation> VariantRelocations => Set<MediaVariantRelocation>();
     public DbSet<MediaReplicaDisposal> ReplicaDisposals => Set<MediaReplicaDisposal>();
@@ -25,6 +26,18 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
 
     protected override void OnModelCreating(ModelBuilder model)
     {
+        model.Entity<HlsColdRestore>(e =>
+        {
+            e.ToTable("HlsColdRestore"); e.HasKey(x=>x.Id);
+            e.Property(x=>x.LocationCode).HasMaxLength(40);
+            e.Property(x=>x.ObjectPrefix).HasMaxLength(500);
+            e.Property(x=>x.Status).HasMaxLength(20);
+            e.Property(x=>x.Tier).HasMaxLength(20);
+            e.Property(x=>x.Error).HasMaxLength(100);
+            e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasIndex(x=>new { x.TenantId,x.ReplicaId }).IsUnique().HasFilter("[Status] IN ('Queued','Restoring','Available')");
+            e.HasIndex(x=>new { x.Status,x.NextCheckUtc,x.LeaseUntilUtc });
+        });
         model.Entity<MediaColdRestore>(e =>
         {
             e.ToTable("MediaColdRestore"); e.HasKey(x=>x.Id);
