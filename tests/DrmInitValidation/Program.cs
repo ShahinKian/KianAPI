@@ -66,3 +66,34 @@ RejectFragment(Fragment(missingEncryption:true));
 RejectFragment(Fragment(badSize:true));
 RejectFragment(Fragment()[..^1]);
 Console.WriteLine("DRM fragment validation fixtures passed.");
+
+static void RejectInventory(Action action)
+{
+    try { action(); }
+    catch(InvalidDataException) { return; }
+    catch(System.Xml.XmlException) { return; }
+    throw new Exception("Invalid inventory or manifest accepted.");
+}
+var tenant=Guid.NewGuid(); var asset=Guid.NewGuid();
+var hash=new string('A',64);
+var inv=new DrmArtifactInventory(tenant,asset,"pkg","cbcs",new[]{
+    new DrmArtifactEntry("init","init",hash,1),new DrmArtifactEntry("seg","fragment",hash,1),
+    new DrmArtifactEntry("dash","dash",hash,1),new DrmArtifactEntry("hls","hls",hash,1)});
+var digest=DrmInventoryValidator.Digest(inv);
+DrmInventoryValidator.Check(inv,tenant,asset,"pkg","cbcs",digest);
+if(DrmInventoryValidator.Digest(inv with {Artifacts=inv.Artifacts.Reverse().ToArray()})!=digest) throw new Exception("Noncanonical digest.");
+RejectInventory(()=>DrmInventoryValidator.Check(inv,Guid.NewGuid(),asset,"pkg","cbcs",digest));
+RejectInventory(()=>DrmInventoryValidator.Check(inv with {Artifacts=inv.Artifacts.Select(x=>x with {Length=2}).ToArray()},tenant,asset,"pkg","cbcs",digest));
+RejectInventory(()=>DrmInventoryValidator.Digest(inv with {Artifacts=inv.Artifacts.Append(inv.Artifacts[0]).ToArray()}));
+RejectInventory(()=>DrmInventoryValidator.CheckArtifact(inv.Artifacts[0],new byte[]{0}));
+var mpd="<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"static\"><Period><AdaptationSet><ContentProtection schemeIdUri=\"urn:mpeg:dash:mp4protection:2011\" value=\"cbcs\"/><Representation><SegmentList><Initialization sourceURL=\"init\"/><SegmentURL media=\"seg\"/></SegmentList></Representation></AdaptationSet></Period></MPD>";
+if(DrmInventoryValidator.ValidateDash(Encoding.UTF8.GetBytes(mpd),inv).Count!=2) throw new Exception("DASH coverage.");
+RejectInventory(()=>DrmInventoryValidator.ValidateDash(Encoding.UTF8.GetBytes(mpd.Replace("media=\"seg\"","media=\"https://example.com/clear\"")),inv));
+RejectInventory(()=>DrmInventoryValidator.ValidateDash(Encoding.UTF8.GetBytes(mpd.Replace("value=\"cbcs\"","value=\"cenc\"")),inv));
+RejectInventory(()=>DrmInventoryValidator.ValidateDash(Encoding.UTF8.GetBytes("<!DOCTYPE MPD [<!ENTITY x SYSTEM 'file:///etc/passwd'>]>"+mpd),inv));
+var hls="#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://key\",KEYFORMAT=\"com.apple.streamingkeydelivery\"\n#EXT-X-MAP:URI=\"init\"\n#EXTINF:4.0,\nseg\n#EXT-X-ENDLIST\n";
+if(DrmInventoryValidator.ValidateHls(Encoding.UTF8.GetBytes(hls),inv).Count!=2) throw new Exception("HLS coverage.");
+RejectInventory(()=>DrmInventoryValidator.ValidateHls(Encoding.UTF8.GetBytes(hls.Replace("METHOD=SAMPLE-AES","METHOD=NONE")),inv));
+RejectInventory(()=>DrmInventoryValidator.ValidateHls(Encoding.UTF8.GetBytes(hls.Replace("\nseg\n","\n../seg\n")),inv));
+RejectInventory(()=>DrmInventoryValidator.ValidateHls(Encoding.UTF8.GetBytes(hls.Replace("#EXT-X-ENDLIST","")),inv));
+Console.WriteLine("DRM inventory and manifest fixtures passed.");

@@ -20,6 +20,7 @@ public sealed record DrmCleanupReceipt(Guid TenantId,Guid AssetId,Guid JobId,str
 
 public interface IDrmLicenseProvider
 {
+    Task<DrmArtifactInventory> FetchInventoryAsync(DrmPackage package,string packageSha256,CancellationToken ct);
     Task<byte[]> FetchArtifactAsync(DrmPackage package,string packageSha256,string artifactId,string sha256,CancellationToken ct);
     Task<DrmCleanupReceipt> CleanupAsync(DrmPackagingJob job,CancellationToken ct);
     Task<DrmPackagingReceipt> PackageAsync(DrmPackagingJob job,CancellationToken ct);
@@ -62,6 +63,18 @@ public sealed class HttpDrmLicenseProvider(IHttpClientFactory clients,IConfigura
         }
         if(buffer.Length==0) throw new InvalidDataException("Empty DRM provider response.");
         return buffer.ToArray();
+    }
+    public async Task<DrmArtifactInventory> FetchInventoryAsync(DrmPackage package,string packageSha256,CancellationToken ct)
+    {
+        if(package.Status is not ("Pending" or "Verified") ||
+            packageSha256 is not {Length:64} || !packageSha256.All(char.IsAsciiHexDigit))
+            throw new InvalidDataException("Invalid package identity.");
+        var bytes=await SendAsync(package,"Inventory",new {package.TenantId,package.AssetId,package.ProviderPackageRef,
+            packageSha256},"application/json",1048576,ct);
+        var inventory=JsonSerializer.Deserialize<DrmArtifactInventory>(bytes,new JsonSerializerOptions(JsonSerializerDefaults.Web))
+            ??throw new InvalidDataException("Missing inventory.");
+        DrmInventoryValidator.Check(inventory,package.TenantId,package.AssetId,package.ProviderPackageRef,package.Scheme,packageSha256);
+        return inventory;
     }
     public async Task<byte[]> FetchArtifactAsync(DrmPackage package,string packageSha256,string artifactId,string sha256,CancellationToken ct)
     {

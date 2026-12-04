@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/Infrastructure/DrmInitValidator.cs" Link="DrmInitValidator.cs" />
+    <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/Infrastructure/DrmInventoryValidator.cs" Link="DrmInventoryValidator.cs" />
   </ItemGroup>
 </Project>
