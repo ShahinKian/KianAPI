@@ -1,0 +1,73 @@
+#nullable enable
+using Kian.InternetRadio.DataAccess.Platform;
+
+namespace Kian.InternetRadio.Api.Platform.Infrastructure;
+
+// A bounded, opt-in structural gate. Provider/CDN trust and actual ciphertext verification are separate.
+public sealed class DrmStructuralVerifier(IDrmLicenseProvider provider)
+{
+    private static readonly SemaphoreSlim Slots=new(2,2);
+    public async Task VerifyAsync(DrmPackage package,string digest,CancellationToken ct)
+    {
+        if(!await Slots.WaitAsync(0,ct)) throw new DrmVerificationBusyException();
+        try
+        {
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(60));
+            var token=timeout.Token;
+            var inventory=await provider.FetchInventoryAsync(package,digest,token);
+            DrmInventoryValidator.Check(inventory,package.TenantId,package.AssetId,package.ProviderPackageRef,package.Scheme,digest);
+            if(inventory.Artifacts.Length>128 || inventory.Artifacts.Sum(x=>(long)x.Length)>128L*1024*1024)
+                throw new InvalidDataException("Structural verification budget exceeded.");
+            if((package.Widevine || package.PlayReady) && !inventory.Artifacts.Any(x=>x.Kind=="dash") ||
+                package.FairPlay && !inventory.Artifacts.Any(x=>x.Kind=="hls"))
+                throw new InvalidDataException("Required manifest missing.");
+            var bindings=new List<DrmInventoryValidator.ManifestBinding>();
+            var init=new Dictionary<string,DrmInitValidator.BoundInitialization>(StringComparer.Ordinal);
+            var used=new HashSet<string>(StringComparer.Ordinal);
+            foreach(var entry in inventory.Artifacts.Where(x=>x.Kind is "dash" or "hls"))
+            {
+                token.ThrowIfCancellationRequested();
+                var bytes=await Fetch(entry);
+                var refs=entry.Kind=="dash"?DrmInventoryValidator.ValidateDash(bytes,inventory,bindings):
+                    DrmInventoryValidator.ValidateHls(bytes,inventory,bindings);
+                used.UnionWith(refs);
+                if(bindings.Count>8192) throw new InvalidDataException("Manifest reference budget exceeded.");
+            }
+            if(!used.SetEquals(inventory.Artifacts.Where(x=>x.Kind is "init" or "fragment").Select(x=>x.Id)))
+                throw new InvalidDataException("Unreferenced media artifact.");
+            foreach(var entry in inventory.Artifacts.Where(x=>x.Kind=="init"))
+            {
+                token.ThrowIfCancellationRequested();
+                var bytes=await Fetch(entry);
+                init.Add(entry.Id,DrmInitValidator.BindInitialization(bytes,package.Scheme,package.Widevine,package.PlayReady));
+            }
+            // In this conservative profile a fragment may be shared only with the same init.
+            var links=bindings.GroupBy(x=>x.FragmentId,StringComparer.Ordinal).ToDictionary(x=>x.Key,x=>x.ToArray(),StringComparer.Ordinal);
+            foreach(var entry in inventory.Artifacts.Where(x=>x.Kind=="fragment"))
+            {
+                token.ThrowIfCancellationRequested();
+                if(!links.TryGetValue(entry.Id,out var refs) || refs.Select(x=>x.InitId).Distinct(StringComparer.Ordinal).Count()!=1)
+                    throw new InvalidDataException("Ambiguous fragment initialization.");
+                var track=init[refs[0].InitId];
+                foreach(var link in refs.Where(x=>x.KeyId!=null))
+                {
+                    // Narrow bridge contract: skd identity is exactly the hexadecimal tenc KID.
+                    if(track.Tracks.Any(t=>!string.Equals(t.Kid,link.KeyId,StringComparison.OrdinalIgnoreCase)))
+                        throw new InvalidDataException("FairPlay key identity mismatch.");
+                }
+                var bytes=await Fetch(entry);
+                DrmInitValidator.ValidateBoundFragment(bytes,track);
+            }
+            token.ThrowIfCancellationRequested();
+            async Task<byte[]> Fetch(DrmArtifactEntry entry)
+            {
+                var bytes=await provider.FetchArtifactAsync(package,digest,entry.Id,entry.Sha256,token);
+                DrmInventoryValidator.CheckArtifact(entry,bytes);
+                return bytes;
+            }
+        }
+        finally { Slots.Release(); }
+    }
+}
+public sealed class DrmVerificationBusyException:Exception { }

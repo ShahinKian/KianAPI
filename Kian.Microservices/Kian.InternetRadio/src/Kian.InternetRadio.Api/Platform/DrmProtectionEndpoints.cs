@@ -103,6 +103,18 @@ public static class DrmProtectionEndpoints
             attestation.Widevine!=row.Widevine || attestation.PlayReady!=row.PlayReady || attestation.FairPlay!=row.FairPlay ||
             !string.Equals(attestation.SourceSha256,source.Sha256,StringComparison.OrdinalIgnoreCase) || !ValidHash(attestation.PackageSha256))
             return Results.Conflict("Provider attestation mismatch.");
+        if(http.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>("MediaProtection:Drm:StructuralVerificationRequired"))
+        {
+            try
+            {
+                await http.RequestServices.GetRequiredService<DrmStructuralVerifier>().VerifyAsync(row,attestation.PackageSha256,ct);
+            }
+            catch(DrmVerificationBusyException) { return Results.StatusCode(429); }
+            catch(InvalidDataException) { return Results.Conflict("Structural verification failed."); }
+            catch(System.Xml.XmlException) { return Results.Conflict("Structural verification failed."); }
+            catch(Exception) when(!ct.IsCancellationRequested) { return Results.StatusCode(502); }
+        }
+        if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
         if(!await media.Assets.AnyAsync(x=>x.TenantId==tenant && x.Id==row.AssetId && x.ContentId==row.ContentId &&
             x.Status=="Ready" && x.Sha256==source.Sha256,ct)) return Results.Conflict("Source changed.");
         row.SourceSha256=source.Sha256!.ToUpperInvariant(); row.PackageSha256=attestation.PackageSha256.ToUpperInvariant();

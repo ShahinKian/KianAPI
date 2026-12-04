@@ -12,6 +12,7 @@ public sealed record DrmArtifactInventory(Guid TenantId,Guid AssetId,string Pack
 // Versioned canonical inventory commitment. Explicit, deliberately narrow VOD manifest profiles.
 public static class DrmInventoryValidator
 {
+    public sealed record ManifestBinding(string InitId,string FragmentId,string? KeyId);
     private static bool Id(string? s)=>s is {Length:>0 and <=120} && s.All(c=>char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
     private static bool Hash(string? s)=>s is {Length:64} && s.All(char.IsAsciiHexDigit);
     public static string Digest(DrmArtifactInventory inventory)
@@ -61,7 +62,7 @@ public static class DrmInventoryValidator
             throw new InvalidDataException("Unknown or incompatible manifest artifact.");
         used.Add(id!);
     }
-    public static HashSet<string> ValidateDash(byte[] bytes,DrmArtifactInventory inventory)
+    public static HashSet<string> ValidateDash(byte[] bytes,DrmArtifactInventory inventory,List<ManifestBinding>? bindings=null)
     {
         if(bytes.Length is <1 or >524288) throw new InvalidDataException("Manifest size.");
         var entries=inventory.Artifacts.ToDictionary(x=>x.Id,StringComparer.Ordinal);
@@ -109,13 +110,17 @@ public static class DrmInventoryValidator
                     if(inits.Length!=1 || segments.Length==0 || list.Elements().Count()!=segments.Length+1 ||
                         inits[0].HasElements || segments.Any(x=>x.HasElements)) throw new InvalidDataException("Invalid segment list.");
                     Reference(entries,(string?)inits[0].Attribute("sourceURL"),"init",used);
-                    foreach(var segment in segments) Reference(entries,(string?)segment.Attribute("media"),"fragment",used);
+                    foreach(var segment in segments)
+                    {
+                        Reference(entries,(string?)segment.Attribute("media"),"fragment",used);
+                        bindings?.Add(new ManifestBinding((string)inits[0].Attribute("sourceURL")!, (string)segment.Attribute("media")!,null));
+                    }
                 }
             }
         }
         return used;
     }
-    public static HashSet<string> ValidateHls(byte[] bytes,DrmArtifactInventory inventory)
+    public static HashSet<string> ValidateHls(byte[] bytes,DrmArtifactInventory inventory,List<ManifestBinding>? bindings=null)
     {
         if(bytes.Length is <1 or >524288 || inventory.Scheme!="cbcs") throw new InvalidDataException("Unsupported HLS.");
         var entries=inventory.Artifacts.ToDictionary(x=>x.Id,StringComparer.Ordinal);
@@ -123,6 +128,7 @@ public static class DrmInventoryValidator
         if(lines.Length>10000 || lines[0]!="#EXTM3U") throw new InvalidDataException("Invalid playlist.");
         var used=new HashSet<string>(StringComparer.Ordinal);
         bool key=false,map=false,pending=false,ended=false; int segments=0;
+        string? keyId=null,initId=null;
         foreach(var line in lines.Skip(1))
         {
             if(line.Length==0) continue;
@@ -135,12 +141,12 @@ public static class DrmInventoryValidator
                 if(pending || !line.StartsWith(prefix,StringComparison.Ordinal) || !line.EndsWith(suffix,StringComparison.Ordinal) ||
                     line.Length<=prefix.Length+suffix.Length || !Id(line[prefix.Length..^suffix.Length]))
                     throw new InvalidDataException("Unsupported HLS key.");
-                key=true;
+                keyId=line[prefix.Length..^suffix.Length]; key=true;
             }
             else if(line.StartsWith("#EXT-X-MAP:URI=\"",StringComparison.Ordinal) && line.EndsWith('"'))
             {
                 if(pending || !key || line.Length<=16) throw new InvalidDataException("Invalid map.");
-                Reference(entries,line[16..^1],"init",used); map=true;
+                initId=line[16..^1]; Reference(entries,initId,"init",used); map=true;
             }
             else if(line.StartsWith("#EXTINF:",StringComparison.Ordinal))
             {
@@ -166,7 +172,7 @@ public static class DrmInventoryValidator
             else
             {
                 if(!pending) throw new InvalidDataException("Unsupported playlist construct.");
-                Reference(entries,line,"fragment",used); pending=false; segments++;
+                Reference(entries,line,"fragment",used); bindings?.Add(new ManifestBinding(initId!,line,keyId)); pending=false; segments++;
             }
         }
         if(!ended) throw new InvalidDataException("Missing endlist.");

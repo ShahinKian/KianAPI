@@ -15,6 +15,7 @@ public static class PlatformModules
         services.AddSingleton<Kian.InternetRadio.Api.Platform.Infrastructure.IDrmLicenseProvider,
             Kian.InternetRadio.Api.Platform.Infrastructure.HttpDrmLicenseProvider>();
         services.AddScoped<Kian.InternetRadio.Api.Platform.Infrastructure.DrmPackagingProcessor>();
+        services.AddScoped<Kian.InternetRadio.Api.Platform.Infrastructure.DrmStructuralVerifier>();
         services.AddScoped<Kian.InternetRadio.Api.Platform.Infrastructure.MediaStorageQuota>();
         services.AddScoped<Kian.InternetRadio.Api.Platform.Infrastructure.MediaReferenceCheck>();
         if (configuration.GetConnectionString("TenantProfile") is { Length: > 0 } tenantProfile)

@@ -132,3 +132,12 @@ RejectInventory(()=>DrmInitValidator.ValidateBoundFragment(BoundFragment(size:33
 RejectInventory(()=>DrmInitValidator.ValidateBoundFragment(BoundFragment(size:31),binding));
 RejectInventory(()=>DrmInitValidator.ValidateBoundFragment(BoundFragment(offsetDelta:-1),binding));
 Console.WriteLine("DRM track and sample binding fixtures passed.");
+
+var dashLinks=new List<DrmInventoryValidator.ManifestBinding>();
+DrmInventoryValidator.ValidateDash(Encoding.UTF8.GetBytes(mpd),inv,dashLinks);
+if(dashLinks.Count!=1 || dashLinks[0].InitId!="init" || dashLinks[0].FragmentId!="seg" || dashLinks[0].KeyId!=null)
+    throw new Exception("DASH binding evidence.");
+var hlsLinks=new List<DrmInventoryValidator.ManifestBinding>();
+DrmInventoryValidator.ValidateHls(Encoding.UTF8.GetBytes(hls),inv,hlsLinks);
+if(hlsLinks.Count!=1 || hlsLinks[0].InitId!="init" || hlsLinks[0].FragmentId!="seg" || hlsLinks[0].KeyId!="key")
+    throw new Exception("HLS binding evidence.");
