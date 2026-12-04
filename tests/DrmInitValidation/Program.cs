@@ -1,3 +1,5 @@
+using Kian.InternetRadio.DataAccess.Platform;
+using System.Security.Cryptography;
 using System.Buffers.Binary;
 using System.Text;
 using Kian.InternetRadio.Api.Platform.Infrastructure;
@@ -141,3 +143,61 @@ var hlsLinks=new List<DrmInventoryValidator.ManifestBinding>();
 DrmInventoryValidator.ValidateHls(Encoding.UTF8.GetBytes(hls),inv,hlsLinks);
 if(hlsLinks.Count!=1 || hlsLinks[0].InitId!="init" || hlsLinks[0].FragmentId!="seg" || hlsLinks[0].KeyId!="key")
     throw new Exception("HLS binding evidence.");
+
+var testPackage=new DrmPackage{TenantId=Guid.NewGuid(),AssetId=Guid.NewGuid(),ProviderPackageRef="testpkg",Scheme="cenc",Widevine=true};
+var manifestBytes=Encoding.UTF8.GetBytes(mpd.Replace("value=\"cbcs\"","value=\"cenc\""));
+var artifacts=new Dictionary<string,byte[]>{{"init",BoundInit()},{"seg",BoundFragment()},{"dash",manifestBytes}};
+DrmArtifactInventory MakeInventory(Dictionary<string,byte[]> files)=>new(testPackage.TenantId,testPackage.AssetId,testPackage.ProviderPackageRef,testPackage.Scheme,
+    files.Select(x=>new DrmArtifactEntry(x.Key,x.Key=="dash"?"dash":x.Key=="init"?"init":"fragment",Convert.ToHexString(SHA256.HashData(x.Value)),x.Value.Length)).ToArray());
+var inventory=MakeInventory(artifacts);
+var fake=new FixtureProvider(inventory,artifacts);
+var verifier=new DrmStructuralVerifier(fake);
+var observed=new List<int>();
+var checkedEvidence=await verifier.VerifyAsync(testPackage,DrmInventoryValidator.Digest(inventory),CancellationToken.None,false,
+    (done,total)=>{if(total!=3)throw new Exception("Total");observed.Add(done);return Task.CompletedTask;});
+if(checkedEvidence.ArtifactCount!=3 || checkedEvidence.ByteCount!=artifacts.Values.Sum(x=>x.Length) ||
+    !observed.SequenceEqual(new[]{1,2,3})) throw new Exception("Full verification evidence.");
+static async Task RejectGate(Func<Task> action)
+{
+    try { await action(); } catch(InvalidDataException) { return; }
+    throw new Exception("Invalid package passed structural gate.");
+}
+var digest2=DrmInventoryValidator.Digest(inventory);
+fake.Inventory=inventory with {TenantId=Guid.NewGuid()};
+await RejectGate(()=>verifier.VerifyAsync(testPackage,digest2,CancellationToken.None));
+fake.Inventory=inventory;
+fake.Files=new Dictionary<string,byte[]>(artifacts){{"unused",BoundFragment()}};
+fake.Inventory=MakeInventory(fake.Files);
+await RejectGate(()=>verifier.VerifyAsync(testPackage,DrmInventoryValidator.Digest(fake.Inventory),CancellationToken.None));
+fake.Inventory=inventory; fake.Files=new Dictionary<string,byte[]>(artifacts);
+fake.Files["seg"]=BoundFragment(track:2);
+await RejectGate(()=>verifier.VerifyAsync(testPackage,digest2,CancellationToken.None));
+fake.Inventory=MakeInventory(fake.Files);
+await RejectGate(()=>verifier.VerifyAsync(testPackage,DrmInventoryValidator.Digest(fake.Inventory),CancellationToken.None));
+fake.Files=new Dictionary<string,byte[]>(artifacts); fake.Inventory=inventory;
+using(var cancelled=new CancellationTokenSource())
+{
+    try
+    {
+        await verifier.VerifyAsync(testPackage,digest2,cancelled.Token,false,(done,total)=>{cancelled.Cancel();return Task.CompletedTask;});
+        throw new Exception("Cancellation ignored.");
+    }
+    catch(OperationCanceledException) when(cancelled.IsCancellationRequested) { }
+}
+if((await verifier.VerifyAsync(testPackage,digest2,CancellationToken.None)).ArtifactCount!=3)throw new Exception("Slot not released.");
+Console.WriteLine("DRM integrated structural gate fixtures passed.");
+
+sealed class FixtureProvider(DrmArtifactInventory inventory,Dictionary<string,byte[]> files):IDrmLicenseProvider
+{
+    public DrmArtifactInventory Inventory {get;set;}=inventory;
+    public Dictionary<string,byte[]> Files {get;set;}=files;
+    public Task<DrmArtifactInventory> FetchInventoryAsync(DrmPackage package,string digest,CancellationToken ct)
+    {ct.ThrowIfCancellationRequested();return Task.FromResult(Inventory);}
+    public Task<byte[]> FetchArtifactAsync(DrmPackage package,string digest,string id,string sha,CancellationToken ct)
+    {ct.ThrowIfCancellationRequested();return Task.FromResult(Files[id]);}
+    public Task<DrmCleanupReceipt> CleanupAsync(DrmPackagingJob job,CancellationToken ct)=>throw new NotSupportedException();
+    public Task<DrmPackagingReceipt> PackageAsync(DrmPackagingJob job,CancellationToken ct)=>throw new NotSupportedException();
+    public Task<DrmPackageAttestation> VerifyAsync(DrmPackage package,string sha,CancellationToken ct)=>throw new NotSupportedException();
+    public Task<DrmManifestGrant> ManifestAsync(DrmPackage package,DrmLicenseContext context,CancellationToken ct)=>throw new NotSupportedException();
+    public Task<byte[]> IssueAsync(DrmPackage package,DrmLicenseContext context,byte[] challenge,CancellationToken ct)=>throw new NotSupportedException();
+}

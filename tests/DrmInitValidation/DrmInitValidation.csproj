@@ -8,5 +8,9 @@
   <ItemGroup>
     <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/Infrastructure/DrmInitValidator.cs" Link="DrmInitValidator.cs" />
     <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/Infrastructure/DrmInventoryValidator.cs" Link="DrmInventoryValidator.cs" />
+    <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/Infrastructure/DrmProviderContracts.cs" Link="DrmProviderContracts.cs" />
+  <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/Infrastructure/DrmStructuralVerifier.cs" Link="DrmStructuralVerifier.cs" />
+  <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.DataAccess/Platform/DrmProtectionPolicy.cs" Link="DrmProtectionPolicy.cs" />
+  <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.DataAccess/Platform/DrmPackagingJob.cs" Link="DrmPackagingJob.cs" />
   </ItemGroup>
 </Project>
