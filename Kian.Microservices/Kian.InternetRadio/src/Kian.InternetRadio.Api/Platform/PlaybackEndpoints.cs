@@ -84,7 +84,7 @@ public static class PlaybackEndpoints
         {
             var media=http.RequestServices.GetService<MediaAssetDbContext>();
             if(!configuration.GetValue<bool>("MediaProtection:Drm:SessionLicenseEnabled") || media is null ||
-                await DrmPlaybackEndpoints.AuthorizedPackageAsync(db,media,row,ct) is null) return Results.StatusCode(410);
+                await DrmPlaybackEndpoints.AuthorizedPackageAsync(db,media,row,configuration,ct) is null) return Results.StatusCode(410);
         }
         else if(await DrmProtection.IsRequiredAsync(db,tenant,ct)) return Results.StatusCode(410);
         if(!await PlaybackWatermark.IsCurrentAsync(db,row,ct)) return Results.Conflict("Restart playback for current protection policy.");
