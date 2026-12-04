@@ -33,6 +33,7 @@ public static class MediaWorkerHost
             { AllowAutoRedirect=false,UseCookies=false,UseProxy=false });
             builder.Services.AddScoped<IDrmLicenseProvider,HttpDrmLicenseProvider>();
             builder.Services.AddScoped<DrmPackagingProcessor>();
+            builder.Services.AddScoped<DrmCleanupProcessor>();
             builder.Services.AddHostedService<DrmPackagingWorker>();
         }
         using var host=builder.Build();

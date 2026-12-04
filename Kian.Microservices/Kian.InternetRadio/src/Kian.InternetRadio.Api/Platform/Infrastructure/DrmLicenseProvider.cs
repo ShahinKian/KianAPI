@@ -16,8 +16,11 @@ public sealed record DrmManifestGrant(Guid TenantId,Guid AssetId,Guid SessionId,
 public sealed record DrmPackagingReceipt(Guid TenantId,Guid AssetId,Guid JobId,string SourceSha256,string Scheme,
     bool Widevine,bool PlayReady,bool FairPlay,string Status,string? PackageRef);
 
+public sealed record DrmCleanupReceipt(Guid TenantId,Guid AssetId,Guid JobId,string SourceSha256,string Status);
+
 public interface IDrmLicenseProvider
 {
+    Task<DrmCleanupReceipt> CleanupAsync(DrmPackagingJob job,CancellationToken ct);
     Task<DrmPackagingReceipt> PackageAsync(DrmPackagingJob job,CancellationToken ct);
     Task<DrmPackageAttestation> VerifyAsync(DrmPackage package,string sourceSha256,CancellationToken ct);
     Task<DrmManifestGrant> ManifestAsync(DrmPackage package,DrmLicenseContext context,CancellationToken ct);
@@ -58,6 +61,20 @@ public sealed class HttpDrmLicenseProvider(IHttpClientFactory clients,IConfigura
         }
         if(buffer.Length==0) throw new InvalidDataException("Empty DRM provider response.");
         return buffer.ToArray();
+    }
+    public async Task<DrmCleanupReceipt> CleanupAsync(DrmPackagingJob job,CancellationToken ct)
+    {
+        if(job.PackageId is not null || job.Status is not ("Cancelled" or "Failed"))
+            throw new InvalidDataException("Invalid cleanup job.");
+        var bytes=await SendAsync(new DrmPackage{ProviderCode=job.ProviderCode},"Cleanup",new
+        {job.TenantId,job.AssetId,jobId=job.Id,job.SourceSha256},"application/json",16384,ct);
+        var receipt=JsonSerializer.Deserialize<DrmCleanupReceipt>(bytes,new JsonSerializerOptions(JsonSerializerDefaults.Web))
+            ??throw new InvalidDataException("Missing cleanup receipt.");
+        if(receipt.TenantId!=job.TenantId || receipt.AssetId!=job.AssetId || receipt.JobId!=job.Id ||
+            !string.Equals(receipt.SourceSha256,job.SourceSha256,StringComparison.OrdinalIgnoreCase) ||
+            receipt.Status is not ("Pending" or "Cleaned" or "Protected"))
+            throw new InvalidDataException("Invalid cleanup receipt.");
+        return receipt;
     }
     public async Task<DrmPackagingReceipt> PackageAsync(DrmPackagingJob job,CancellationToken ct)
     {

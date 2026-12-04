@@ -20,6 +20,20 @@ public sealed class DrmPackagingWorker(IServiceScopeFactory scopes,IConfiguratio
                     (x.NextAttemptUtc==null || x.NextAttemptUtc<=now) && (x.LeaseUntilUtc==null || x.LeaseUntilUtc<=now))
                     .OrderBy(x=>x.NextAttemptUtc ?? x.CreatedUtc).ThenBy(x=>x.Id)
                     .Select(x=>new {x.TenantId,x.Id}).Take(200).ToListAsync(stoppingToken);
+                if(config.GetValue<bool>("MediaProtection:Drm:CleanupEnabled"))
+                {
+                    var cleanup=await db.DrmPackagingJobs.AsNoTracking().Where(x=>x.CleanupStatus=="Pending" &&
+                        x.CleanupNextUtc<=now && (x.LeaseUntilUtc==null || x.LeaseUntilUtc<=now))
+                        .OrderBy(x=>x.CleanupNextUtc).ThenBy(x=>x.Id).Select(x=>new {x.TenantId,x.Id}).Take(10).ToListAsync(stoppingToken);
+                    foreach(var item in cleanup)
+                    {
+                        await using var cleanupScope=scopes.CreateAsyncScope();
+                        var processor=cleanupScope.ServiceProvider.GetRequiredService<DrmCleanupProcessor>();
+                        try { await processor.RunAsync(item.TenantId,item.Id,stoppingToken); }
+                        catch(Exception ex) when(!stoppingToken.IsCancellationRequested)
+                        { logger.LogWarning("DRM cleanup {JobId} failed: {ErrorType}",item.Id,ex.GetType().Name); }
+                    }
+                }
                 foreach(var job in jobs.GroupBy(x=>x.TenantId).SelectMany(g=>g.Take(2)).Take(10))
                 {
                     await using var jobScope=scopes.CreateAsyncScope();

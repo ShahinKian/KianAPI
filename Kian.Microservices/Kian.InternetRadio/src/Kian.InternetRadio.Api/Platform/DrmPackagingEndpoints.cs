@@ -15,6 +15,7 @@ public static class DrmPackagingEndpoints
         g.MapGet("",List);
         g.MapPost("/{job:guid}/cancel",Cancel);
         g.MapPost("/{job:guid}/retry",Retry);
+        g.MapPost("/{job:guid}/cleanup",RequestCleanup);
         g.MapGet("/{job:guid}/audit",Audit);
         g.MapGet("/{job:guid}",Read);
         g.MapPost("/{job:guid}/advance",Advance);
@@ -96,6 +97,7 @@ public static class DrmPackagingEndpoints
             row.Status is not ("Queued" or "Processing")) return Results.Conflict();
         row.Status="Cancelled"; row.LeaseId=null; row.LeaseUntilUtc=null; row.NextAttemptUtc=null;
         row.UpdatedUtc=DateTimeOffset.UtcNow; row.FailureCode=null;
+        row.CleanupStatus="Pending"; row.CleanupNextUtc=row.UpdatedUtc.AddMinutes(2);
         db.DrmPackagingAudits.Add(DrmPackagingAudit.Create(row,"Cancelled",actor));
         try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { return Results.Conflict(); }
         return Results.Ok(row);
@@ -109,7 +111,7 @@ public static class DrmPackagingEndpoints
         var row=await db.DrmPackagingJobs.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==job,ct);
         if(row is null) return Results.NotFound();
         if(input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion) || row.Status!="Failed" ||
-            row.FailureCode!="RetryExhausted" || row.RetryCount>=3) return Results.Conflict();
+            row.FailureCode!="RetryExhausted" || row.RetryCount>=3 || row.CleanupStatus!=null) return Results.Conflict();
         if(!Enabled(config,row.ProviderCode)) return Results.StatusCode(503);
         if(!await media.Assets.AnyAsync(x=>x.TenantId==tenant && x.Id==row.AssetId && x.ContentId==row.ContentId &&
             x.Status=="Ready" && x.Sha256==row.SourceSha256,ct)) return Results.Conflict();
@@ -130,5 +132,23 @@ public static class DrmPackagingEndpoints
         if(!await db.DrmPackagingJobs.AnyAsync(x=>x.TenantId==tenant && x.Id==job,ct)) return Results.NotFound();
         return Results.Ok(await db.DrmPackagingAudits.AsNoTracking().Where(x=>x.TenantId==tenant && x.JobId==job)
             .OrderByDescending(x=>x.CreatedUtc).ThenBy(x=>x.Id).Skip((page-1)*size).Take(size).ToListAsync(ct));
+    }
+
+    private static async Task<IResult> RequestCleanup(Guid tenant,Guid job,ChangeRequest input,LibraryDbContext db,
+        TenantAccess access,ClaimsPrincipal user,CancellationToken ct)
+    {
+        var actor=Actor(user);
+        if(actor<=0 || !await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        var row=await db.DrmPackagingJobs.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==job,ct);
+        if(row is null) return Results.NotFound();
+        if(input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion) ||
+            row.PackageId!=null || row.Status is not ("Failed" or "Cancelled") ||
+            row.CleanupStatus is not (null or "Attention") ||
+            row.FailureCode=="DuplicatePackage") return Results.Conflict();
+        row.CleanupStatus="Pending"; row.CleanupAttempts=0;
+        row.CleanupNextUtc=DateTimeOffset.UtcNow.AddMinutes(2);
+        db.DrmPackagingAudits.Add(DrmPackagingAudit.Create(row,"CleanupRequested",actor));
+        try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { return Results.Conflict(); }
+        return Results.Ok(row);
     }
 }

@@ -49,6 +49,8 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
             e.ToTable("DrmPackagingJob"); e.HasKey(x=>x.Id);
             e.HasAlternateKey(x=>new {x.TenantId,x.Id});
             e.Property(x=>x.FailureCode).HasMaxLength(40).IsUnicode(false);
+            e.Property(x=>x.CleanupStatus).HasMaxLength(20).IsUnicode(false);
+            e.HasIndex(x=>new {x.CleanupStatus,x.CleanupNextUtc});
             e.Property(x=>x.ProviderCode).HasMaxLength(40).IsUnicode(false);
             e.Property(x=>x.SourceSha256).HasMaxLength(64).IsUnicode(false);
             e.Property(x=>x.Scheme).HasMaxLength(10).IsUnicode(false);
