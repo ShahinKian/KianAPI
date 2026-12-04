@@ -21,6 +21,9 @@ public sealed class DrmPackagingJob
     public DateTimeOffset? LeaseUntilUtc { get; set; }
     public DateTimeOffset? NextAttemptUtc { get; set; }
     public int ConsecutiveFailures { get; set; }
+    public DateTimeOffset DeadlineUtc { get; set; }
+    public int RetryCount { get; set; }
+    public string? FailureCode { get; set; }
     public long CreatedBy { get; set; }
     public byte[] RowVersion { get; set; }=[];
 }

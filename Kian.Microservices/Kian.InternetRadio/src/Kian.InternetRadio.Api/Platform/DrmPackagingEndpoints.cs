@@ -12,6 +12,10 @@ public static class DrmPackagingEndpoints
     {
         var g=group.MapGroup("/packaging/jobs").RequireAuthorization("PlatformAdmin");
         g.MapPost("",Create);
+        g.MapGet("",List);
+        g.MapPost("/{job:guid}/cancel",Cancel);
+        g.MapPost("/{job:guid}/retry",Retry);
+        g.MapGet("/{job:guid}/audit",Audit);
         g.MapGet("/{job:guid}",Read);
         g.MapPost("/{job:guid}/advance",Advance);
     }
@@ -49,8 +53,8 @@ public static class DrmPackagingEndpoints
         var now=DateTimeOffset.UtcNow;
         var row=new DrmPackagingJob{TenantId=tenant,RequestId=input.RequestId,ContentId=asset.ContentId,AssetId=asset.Id,
             ProviderCode=input.ProviderCode,SourceSha256=asset.Sha256.ToUpperInvariant(),Scheme=input.Scheme,
-            Widevine=input.Widevine,PlayReady=input.PlayReady,FairPlay=input.FairPlay,CreatedBy=actor,CreatedUtc=now,UpdatedUtc=now};
-        db.DrmPackagingJobs.Add(row); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+            Widevine=input.Widevine,PlayReady=input.PlayReady,FairPlay=input.FairPlay,CreatedBy=actor,CreatedUtc=now,UpdatedUtc=now,DeadlineUtc=now.AddHours(24)};
+        db.DrmPackagingJobs.Add(row); db.DrmPackagingAudits.Add(DrmPackagingAudit.Create(row,"Created",actor)); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return Results.Created($"/api/v1/tenants/{tenant:D}/drm/packaging/jobs/{row.Id:D}",row);
     }
     private static async Task<IResult> Read(Guid tenant,Guid job,LibraryDbContext db,TenantAccess access,ClaimsPrincipal user,CancellationToken ct)
@@ -65,9 +69,66 @@ public static class DrmPackagingEndpoints
         if(!await Allowed(access,user,tenant,ct) || Actor(user)<=0) return Results.NotFound();
         var row=await db.DrmPackagingJobs.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==job,ct);
         if(row is null) return Results.NotFound();
-        if(row.Status is "Completed" or "Failed") return Results.Ok(row);
+        if(row.Status is "Completed" or "Failed" or "Cancelled") return Results.Ok(row);
         var status=await processor.RunAsync(tenant,job,ct,()=>Allowed(access,user,tenant,ct));
         if(status!=200) return Results.StatusCode(status);
         return Results.Ok(await db.DrmPackagingJobs.AsNoTracking().SingleAsync(x=>x.TenantId==tenant && x.Id==job,ct));
+    }
+
+    private static async Task<IResult> List(Guid tenant,LibraryDbContext db,TenantAccess access,ClaimsPrincipal user,
+        CancellationToken ct,string? status=null,int page=1,int size=25)
+    {
+        if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        if(page is <1 or >100000 || size is <1 or >100 ||
+            (status is not null && status is not ("Queued" or "Processing" or "Completed" or "Failed" or "Cancelled"))) return Results.BadRequest();
+        return Results.Ok(await db.DrmPackagingJobs.AsNoTracking().Where(x=>x.TenantId==tenant && (status==null || x.Status==status))
+            .OrderByDescending(x=>x.CreatedUtc).ThenBy(x=>x.Id).Skip((page-1)*size).Take(size).ToListAsync(ct));
+    }
+    public sealed record ChangeRequest(byte[] RowVersion);
+    private static async Task<IResult> Cancel(Guid tenant,Guid job,ChangeRequest input,LibraryDbContext db,
+        TenantAccess access,ClaimsPrincipal user,CancellationToken ct)
+    {
+        var actor=Actor(user);
+        if(actor<=0 || !await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        var row=await db.DrmPackagingJobs.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==job,ct);
+        if(row is null) return Results.NotFound();
+        if(input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion) ||
+            row.Status is not ("Queued" or "Processing")) return Results.Conflict();
+        row.Status="Cancelled"; row.LeaseId=null; row.LeaseUntilUtc=null; row.NextAttemptUtc=null;
+        row.UpdatedUtc=DateTimeOffset.UtcNow; row.FailureCode=null;
+        db.DrmPackagingAudits.Add(DrmPackagingAudit.Create(row,"Cancelled",actor));
+        try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { return Results.Conflict(); }
+        return Results.Ok(row);
+    }
+    private static async Task<IResult> Retry(Guid tenant,Guid job,ChangeRequest input,LibraryDbContext db,MediaAssetDbContext media,
+        TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
+    {
+        var actor=Actor(user);
+        if(actor<=0 || !await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+        var row=await db.DrmPackagingJobs.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==job,ct);
+        if(row is null) return Results.NotFound();
+        if(input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion) || row.Status!="Failed" ||
+            row.FailureCode!="RetryExhausted" || row.RetryCount>=3) return Results.Conflict();
+        if(!Enabled(config,row.ProviderCode)) return Results.StatusCode(503);
+        if(!await media.Assets.AnyAsync(x=>x.TenantId==tenant && x.Id==row.AssetId && x.ContentId==row.ContentId &&
+            x.Status=="Ready" && x.Sha256==row.SourceSha256,ct)) return Results.Conflict();
+        if(await db.DrmPackagingJobs.CountAsync(x=>x.TenantId==tenant && (x.Status=="Queued" || x.Status=="Processing"),ct)>=20)
+            return Results.StatusCode(429);
+        row.Status="Queued"; row.RetryCount++; row.ConsecutiveFailures=0; row.FailureCode=null;
+        row.NextAttemptUtc=null; row.LeaseId=null; row.LeaseUntilUtc=null; row.UpdatedUtc=DateTimeOffset.UtcNow;
+        row.DeadlineUtc=row.UpdatedUtc.AddHours(24);
+        db.DrmPackagingAudits.Add(DrmPackagingAudit.Create(row,"Retried",actor));
+        try { await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); } catch(DbUpdateConcurrencyException) { return Results.Conflict(); }
+        return Results.Ok(row);
+    }
+    private static async Task<IResult> Audit(Guid tenant,Guid job,LibraryDbContext db,TenantAccess access,ClaimsPrincipal user,
+        CancellationToken ct,int page=1,int size=25)
+    {
+        if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        if(page is <1 or >100000 || size is <1 or >100) return Results.BadRequest();
+        if(!await db.DrmPackagingJobs.AnyAsync(x=>x.TenantId==tenant && x.Id==job,ct)) return Results.NotFound();
+        return Results.Ok(await db.DrmPackagingAudits.AsNoTracking().Where(x=>x.TenantId==tenant && x.JobId==job)
+            .OrderByDescending(x=>x.CreatedUtc).ThenBy(x=>x.Id).Skip((page-1)*size).Take(size).ToListAsync(ct));
     }
 }

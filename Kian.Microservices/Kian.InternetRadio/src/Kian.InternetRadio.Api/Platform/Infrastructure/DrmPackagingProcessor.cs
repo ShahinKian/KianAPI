@@ -28,21 +28,26 @@ public sealed class DrmPackagingProcessor(LibraryDbContext db,MediaAssetDbContex
         var token=timeout.Token;
         try
         {
+            if(row.DeadlineUtc<=DateTimeOffset.UtcNow) return await FinishAsync(row,409,true,ct,"DeadlineExceeded");
             if(!DrmProtection.ValidCode(row.ProviderCode) ||
                 !config.GetValue<bool>($"MediaProtection:Drm:Providers:{row.ProviderCode}:Enabled"))
                 return await FinishAsync(row,503,false,ct);
-            if(!await SourceCurrent(row,token)) return await FinishAsync(row,409,true,ct);
+            if(!await SourceCurrent(row,token)) return await FinishAsync(row,409,true,ct,"SourceChanged");
             if(authorize is not null && !await authorize()) return await FinishAsync(row,403,false,ct);
             var receipt=await provider.PackageAsync(row,token);
-            if(!await SourceCurrent(row,token)) return await FinishAsync(row,409,true,ct);
+            if(!await SourceCurrent(row,token)) return await FinishAsync(row,409,true,ct,"SourceChanged");
             if(authorize is not null && !await authorize()) return await FinishAsync(row,403,false,ct);
             await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,token);
             if(row.LeaseUntilUtc<=DateTimeOffset.UtcNow) return 409;
-            if(receipt.Status=="Completed")
+            if(row.DeadlineUtc<=DateTimeOffset.UtcNow)
+            {
+                row.Status="Failed"; row.FailureCode="DeadlineExceeded";
+            }
+            else if(receipt.Status=="Completed")
             {
                 if(await db.DrmPackages.AnyAsync(x=>x.TenantId==tenant && x.ProviderCode==row.ProviderCode &&
                     x.ProviderPackageRef==receipt.PackageRef,token))
-                    row.Status="Failed";
+                    { row.Status="Failed"; row.FailureCode="DuplicatePackage"; }
                 else
                 {
                     var package=new DrmPackage{TenantId=tenant,ContentId=row.ContentId,AssetId=row.AssetId,ProviderCode=row.ProviderCode,
@@ -51,10 +56,11 @@ public sealed class DrmPackagingProcessor(LibraryDbContext db,MediaAssetDbContex
                     db.DrmPackages.Add(package); row.PackageId=package.Id; row.Status="Completed";
                 }
             }
-            else row.Status=receipt.Status;
+            else { row.Status=receipt.Status; if(row.Status=="Failed") row.FailureCode="ProviderFailed"; }
             row.ConsecutiveFailures=0;
             row.NextAttemptUtc=row.Status=="Processing"?DateTimeOffset.UtcNow.AddSeconds(30):null;
             row.LeaseId=null; row.LeaseUntilUtc=null; row.UpdatedUtc=DateTimeOffset.UtcNow;
+            db.DrmPackagingAudits.Add(DrmPackagingAudit.Create(row,row.Status,null));
             await db.SaveChangesAsync(token); await tx.CommitAsync(token);
             return 200;
         }
@@ -66,13 +72,14 @@ public sealed class DrmPackagingProcessor(LibraryDbContext db,MediaAssetDbContex
             return current is null?409:await FinishAsync(current,502,false,ct);
         }
     }
-    private async Task<int> FinishAsync(DrmPackagingJob row,int status,bool terminal,CancellationToken ct)
+    private async Task<int> FinishAsync(DrmPackagingJob row,int status,bool terminal,CancellationToken ct,string? reason=null)
     {
         if(row.LeaseUntilUtc<=DateTimeOffset.UtcNow) return 409;
         row.ConsecutiveFailures++;
-        if(terminal || row.ConsecutiveFailures>=5) row.Status="Failed";
+        if(terminal || row.ConsecutiveFailures>=5) { row.Status="Failed"; row.FailureCode=reason??"RetryExhausted"; }
         row.NextAttemptUtc=row.Status=="Failed"?null:DateTimeOffset.UtcNow.AddSeconds(Math.Min(300,15*Math.Pow(2,row.ConsecutiveFailures-1)));
         row.LeaseId=null; row.LeaseUntilUtc=null; row.UpdatedUtc=DateTimeOffset.UtcNow;
+        db.DrmPackagingAudits.Add(DrmPackagingAudit.Create(row,row.Status=="Failed"?"Failed":"RetryScheduled",null));
         try { await db.SaveChangesAsync(ct); }
         catch(DbUpdateConcurrencyException) { return 409; }
         return status;

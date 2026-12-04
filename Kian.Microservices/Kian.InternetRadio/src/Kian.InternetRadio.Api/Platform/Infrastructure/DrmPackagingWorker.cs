@@ -19,8 +19,8 @@ public sealed class DrmPackagingWorker(IServiceScopeFactory scopes,IConfiguratio
                 var jobs=await db.DrmPackagingJobs.AsNoTracking().Where(x=>(x.Status=="Queued" || x.Status=="Processing") &&
                     (x.NextAttemptUtc==null || x.NextAttemptUtc<=now) && (x.LeaseUntilUtc==null || x.LeaseUntilUtc<=now))
                     .OrderBy(x=>x.NextAttemptUtc ?? x.CreatedUtc).ThenBy(x=>x.Id)
-                    .Select(x=>new {x.TenantId,x.Id}).Take(10).ToListAsync(stoppingToken);
-                foreach(var job in jobs)
+                    .Select(x=>new {x.TenantId,x.Id}).Take(200).ToListAsync(stoppingToken);
+                foreach(var job in jobs.GroupBy(x=>x.TenantId).SelectMany(g=>g.Take(2)).Take(10))
                 {
                     await using var jobScope=scopes.CreateAsyncScope();
                     var processor=jobScope.ServiceProvider.GetRequiredService<DrmPackagingProcessor>();
