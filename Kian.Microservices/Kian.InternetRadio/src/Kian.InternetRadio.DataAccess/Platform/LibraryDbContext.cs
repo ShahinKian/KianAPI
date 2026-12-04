@@ -7,6 +7,7 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
     public DbSet<DrmProtectionPolicy> DrmProtectionPolicies => Set<DrmProtectionPolicy>();
     public DbSet<DrmPackagingAudit> DrmPackagingAudits => Set<DrmPackagingAudit>();
     public DbSet<DrmPackagingJob> DrmPackagingJobs => Set<DrmPackagingJob>();
+    public DbSet<DrmVerificationAudit> DrmVerificationAudits => Set<DrmVerificationAudit>();
     public DbSet<DrmVerificationJob> DrmVerificationJobs => Set<DrmVerificationJob>();
     public DbSet<DrmPackage> DrmPackages => Set<DrmPackage>();
     public DbSet<DrmPolicyAudit> DrmPolicyAudits => Set<DrmPolicyAudit>();
@@ -65,9 +66,22 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
             e.HasOne<LibraryContent>().WithMany().HasForeignKey(x=>new {x.TenantId,x.ContentId})
                 .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
         });
+        model.Entity<DrmVerificationAudit>(e=>
+        {
+            e.ToTable("DrmVerificationAudit"); e.HasKey(x=>x.Id);
+            e.Property(x=>x.Action).HasMaxLength(20).IsUnicode(false);
+            e.Property(x=>x.FailureCode).HasMaxLength(40).IsUnicode(false);
+            e.HasIndex(x=>new {x.TenantId,x.JobId,x.CreatedUtc});
+            e.HasOne<DrmVerificationJob>().WithMany().HasForeignKey(x=>new {x.TenantId,x.JobId})
+                .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
+        });
         model.Entity<DrmVerificationJob>(e=>
         {
             e.ToTable("DrmVerificationJob"); e.HasKey(x=>x.Id);
+            e.HasAlternateKey(x=>new {x.TenantId,x.Id});
+            e.HasIndex(x=>new {x.TenantId,x.RetryOfJobId}).IsUnique().HasFilter("[RetryOfJobId] IS NOT NULL");
+            e.HasOne<DrmVerificationJob>().WithMany().HasForeignKey(x=>new {x.TenantId,x.RetryOfJobId})
+                .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
             e.Property(x=>x.Status).HasMaxLength(20).IsUnicode(false);
             e.Property(x=>x.FailureCode).HasMaxLength(40).IsUnicode(false);
             e.Property(x=>x.PackageVersion).HasMaxLength(8).IsRequired();

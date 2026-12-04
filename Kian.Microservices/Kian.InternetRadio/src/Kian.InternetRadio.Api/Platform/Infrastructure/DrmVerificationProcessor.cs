@@ -8,6 +8,9 @@ public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbCon
     public async Task RunAsync(Guid tenant,Guid id,CancellationToken ct)
     {
         var now=DateTimeOffset.UtcNow; var lease=Guid.NewGuid();
+        DrmVerificationJob job;
+        await using(var claimTx=await db.Database.BeginTransactionAsync(ct))
+        {
         var claimed=await db.DrmVerificationJobs.Where(x=>x.TenantId==tenant && x.Id==id &&
             (x.Status=="Queued" || x.Status=="Processing") && (x.NextAttemptUtc==null || x.NextAttemptUtc<=now) &&
             (x.LeaseUntilUtc==null || x.LeaseUntilUtc<=now))
@@ -15,7 +18,10 @@ public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbCon
                 .SetProperty(x=>x.LeaseUntilUtc,(DateTimeOffset?)now.AddMinutes(2)).SetProperty(x=>x.Attempts,x=>x.Attempts+1)
                 .SetProperty(x=>x.FetchedArtifacts,0).SetProperty(x=>x.TotalArtifacts,0).SetProperty(x=>x.UpdatedUtc,now),ct);
         if(claimed!=1) return;
-        var job=await db.DrmVerificationJobs.SingleAsync(x=>x.TenantId==tenant && x.Id==id && x.LeaseId==lease,ct);
+        job=await db.DrmVerificationJobs.SingleAsync(x=>x.TenantId==tenant && x.Id==id && x.LeaseId==lease,ct);
+        db.DrmVerificationAudits.Add(DrmVerificationAudit.Create(job,"Claimed",0));
+        await db.SaveChangesAsync(ct); await claimTx.CommitAsync(ct);
+        }
         try
         {
             if(job.Attempts>5 || job.CreatedUtc.AddDays(1)<=now) throw new InvalidDataException("Job expired.");
@@ -49,6 +55,7 @@ public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbCon
             DrmStructuralEvidence.Record(row,row.PackageSha256!,job.ActorId,evidence);
             job.Status="Completed"; job.FailureCode=null; job.NextAttemptUtc=null; job.LeaseId=null; job.LeaseUntilUtc=null;
             job.UpdatedUtc=DateTimeOffset.UtcNow;
+            db.DrmVerificationAudits.Add(DrmVerificationAudit.Create(job,"Completed",0));
             await db.SaveChangesAsync(ct);
         }
         catch(DbUpdateConcurrencyException) { }
@@ -61,6 +68,7 @@ public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbCon
             current.Status=terminal?"Failed":"Queued"; current.FailureCode=terminal?"VerificationFailed":"TransientFailure";
             current.NextAttemptUtc=terminal?null:DateTimeOffset.UtcNow.AddSeconds(30*Math.Pow(2,current.Attempts-1));
             current.LeaseId=null; current.LeaseUntilUtc=null; current.UpdatedUtc=DateTimeOffset.UtcNow;
+            db.DrmVerificationAudits.Add(DrmVerificationAudit.Create(current,terminal?"Failed":"RetryScheduled",0));
             try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { }
         }
     }
