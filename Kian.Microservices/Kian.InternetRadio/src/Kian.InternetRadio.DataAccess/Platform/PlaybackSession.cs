@@ -15,6 +15,9 @@ public sealed class PlaybackSession
     public DateTimeOffset LastSeenUtc { get; set; }
     public DateTimeOffset ExpiresUtc { get; set; }
     public DateTimeOffset? EndedUtc { get; set; }
+    public Guid? DrmPackageId { get; set; }
+    public Guid? DrmPolicyRevision { get; set; }
+    public string? DrmSystem { get; set; }
     public string? HlsKeyVersion { get; set; }
     public Guid? HlsVariantId { get; set; }
     public bool EmbeddedWatermarkRequired { get; set; }

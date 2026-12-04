@@ -46,6 +46,7 @@ public static class PlatformModules
             MediaAssetEndpoints.Map(app);
             MultipartMediaEndpoints.Map(app);
             HlsEndpoints.Map(app);
+            DrmPlaybackEndpoints.Map(app);
             MediaPreviewEndpoints.Map(app);
             MediaCoverEndpoints.Map(app);
             MediaCaptionEndpoints.Map(app);

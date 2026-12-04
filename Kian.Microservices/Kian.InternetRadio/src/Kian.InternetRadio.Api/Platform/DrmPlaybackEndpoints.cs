@@ -1,0 +1,122 @@
+using System.Security.Claims;
+using System.Security.Cryptography;
+using Kian.InternetRadio.Api.Platform.Infrastructure;
+using Kian.InternetRadio.Api.Tenancy;
+using Kian.InternetRadio.DataAccess.Platform;
+using Microsoft.EntityFrameworkCore;
+
+namespace Kian.InternetRadio.Api.Platform;
+
+public static class DrmPlaybackEndpoints
+{
+    public static void Map(WebApplication app)
+    {
+        var g=app.MapGroup("/api/v1/tenants/{tenant:guid}/drm/playback").RequireAuthorization().RequireRateLimiting("tenant-api");
+        g.MapPost("/centers/{center:guid}/contents/{content:guid}/sessions",Start);
+        g.MapPost("/sessions/{session:guid}/license",License);
+    }
+    private static long Uid(ClaimsPrincipal user)=>long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var id)?id:0;
+    private static bool Supported(string system,DrmProtectionPolicy policy,DrmPackage package)=>system switch
+    {
+        "Widevine"=>policy.Widevine && package.Widevine,
+        "PlayReady"=>policy.PlayReady && package.PlayReady,
+        "FairPlay"=>policy.FairPlay && package.FairPlay,
+        _=>false
+    };
+    public sealed record StartRequest(Guid PackageId,string System);
+    private static async Task<IResult> Start(Guid tenant,Guid center,Guid content,StartRequest input,LibraryDbContext db,
+        MediaAssetDbContext media,TenantAccess access,ClaimsPrincipal user,IConfiguration config,HttpContext http,CancellationToken ct)
+    {
+        if(!config.GetValue<bool>("MediaProtection:Drm:SessionLicenseEnabled")) return Results.StatusCode(503);
+        var uid=Uid(user); var now=DateTimeOffset.UtcNow;
+        if(uid<=0 || !await access.Centers(user,tenant).AnyAsync(x=>x.PublicId==center,ct)) return Results.NotFound();
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+        var policy=await db.DrmProtectionPolicies.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Required,ct);
+        var package=await db.DrmPackages.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==input.PackageId &&
+            x.ContentId==content && x.Status=="Verified",ct);
+        if(policy is null || package is null || !Supported(input.System,policy,package) ||
+            !await PlaybackAccess.IsPublishedAsync(db,tenant,center,content,now,ct)) return Results.NotFound();
+        if(!config.GetValue<bool>($"MediaProtection:Drm:Providers:{package.ProviderCode}:Enabled")) return Results.StatusCode(503);
+        var item=await db.Contents.AsNoTracking().SingleAsync(x=>x.TenantId==tenant && x.Id==content,ct);
+        if(item.MediaKind is not ("Audio" or "Video")) return Results.Conflict();
+        var mime=item.MediaKind=="Video"?"video/":"audio/";
+        var asset=await media.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==package.AssetId &&
+            x.ContentId==content && x.Status=="Ready" && x.ContentType.StartsWith(mime) && x.DurationMilliseconds>0 &&
+            x.DurationMilliseconds<=86400000 && x.Sha256==package.SourceSha256,ct);
+        if(asset is null || package.SourceSha256 is null || package.PackageSha256 is null) return Results.Conflict();
+        // No downgrade of existing watermark requirements: DRM packaging has not yet implemented them.
+        if(item.MediaKind=="Video" && (await db.PlaybackWatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled,ct) ||
+            await media.WatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled,ct))) return Results.Conflict("DRM watermark integration unavailable.");
+        if(await db.PlaybackSessions.CountAsync(x=>x.TenantId==tenant && x.UserId==uid && x.EndedUtc==null && x.ExpiresUtc>now,ct)>=3)
+            return Results.Conflict("Concurrent session limit reached.");
+        var row=new PlaybackSession{TenantId=tenant,CenterId=center,ContentId=content,UserId=uid,AssetId=asset.Id,
+            MediaKind=item.MediaKind,DurationSeconds=(int)Math.Ceiling(asset.DurationMilliseconds!.Value/1000d),
+            DrmPackageId=package.Id,DrmPolicyRevision=policy.Revision,DrmSystem=input.System,StartedUtc=now,LastSeenUtc=now,ExpiresUtc=now.AddMinutes(2)};
+        db.PlaybackSessions.Add(row); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+        http.Response.Headers.CacheControl="private, no-store";
+        return Results.Ok(new {row.Id,row.AssetId,row.DrmPackageId,row.DrmSystem,row.ExpiresUtc,row.DurationSeconds,
+            licenseUrl=$"/api/v1/tenants/{tenant:D}/drm/playback/sessions/{row.Id:D}/license",manifestAvailable=false});
+    }
+    internal static async Task<DrmPackage?> AuthorizedPackageAsync(LibraryDbContext db,MediaAssetDbContext media,PlaybackSession row,CancellationToken ct)
+    {
+        var now=DateTimeOffset.UtcNow;
+        if(row.DrmPackageId is null || row.DrmSystem is null || row.DrmPolicyRevision is null || row.EndedUtc!=null || row.ExpiresUtc<=now) return null;
+        var policy=await db.DrmProtectionPolicies.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==row.TenantId &&
+            x.Required && x.Revision==row.DrmPolicyRevision,ct);
+        var package=await db.DrmPackages.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==row.TenantId && x.Id==row.DrmPackageId &&
+            x.AssetId==row.AssetId && x.ContentId==row.ContentId && x.Status=="Verified",ct);
+        if(policy is null || package is null || !Supported(row.DrmSystem,policy,package) || package.SourceSha256 is null || package.PackageSha256 is null ||
+            !await PlaybackAccess.IsPublishedAsync(db,row.TenantId,row.CenterId,row.ContentId,now,ct) ||
+            !await media.Assets.AnyAsync(x=>x.TenantId==row.TenantId && x.Id==row.AssetId && x.ContentId==row.ContentId &&
+                x.Status=="Ready" && x.Sha256==package.SourceSha256,ct)) return null;
+        if(row.MediaKind=="Video" && (await db.PlaybackWatermarkPolicies.AnyAsync(x=>x.TenantId==row.TenantId && x.Enabled,ct) ||
+            await media.WatermarkPolicies.AnyAsync(x=>x.TenantId==row.TenantId && x.Enabled,ct))) return null;
+        return package;
+    }
+    private static async Task<IResult> License(Guid tenant,Guid session,LibraryDbContext db,MediaAssetDbContext media,
+        TenantAccess access,ClaimsPrincipal user,IConfiguration config,IDrmLicenseProvider provider,HttpContext http,CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl="private, no-store";
+        if(!config.GetValue<bool>("MediaProtection:Drm:SessionLicenseEnabled")) return Results.StatusCode(503);
+        var uid=Uid(user); var now=DateTimeOffset.UtcNow;
+        var row=await db.PlaybackSessions.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==session &&
+            x.UserId==uid && x.DrmPackageId!=null && x.EndedUtc==null && x.ExpiresUtc>now,ct);
+        if(uid<=0 || row is null || !await access.Centers(user,tenant).AnyAsync(x=>x.PublicId==row.CenterId,ct)) return Results.NotFound();
+        var package=await AuthorizedPackageAsync(db,media,row,ct);
+        if(package is null) return Results.StatusCode(410);
+        if(http.Request.ContentType!="application/octet-stream" || http.Request.ContentLength is >65536 or 0) return Results.BadRequest();
+        using var buffer=new MemoryStream();
+        var chunk=new byte[8192];
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        byte[]? challenge=null; byte[]? license=null;
+        try
+        {
+            int n;
+            while((n=await http.Request.Body.ReadAsync(chunk.AsMemory(),timeout.Token))!=0)
+            {
+                if(buffer.Length+n>65536) return Results.StatusCode(413);
+                await buffer.WriteAsync(chunk.AsMemory(0,n),timeout.Token);
+            }
+            if(buffer.Length==0) return Results.BadRequest();
+            challenge=buffer.ToArray();
+            var lifetime=Math.Min(120,(int)Math.Floor((row.ExpiresUtc-DateTimeOffset.UtcNow).TotalSeconds)-5);
+            if(lifetime<1) return Results.StatusCode(410);
+            license=await provider.IssueAsync(package,new DrmLicenseContext(tenant,package.AssetId,row.Id,row.DrmSystem!,lifetime),challenge,timeout.Token);
+            var current=await db.PlaybackSessions.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==session && x.TenantId==tenant &&
+                x.UserId==uid && x.EndedUtc==null && x.ExpiresUtc>DateTimeOffset.UtcNow,ct);
+            if(current is null || !await access.Centers(user,tenant).AnyAsync(x=>x.PublicId==row.CenterId,ct) ||
+                await AuthorizedPackageAsync(db,media,current,ct) is null) return Results.StatusCode(410);
+            // IResult owns and clears the response bytes even on disconnect.
+            var result=new HlsKeyResponse(license); license=null; return result;
+        }
+        catch(Exception) when(!ct.IsCancellationRequested) { return Results.StatusCode(502); }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(chunk);
+            if(buffer.TryGetBuffer(out var stored)) CryptographicOperations.ZeroMemory(stored.AsSpan());
+            if(challenge is not null) CryptographicOperations.ZeroMemory(challenge);
+            if(license is not null) CryptographicOperations.ZeroMemory(license);
+        }
+    }
+}

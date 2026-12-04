@@ -66,7 +66,7 @@ public static class MediaAssetEndpoints
             x.ExpiresUtc > DateTimeOffset.UtcNow, ct);
         if (session is null) return Results.NotFound();
         if(await DrmProtection.IsRequiredAsync(library,tenant,ct)) return Results.StatusCode(410);
-        if(session.HlsKeyVersion!=null || session.EmbeddedWatermarkRequired || HlsSessionEncryption.Enabled(configuration)) return Results.Conflict("Original delivery disabled by HLS protection.");
+        if(session.DrmPackageId!=null || session.HlsKeyVersion!=null || session.EmbeddedWatermarkRequired || HlsSessionEncryption.Enabled(configuration)) return Results.Conflict("Original delivery disabled by HLS protection.");
         if(session.MediaKind=="Video" && await library.PlaybackWatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled,ct))
             return Results.Conflict("Original download blocked by playback watermark policy.");
         var centers = await access.Centers(user, tenant).Select(x => x.PublicId).ToListAsync(ct);

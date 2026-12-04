@@ -43,7 +43,7 @@ public static class DrmProtectionEndpoints
         row.Required=input.Required; row.Widevine=input.Widevine; row.PlayReady=input.PlayReady; row.FairPlay=input.FairPlay;
         row.Revision=Guid.NewGuid(); row.UpdatedUtc=now; row.UpdatedBy=actor;
         db.DrmPolicyAudits.Add(new DrmPolicyAudit{TenantId=tenant,Revision=row.Revision,ActorId=actor,Required=row.Required,CreatedUtc=now});
-        if(row.Required) await db.PlaybackSessions.Where(x=>x.TenantId==tenant && x.EndedUtc==null)
+        await db.PlaybackSessions.Where(x=>x.TenantId==tenant && x.EndedUtc==null && (row.Required || x.DrmPackageId!=null))
             .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.EndedUtc,(DateTimeOffset?)now),ct);
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return Results.Ok(row);
@@ -117,8 +117,11 @@ public static class DrmProtectionEndpoints
         var row=await db.DrmPackages.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==package,ct);
         if(row is null) return Results.NotFound();
         if(row.Status=="Revoked" || input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         row.Status="Revoked";
-        try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { return Results.Conflict(); }
+        await db.PlaybackSessions.Where(x=>x.TenantId==tenant && x.DrmPackageId==package && x.EndedUtc==null)
+            .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.EndedUtc,(DateTimeOffset?)DateTimeOffset.UtcNow),ct);
+        try { await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); } catch(DbUpdateConcurrencyException) { return Results.Conflict(); }
         return Results.Ok(row);
     }
 }

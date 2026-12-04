@@ -36,6 +36,7 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
         model.Entity<DrmPackage>(e=>
         {
             e.ToTable("DrmPackage"); e.HasKey(x=>x.Id);
+            e.HasAlternateKey(x=>new {x.TenantId,x.Id});
             e.Property(x=>x.SourceSha256).HasMaxLength(64).IsUnicode(false);
             e.Property(x=>x.PackageSha256).HasMaxLength(64).IsUnicode(false);
             e.Property(x=>x.ProviderCode).HasMaxLength(40).IsUnicode(false);
@@ -101,6 +102,9 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
         model.Entity<PlaybackSession>(e =>
         {
             e.ToTable("PlaybackSession"); e.HasKey(x => x.Id);
+            e.Property(x=>x.DrmSystem).HasMaxLength(20).IsUnicode(false);
+            e.HasOne<DrmPackage>().WithMany().HasForeignKey(x=>new {x.TenantId,x.DrmPackageId}).HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x=>new {x.TenantId,x.DrmPackageId,x.ExpiresUtc});
             e.Property(x=>x.HlsKeyVersion).HasMaxLength(32).IsUnicode(false);
             e.HasIndex(x=>new { x.HlsKeyVersion,x.ExpiresUtc });
             e.Property(x=>x.WatermarkCode).HasMaxLength(32).IsUnicode(false);
