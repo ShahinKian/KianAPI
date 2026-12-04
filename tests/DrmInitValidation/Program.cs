@@ -40,3 +40,29 @@ Reject(Init()[..^1],"cenc");
 Reject(new byte[8],"cenc");
 Reject(new byte[4194305],"cenc");
 Console.WriteLine("DRM initialization validation fixtures passed.");
+
+static byte[] Fragment(bool badCount=false,bool badOffset=false,bool missingEncryption=false,bool badSize=false)
+{
+    var tfhd=Box("tfhd",U(0x20000),U(1));
+    var trun=Box("trun",U(0),U(1));
+    var senc=Box("senc",U(0),U(badCount?2u:1u),new byte[8]);
+    var saiz=Box("saiz",U(0),new byte[]{(byte)(badSize?16:8)},U(1));
+    var mfhd=Box("mfhd",U(0),U(1));
+    uint offset=(uint)(8+mfhd.Length+8+tfhd.Length+trun.Length+16);
+    var saio=Box("saio",U(0),U(1),U(badOffset?offset+1:offset));
+    return Join(Box("moof",mfhd,Box("traf",tfhd,trun,missingEncryption?Array.Empty<byte>():senc,saiz,saio)),Box("mdat",new byte[32]));
+}
+static void RejectFragment(byte[] data)
+{
+    try { DrmInitValidator.ValidateFragment(data,8); }
+    catch(InvalidDataException) { return; }
+    throw new Exception("Invalid fragment accepted.");
+}
+var fragment=DrmInitValidator.ValidateFragment(Fragment(),8);
+if(fragment.Tracks!=1 || fragment.Samples!=1) throw new Exception("Invalid fragment evidence.");
+RejectFragment(Fragment(badCount:true));
+RejectFragment(Fragment(badOffset:true));
+RejectFragment(Fragment(missingEncryption:true));
+RejectFragment(Fragment(badSize:true));
+RejectFragment(Fragment()[..^1]);
+Console.WriteLine("DRM fragment validation fixtures passed.");

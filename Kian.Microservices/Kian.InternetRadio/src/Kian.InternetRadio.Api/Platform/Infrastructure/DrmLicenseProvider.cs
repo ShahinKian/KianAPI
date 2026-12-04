@@ -20,6 +20,7 @@ public sealed record DrmCleanupReceipt(Guid TenantId,Guid AssetId,Guid JobId,str
 
 public interface IDrmLicenseProvider
 {
+    Task<byte[]> FetchArtifactAsync(DrmPackage package,string packageSha256,string artifactId,string sha256,CancellationToken ct);
     Task<DrmCleanupReceipt> CleanupAsync(DrmPackagingJob job,CancellationToken ct);
     Task<DrmPackagingReceipt> PackageAsync(DrmPackagingJob job,CancellationToken ct);
     Task<DrmPackageAttestation> VerifyAsync(DrmPackage package,string sourceSha256,CancellationToken ct);
@@ -61,6 +62,21 @@ public sealed class HttpDrmLicenseProvider(IHttpClientFactory clients,IConfigura
         }
         if(buffer.Length==0) throw new InvalidDataException("Empty DRM provider response.");
         return buffer.ToArray();
+    }
+    public async Task<byte[]> FetchArtifactAsync(DrmPackage package,string packageSha256,string artifactId,string sha256,CancellationToken ct)
+    {
+        if(package.Status is not ("Pending" or "Verified") ||
+            packageSha256 is not {Length:64} || !packageSha256.All(char.IsAsciiHexDigit) ||
+            sha256 is not {Length:64} || !sha256.All(char.IsAsciiHexDigit) ||
+            artifactId is not {Length:>0 and <=120} ||
+            !artifactId.All(c=>char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+            throw new InvalidDataException("Invalid artifact identity.");
+        var bytes=await SendAsync(package,"Artifact",new {package.TenantId,package.AssetId,package.ProviderPackageRef,
+            packageSha256,artifactId,sha256},"application/octet-stream",16777216,ct);
+        if(!System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+            System.Security.Cryptography.SHA256.HashData(bytes),Convert.FromHexString(sha256)))
+            throw new InvalidDataException("Artifact digest mismatch.");
+        return bytes;
     }
     public async Task<DrmCleanupReceipt> CleanupAsync(DrmPackagingJob job,CancellationToken ct)
     {

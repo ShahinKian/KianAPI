@@ -10,7 +10,7 @@ namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 public static class DrmInitValidator
 {
     public sealed record Evidence(string Scheme,int ProtectedEntries,int PsshCount);
-    private readonly record struct Box(string Type,int Start,int End);
+    private readonly record struct Box(string Type,int Start,int End,int Origin);
     private static uint U32(ReadOnlySpan<byte> b)=>BinaryPrimitives.ReadUInt32BigEndian(b);
     private static List<Box> Boxes(ReadOnlySpan<byte> data,int start,int end,ref int budget)
     {
@@ -27,7 +27,7 @@ public static class DrmInitValidator
             }
             if(size<(ulong)header || size>(ulong)(end-start)) throw new InvalidDataException("Invalid box size.");
             var next=start+(int)size;
-            result.Add(new Box(type,start+header,next)); start=next;
+            result.Add(new Box(type,start+header,next,start)); start=next;
         }
         return result;
     }
@@ -69,7 +69,6 @@ public static class DrmInitValidator
         if(b.Length<24 || b[0]>1 || b[1]!=0 || b[2]!=0 || b[3]!=0 || b[4]!=0 ||
             b[6]!=1 || !NonZero(b.Slice(8,16)))
             throw new InvalidDataException("Invalid protected track defaults.");
-        if(b.Length<24) throw new InvalidDataException("Truncated KID.");
         if((b[0]==0 && b[5]!=0) || (scheme=="cenc" && b[5]!=0))
             throw new InvalidDataException("Unexpected encryption pattern.");
         if(scheme=="cbcs" && (b[0]!=1 || (b[5]>>4)==0))
@@ -129,5 +128,98 @@ public static class DrmInitValidator
         }
         if(entries==0) throw new InvalidDataException("No protected audio/video entries.");
         return new Evidence(scheme,entries,pssh);
+    }
+
+    public sealed record FragmentEvidence(int Tracks,int Samples);
+    public static FragmentEvidence ValidateFragment(ReadOnlySpan<byte> data,int ivSize)
+    {
+        if(data.Length is <8 or >16777216 || ivSize is not (8 or 16))
+            throw new InvalidDataException("Unsupported fragment profile.");
+        int budget=4096,tracks=0,total=0;
+        var top=Boxes(data,0,data.Length,ref budget);
+        var moof=One(top,"moof"); var mdat=One(top,"mdat");
+        if(mdat.Start<moof.End || mdat.End==mdat.Start) throw new InvalidDataException("Invalid media payload.");
+        var children=Children(data,moof,ref budget);
+        var mfhd=One(children,"mfhd");
+        if(mfhd.End-mfhd.Start!=8 || U32(data.Slice(mfhd.Start,4))!=0)
+            throw new InvalidDataException("Invalid fragment header.");
+        var trackIds=new HashSet<uint>();
+        foreach(var traf in children)
+        {
+            if(traf.Type!="traf") continue;
+            var boxes=Children(data,traf,ref budget);
+            var tfhd=One(boxes,"tfhd");
+            if(tfhd.End-tfhd.Start<8 || data[tfhd.Start]!=0)
+                throw new InvalidDataException("Invalid track fragment header.");
+            var trackId=U32(data.Slice(tfhd.Start+4,4));
+            if(trackId==0 || !trackIds.Add(trackId)) throw new InvalidDataException("Invalid track identity.");
+            int samples=0;
+            foreach(var trun in boxes)
+            {
+                if(trun.Type is "sgpd" or "sbgp" or "uuid")
+                    throw new InvalidDataException("Unsupported encryption override.");
+                if(trun.Type!="trun") continue;
+                if(trun.End-trun.Start<8 || data[trun.Start]>1)
+                    throw new InvalidDataException("Invalid sample run.");
+                var flags=U32(data.Slice(trun.Start,4))&0xffffff;
+                if((flags&~0xf05u)!=0) throw new InvalidDataException("Unsupported sample run flags.");
+                var count=U32(data.Slice(trun.Start+4,4));
+                if(count==0 || count>100000 || samples+count>100000)
+                    throw new InvalidDataException("Invalid sample count.");
+                int fields=0;
+                foreach(uint flag in new uint[]{0x100,0x200,0x400,0x800}) if((flags&flag)!=0) fields++;
+                long expected=8+((flags&1)!=0?4:0)+((flags&4)!=0?4:0)+4L*fields*count;
+                if(expected!=trun.End-trun.Start) throw new InvalidDataException("Invalid sample run size.");
+                samples+=(int)count;
+            }
+            if(samples==0 || total+samples>100000) throw new InvalidDataException("Missing or excessive samples.");
+            var senc=One(boxes,"senc");
+            var enc=data[senc.Start..senc.End];
+            if(enc.Length<8 || enc[0]!=0 || U32(enc[..4]) is not (0 or 2) ||
+                U32(enc.Slice(4,4))!=(uint)samples) throw new InvalidDataException("Invalid sample encryption header.");
+            bool subsamples=enc[3]==2;
+            var sizes=new int[samples]; int offset=8;
+            for(int i=0;i<samples;i++)
+            {
+                int start=offset;
+                if(enc.Length-offset<ivSize) throw new InvalidDataException("Truncated sample IV.");
+                offset+=ivSize;
+                if(subsamples)
+                {
+                    if(enc.Length-offset<2) throw new InvalidDataException("Truncated subsample count.");
+                    int count=BinaryPrimitives.ReadUInt16BigEndian(enc.Slice(offset,2)); offset+=2;
+                    if(count==0 || count>4096 || count>(enc.Length-offset)/6)
+                        throw new InvalidDataException("Invalid subsample count.");
+                    bool encrypted=false;
+                    for(int j=0;j<count;j++,offset+=6)
+                        encrypted|=U32(enc.Slice(offset+2,4))!=0;
+                    if(!encrypted) throw new InvalidDataException("Clear subsample signaling.");
+                }
+                sizes[i]=offset-start;
+            }
+            if(offset!=enc.Length) throw new InvalidDataException("Unexpected encryption payload.");
+            // Strict profile: both auxiliary boxes are mandatory; one offset into inline senc.
+            var saiz=One(boxes,"saiz"); var z=data[saiz.Start..saiz.End];
+            if(z.Length<9 || U32(z[..4])!=0 || U32(z.Slice(5,4))!=(uint)samples ||
+                z.Length!=(z[4]==0?9+samples:9)) throw new InvalidDataException("Invalid auxiliary sizes.");
+            for(int i=0;i<samples;i++)
+                if(sizes[i]!=(z[4]==0?z[9+i]:z[4])) throw new InvalidDataException("Auxiliary size mismatch.");
+            var saio=One(boxes,"saio"); var o=data[saio.Start..saio.End];
+            if(o.Length<8 || o[0]>1 || (U32(o[..4])&0xffffff)!=0 || U32(o.Slice(4,4))!=1 ||
+                o.Length!=(o[0]==0?12:16)) throw new InvalidDataException("Invalid auxiliary offset.");
+            // Require default-base-is-moof and no explicit base-data-offset.
+            var tfFlags=U32(data.Slice(tfhd.Start,4))&0xffffff;
+            if((tfFlags&0x20000)==0 || (tfFlags&1)!=0 || (tfFlags&~0x2003au)!=0)
+                throw new InvalidDataException("Unsupported fragment base.");
+            int tfSize=8;
+            foreach(uint flag in new uint[]{2,8,16,32}) if((tfFlags&flag)!=0) tfSize+=4;
+            if(tfhd.End-tfhd.Start!=tfSize) throw new InvalidDataException("Invalid track header size.");
+            int moofStart=moof.Origin;
+            ulong aux=o[0]==0?U32(o.Slice(8,4)):BinaryPrimitives.ReadUInt64BigEndian(o.Slice(8,8));
+            if(aux!=(ulong)(senc.Start+8-moofStart)) throw new InvalidDataException("Auxiliary offset mismatch.");
+            tracks++; total+=samples;
+        }
+        if(tracks==0) throw new InvalidDataException("Missing track fragments.");
+        return new FragmentEvidence(tracks,total);
     }
 }
