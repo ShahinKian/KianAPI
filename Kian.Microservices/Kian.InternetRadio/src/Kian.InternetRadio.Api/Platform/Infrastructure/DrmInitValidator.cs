@@ -1,7 +1,9 @@
+#nullable enable
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 
 namespace Kian.InternetRadio.Api.Platform.Infrastructure;
@@ -221,5 +223,132 @@ public static class DrmInitValidator
         }
         if(tracks==0) throw new InvalidDataException("Missing track fragments.");
         return new FragmentEvidence(tracks,total);
+    }
+
+    public sealed record TrackBinding(uint TrackId,string Kid,int IvSize);
+    public sealed record BoundInitialization(string Scheme,TrackBinding[] Tracks,string[] PsshSystems);
+    public static BoundInitialization BindInitialization(ReadOnlySpan<byte> data,string scheme,
+        bool widevine,bool playReady)
+    {
+        Validate(data,scheme);
+        int budget=4096;
+        var top=Boxes(data,0,data.Length,ref budget);
+        var moov=Children(data,One(top,"moov"),ref budget);
+        var tracks=new List<TrackBinding>();
+        var ids=new HashSet<uint>();
+        var systems=new HashSet<string>(StringComparer.Ordinal);
+        var declared=new Dictionary<string,HashSet<string>>(StringComparer.Ordinal);
+        foreach(var box in top.Concat(moov))
+        {
+            if(box.Type!="pssh") continue;
+            var payload=data[box.Start..box.End];
+            Pssh(payload);
+            var system=Convert.ToHexString(payload.Slice(4,16));
+            systems.Add(system);
+            if(payload[0]!=1) continue;
+            if(!declared.TryGetValue(system,out var kids)) declared[system]=kids=new HashSet<string>(StringComparer.Ordinal);
+            var count=U32(payload.Slice(20,4));
+            for(int i=0;i<(int)count;i++) kids.Add(Convert.ToHexString(payload.Slice(24+i*16,16)));
+        }
+        foreach(var trak in moov)
+        {
+            if(trak.Type!="trak") continue;
+            var children=Children(data,trak,ref budget);
+            var tkhd=One(children,"tkhd");
+            var header=data[tkhd.Start..tkhd.End];
+            if(header.Length<16 || header[0]>1) throw new InvalidDataException("Invalid track header.");
+            int idOffset=header[0]==0?12:20;
+            if(header.Length<idOffset+4) throw new InvalidDataException("Truncated track identity.");
+            var id=U32(header.Slice(idOffset,4));
+            if(id==0 || !ids.Add(id)) throw new InvalidDataException("Duplicate or zero track identity.");
+            var mdia=Children(data,One(children,"mdia"),ref budget);
+            var hdlr=One(mdia,"hdlr");
+            var handler=Encoding.ASCII.GetString(data.Slice(hdlr.Start+8,4));
+            if(handler is not ("vide" or "soun")) continue;
+            var minf=Children(data,One(mdia,"minf"),ref budget);
+            var stbl=Children(data,One(minf,"stbl"),ref budget);
+            var stsd=One(stbl,"stsd");
+            var entries=Boxes(data,stsd.Start+8,stsd.End,ref budget);
+            if(entries.Count!=1) throw new InvalidDataException("Binding requires one sample description per track.");
+            var entry=entries[0];
+            var sinf=Children(data,One(Boxes(data,entry.Start+(handler=="vide"?78:28),entry.End,ref budget),"sinf"),ref budget);
+            var tenc=One(Children(data,One(sinf,"schi"),ref budget),"tenc");
+            var t=data[tenc.Start..tenc.End];
+            if(t[7] is not (8 or 16)) throw new InvalidDataException("Binding requires explicit per-sample IV.");
+            tracks.Add(new TrackBinding(id,Convert.ToHexString(t.Slice(8,16)),t[7]));
+        }
+        foreach(var system in new[]{widevine?"EDEF8BA979D64ACEA3C827DCD51D21ED":null,
+            playReady?"9A04F07998404286AB92E65BE0885F95":null})
+        {
+            if(system is null) continue;
+            if(!declared.TryGetValue(system,out var kids) || tracks.Any(t=>!kids.Contains(t.Kid)))
+                throw new InvalidDataException("Required system version-one PSSH does not cover track KIDs.");
+        }
+        return new BoundInitialization(scheme,tracks.ToArray(),systems.OrderBy(x=>x,StringComparer.Ordinal).ToArray());
+    }
+    public static FragmentEvidence ValidateBoundFragment(ReadOnlySpan<byte> data,BoundInitialization init)
+    {
+        if(init.Tracks.Length==0 || init.Tracks.Select(x=>x.IvSize).Distinct().Count()!=1)
+            throw new InvalidDataException("Binding requires a common explicit IV size.");
+        var evidence=ValidateFragment(data,init.Tracks[0].IvSize);
+        int budget=4096;
+        var top=Boxes(data,0,data.Length,ref budget);
+        var moof=One(top,"moof"); var mdat=One(top,"mdat");
+        var ranges=new List<(long Start,long End)>();
+        foreach(var traf in Children(data,moof,ref budget))
+        {
+            if(traf.Type!="traf") continue;
+            var boxes=Children(data,traf,ref budget);
+            var tfhd=One(boxes,"tfhd");
+            var id=U32(data.Slice(tfhd.Start+4,4));
+            if(!init.Tracks.Any(t=>t.TrackId==id)) throw new InvalidDataException("Unknown protected track.");
+            uint tfFlags=U32(data.Slice(tfhd.Start,4))&0xffffff;
+            if((tfFlags&2)!=0 && U32(data.Slice(tfhd.Start+8,4))!=1)
+                throw new InvalidDataException("Unexpected sample description.");
+            var sampleSizes=new List<uint>();
+            foreach(var trun in boxes)
+            {
+                if(trun.Type!="trun") continue;
+                var run=data[trun.Start..trun.End];
+                uint flags=U32(run[..4])&0xffffff;
+                if((flags&0x201)!=0x201) throw new InvalidDataException("Binding requires explicit run offset and sample sizes.");
+                int count=(int)U32(run.Slice(4,4));
+                long pos=(long)moof.Origin+BinaryPrimitives.ReadInt32BigEndian(run.Slice(8,4));
+                int cursor=12+((flags&4)!=0?4:0);
+                for(int i=0;i<count;i++)
+                {
+                    if((flags&0x100)!=0) cursor+=4;
+                    uint size=U32(run.Slice(cursor,4)); cursor+=4;
+                    if((flags&0x400)!=0) cursor+=4;
+                    if((flags&0x800)!=0) cursor+=4;
+                    if(size==0 || pos<mdat.Start || pos+size>mdat.End)
+                        throw new InvalidDataException("Sample outside media payload.");
+                    ranges.Add((pos,pos+size)); sampleSizes.Add(size); pos+=size;
+                }
+            }
+            var senc=One(boxes,"senc");
+            var enc=data[senc.Start..senc.End];
+            if(enc[3]==2)
+            {
+                int offset=8;
+                foreach(var size in sampleSizes)
+                {
+                    offset+=init.Tracks[0].IvSize;
+                    int count=BinaryPrimitives.ReadUInt16BigEndian(enc.Slice(offset,2)); offset+=2;
+                    ulong bytes=0;
+                    for(int i=0;i<count;i++,offset+=6)
+                        bytes+=(ulong)BinaryPrimitives.ReadUInt16BigEndian(enc.Slice(offset,2))+U32(enc.Slice(offset+2,4));
+                    if(bytes!=size) throw new InvalidDataException("Subsample coverage mismatch.");
+                }
+            }
+        }
+        long next=mdat.Start;
+        foreach(var range in ranges.OrderBy(x=>x.Start))
+        {
+            if(range.Start!=next) throw new InvalidDataException("Overlapping samples or unaccounted media bytes.");
+            next=range.End;
+        }
+        if(next!=mdat.End) throw new InvalidDataException("Incomplete media coverage.");
+        return evidence;
     }
 }

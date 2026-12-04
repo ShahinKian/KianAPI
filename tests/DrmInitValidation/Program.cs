@@ -97,3 +97,38 @@ RejectInventory(()=>DrmInventoryValidator.ValidateHls(Encoding.UTF8.GetBytes(hls
 RejectInventory(()=>DrmInventoryValidator.ValidateHls(Encoding.UTF8.GetBytes(hls.Replace("\nseg\n","\n../seg\n")),inv));
 RejectInventory(()=>DrmInventoryValidator.ValidateHls(Encoding.UTF8.GetBytes(hls.Replace("#EXT-X-ENDLIST","")),inv));
 Console.WriteLine("DRM inventory and manifest fixtures passed.");
+
+static byte[] BoundInit(bool wrongKid=false)
+{
+    var tenc=new byte[24]; tenc[6]=1; tenc[7]=8; tenc[8]=1;
+    var kid=new byte[16]; kid[0]=(byte)(wrongKid?2:1);
+    var pssh=Box("pssh",U(0x01000000),Convert.FromHexString("EDEF8BA979D64ACEA3C827DCD51D21ED"),U(1),kid,U(0));
+    var tkhd=new byte[16]; tkhd[15]=1;
+    var sample=Box("encv",new byte[78],Box("sinf",Box("frma",Encoding.ASCII.GetBytes("avc1")),
+        Box("schm",U(0),Encoding.ASCII.GetBytes("cenc"),U(0x10000)),Box("schi",Box("tenc",tenc))));
+    return Join(Box("ftyp",Encoding.ASCII.GetBytes("isom"),U(0)),Box("moov",pssh,
+        Box("trak",Box("tkhd",tkhd),Box("mdia",Box("hdlr",new byte[8],Encoding.ASCII.GetBytes("vide")),
+        Box("minf",Box("stbl",Box("stsd",U(0),U(1),sample)))))));
+}
+static byte[] BoundFragment(uint track=1,uint size=32,int offsetDelta=0)
+{
+    var tfhd=Box("tfhd",U(0x20000),U(track));
+    var mfhd=Box("mfhd",U(0),U(1));
+    var senc=Box("senc",U(0),U(1),new byte[8]);
+    var saiz=Box("saiz",U(0),new byte[]{8},U(1));
+    var trun=Box("trun",U(0x201),U(1),U(0),U(size));
+    var saio=Box("saio",U(0),U(1),U((uint)(8+mfhd.Length+8+tfhd.Length+trun.Length+16)));
+    var moof=Box("moof",mfhd,Box("traf",tfhd,trun,senc,saiz,saio));
+    trun=Box("trun",U(0x201),U(1),U((uint)(moof.Length+8+offsetDelta)),U(size));
+    return Join(Box("moof",mfhd,Box("traf",tfhd,trun,senc,saiz,saio)),Box("mdat",new byte[32]));
+}
+var binding=DrmInitValidator.BindInitialization(BoundInit(),"cenc",true,false);
+if(binding.Tracks.Length!=1 || binding.Tracks[0].TrackId!=1) throw new Exception("Track evidence.");
+if(DrmInitValidator.ValidateBoundFragment(BoundFragment(),binding).Samples!=1) throw new Exception("Sample evidence.");
+RejectInventory(()=>DrmInitValidator.BindInitialization(BoundInit(true),"cenc",true,false));
+RejectInventory(()=>DrmInitValidator.BindInitialization(BoundInit(),"cenc",false,true));
+RejectInventory(()=>DrmInitValidator.ValidateBoundFragment(BoundFragment(track:2),binding));
+RejectInventory(()=>DrmInitValidator.ValidateBoundFragment(BoundFragment(size:33),binding));
+RejectInventory(()=>DrmInitValidator.ValidateBoundFragment(BoundFragment(size:31),binding));
+RejectInventory(()=>DrmInitValidator.ValidateBoundFragment(BoundFragment(offsetDelta:-1),binding));
+Console.WriteLine("DRM track and sample binding fixtures passed.");
