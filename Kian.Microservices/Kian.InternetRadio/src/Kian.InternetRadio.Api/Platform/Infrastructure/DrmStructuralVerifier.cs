@@ -9,21 +9,22 @@ public sealed class DrmStructuralVerifier(IDrmLicenseProvider provider)
     private static readonly SemaphoreSlim Slots=new(2,2);
     public sealed record Evidence(int Version,int ArtifactCount,long ByteCount);
     public const int CurrentVersion=1;
-    public async Task<Evidence> VerifyAsync(DrmPackage package,string digest,CancellationToken ct)
+    public async Task<Evidence> VerifyAsync(DrmPackage package,string digest,CancellationToken ct,bool background=false,Func<int,int,Task>? progress=null)
     {
         if(!await Slots.WaitAsync(0,ct)) throw new DrmVerificationBusyException();
         try
         {
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(60));
+            timeout.CancelAfter(background?TimeSpan.FromMinutes(30):TimeSpan.FromSeconds(60));
             var token=timeout.Token;
             var inventory=await provider.FetchInventoryAsync(package,digest,token);
             DrmInventoryValidator.Check(inventory,package.TenantId,package.AssetId,package.ProviderPackageRef,package.Scheme,digest);
-            if(inventory.Artifacts.Length>128 || inventory.Artifacts.Sum(x=>(long)x.Length)>128L*1024*1024)
+            if(inventory.Artifacts.Length>(background?4096:128) || inventory.Artifacts.Sum(x=>(long)x.Length)>(background?8L*1024*1024*1024:128L*1024*1024))
                 throw new InvalidDataException("Structural verification budget exceeded.");
             if((package.Widevine || package.PlayReady) && !inventory.Artifacts.Any(x=>x.Kind=="dash") ||
                 package.FairPlay && !inventory.Artifacts.Any(x=>x.Kind=="hls"))
                 throw new InvalidDataException("Required manifest missing.");
+            int fetched=0;
             var bindings=new List<DrmInventoryValidator.ManifestBinding>();
             var init=new Dictionary<string,DrmInitValidator.BoundInitialization>(StringComparer.Ordinal);
             var used=new HashSet<string>(StringComparer.Ordinal);
@@ -67,6 +68,8 @@ public sealed class DrmStructuralVerifier(IDrmLicenseProvider provider)
             {
                 var bytes=await provider.FetchArtifactAsync(package,digest,entry.Id,entry.Sha256,token);
                 DrmInventoryValidator.CheckArtifact(entry,bytes);
+                fetched++;
+                if(progress is not null) await progress(fetched,inventory.Artifacts.Length);
                 return bytes;
             }
         }

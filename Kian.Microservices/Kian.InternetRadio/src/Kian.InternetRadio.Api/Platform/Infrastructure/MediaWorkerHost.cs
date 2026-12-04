@@ -36,6 +36,20 @@ public static class MediaWorkerHost
             builder.Services.AddScoped<DrmCleanupProcessor>();
             builder.Services.AddHostedService<DrmPackagingWorker>();
         }
+        if(config.GetValue<bool>("MediaProtection:Drm:VerificationWorkerEnabled"))
+        {
+            if(string.IsNullOrWhiteSpace(config.GetConnectionString("Library")))
+                throw new InvalidOperationException("DRM verification worker requires Library.");
+            if(!config.GetValue<bool>("MediaProtection:Drm:PackagingWorkerEnabled"))
+            {
+                builder.Services.AddHttpClient("drm-provider").ConfigurePrimaryHttpMessageHandler(()=>new HttpClientHandler
+                { AllowAutoRedirect=false,UseCookies=false,UseProxy=false });
+                builder.Services.AddScoped<IDrmLicenseProvider,HttpDrmLicenseProvider>();
+            }
+            builder.Services.AddScoped<DrmStructuralVerifier>();
+            builder.Services.AddScoped<DrmVerificationProcessor>();
+            builder.Services.AddHostedService<DrmVerificationWorker>();
+        }
         using var host=builder.Build();
         await host.RunAsync();
     }

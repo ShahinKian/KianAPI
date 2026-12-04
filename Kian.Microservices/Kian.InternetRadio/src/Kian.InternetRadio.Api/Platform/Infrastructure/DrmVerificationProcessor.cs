@@ -1,0 +1,67 @@
+#nullable enable
+using Kian.InternetRadio.DataAccess.Platform;
+using Microsoft.EntityFrameworkCore;
+namespace Kian.InternetRadio.Api.Platform.Infrastructure;
+public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbContext media,IDrmLicenseProvider provider,DrmStructuralVerifier verifier)
+{
+    private static bool Hash(string? s)=>s is {Length:64} && s.All(char.IsAsciiHexDigit);
+    public async Task RunAsync(Guid tenant,Guid id,CancellationToken ct)
+    {
+        var now=DateTimeOffset.UtcNow; var lease=Guid.NewGuid();
+        var claimed=await db.DrmVerificationJobs.Where(x=>x.TenantId==tenant && x.Id==id &&
+            (x.Status=="Queued" || x.Status=="Processing") && (x.NextAttemptUtc==null || x.NextAttemptUtc<=now) &&
+            (x.LeaseUntilUtc==null || x.LeaseUntilUtc<=now))
+            .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,"Processing").SetProperty(x=>x.LeaseId,(Guid?)lease)
+                .SetProperty(x=>x.LeaseUntilUtc,(DateTimeOffset?)now.AddMinutes(2)).SetProperty(x=>x.Attempts,x=>x.Attempts+1)
+                .SetProperty(x=>x.FetchedArtifacts,0).SetProperty(x=>x.TotalArtifacts,0).SetProperty(x=>x.UpdatedUtc,now),ct);
+        if(claimed!=1) return;
+        var job=await db.DrmVerificationJobs.SingleAsync(x=>x.TenantId==tenant && x.Id==id && x.LeaseId==lease,ct);
+        try
+        {
+            if(job.Attempts>5 || job.CreatedUtc.AddDays(1)<=now) throw new InvalidDataException("Job expired.");
+            var row=await db.DrmPackages.SingleAsync(x=>x.TenantId==tenant && x.Id==job.PackageId,ct);
+            if(row.Status is not ("Pending" or "Verified") || !row.RowVersion.SequenceEqual(job.PackageVersion))
+                throw new InvalidDataException("Package changed.");
+            var source=await media.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==row.AssetId &&
+                x.ContentId==row.ContentId && x.Status=="Ready",ct);
+            if(source is null || !Hash(source.Sha256)) throw new InvalidDataException("Source invalid.");
+            var attestation=await provider.VerifyAsync(row,source.Sha256!,ct);
+            if(!attestation.Encrypted || attestation.TenantId!=tenant || attestation.AssetId!=row.AssetId ||
+                attestation.PackageRef!=row.ProviderPackageRef || attestation.Scheme!=row.Scheme ||
+                attestation.Widevine!=row.Widevine || attestation.PlayReady!=row.PlayReady || attestation.FairPlay!=row.FairPlay ||
+                !string.Equals(attestation.SourceSha256,source.Sha256,StringComparison.OrdinalIgnoreCase) || !Hash(attestation.PackageSha256) ||
+                (row.Status=="Verified" && (!string.Equals(row.PackageSha256,attestation.PackageSha256,StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(row.SourceSha256,source.Sha256,StringComparison.OrdinalIgnoreCase))))
+                throw new InvalidDataException("Attestation mismatch.");
+            async Task Progress(int fetched,int total)
+            {
+                if(job.LeaseUntilUtc<=DateTimeOffset.UtcNow) throw new DbUpdateConcurrencyException();
+                job.FetchedArtifacts=fetched; job.TotalArtifacts=total; job.UpdatedUtc=DateTimeOffset.UtcNow;
+                job.LeaseUntilUtc=job.UpdatedUtc.AddMinutes(2);
+                await db.SaveChangesAsync(ct);
+            }
+            var evidence=await verifier.VerifyAsync(row,attestation.PackageSha256,ct,true,Progress);
+            if(!await media.Assets.AnyAsync(x=>x.TenantId==tenant && x.Id==row.AssetId && x.ContentId==row.ContentId &&
+                x.Status=="Ready" && x.Sha256==source.Sha256,ct)) throw new InvalidDataException("Source changed.");
+            if(job.LeaseUntilUtc<=DateTimeOffset.UtcNow) return;
+            row.SourceSha256=source.Sha256!.ToUpperInvariant(); row.PackageSha256=attestation.PackageSha256.ToUpperInvariant();
+            if(row.Status=="Pending") { row.Status="Verified"; row.VerifiedUtc=DateTimeOffset.UtcNow; row.VerifiedBy=job.ActorId; }
+            DrmStructuralEvidence.Record(row,row.PackageSha256!,job.ActorId,evidence);
+            job.Status="Completed"; job.FailureCode=null; job.NextAttemptUtc=null; job.LeaseId=null; job.LeaseUntilUtc=null;
+            job.UpdatedUtc=DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync(ct);
+        }
+        catch(DbUpdateConcurrencyException) { }
+        catch(Exception ex) when(!ct.IsCancellationRequested)
+        {
+            db.ChangeTracker.Clear();
+            var current=await db.DrmVerificationJobs.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id && x.LeaseId==lease,ct);
+            if(current is null || current.LeaseUntilUtc<=DateTimeOffset.UtcNow) return;
+            bool terminal=ex is InvalidDataException or System.Xml.XmlException || current.Attempts>=5;
+            current.Status=terminal?"Failed":"Queued"; current.FailureCode=terminal?"VerificationFailed":"TransientFailure";
+            current.NextAttemptUtc=terminal?null:DateTimeOffset.UtcNow.AddSeconds(30*Math.Pow(2,current.Attempts-1));
+            current.LeaseId=null; current.LeaseUntilUtc=null; current.UpdatedUtc=DateTimeOffset.UtcNow;
+            try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { }
+        }
+    }
+}

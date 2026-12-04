@@ -7,6 +7,7 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
     public DbSet<DrmProtectionPolicy> DrmProtectionPolicies => Set<DrmProtectionPolicy>();
     public DbSet<DrmPackagingAudit> DrmPackagingAudits => Set<DrmPackagingAudit>();
     public DbSet<DrmPackagingJob> DrmPackagingJobs => Set<DrmPackagingJob>();
+    public DbSet<DrmVerificationJob> DrmVerificationJobs => Set<DrmVerificationJob>();
     public DbSet<DrmPackage> DrmPackages => Set<DrmPackage>();
     public DbSet<DrmPolicyAudit> DrmPolicyAudits => Set<DrmPolicyAudit>();
     public DbSet<HlsKeyVersion> HlsKeyVersions => Set<HlsKeyVersion>();
@@ -62,6 +63,19 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
             e.HasOne<DrmPackage>().WithMany().HasForeignKey(x=>new {x.TenantId,x.PackageId})
                 .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<LibraryContent>().WithMany().HasForeignKey(x=>new {x.TenantId,x.ContentId})
+                .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
+        });
+        model.Entity<DrmVerificationJob>(e=>
+        {
+            e.ToTable("DrmVerificationJob"); e.HasKey(x=>x.Id);
+            e.Property(x=>x.Status).HasMaxLength(20).IsUnicode(false);
+            e.Property(x=>x.FailureCode).HasMaxLength(40).IsUnicode(false);
+            e.Property(x=>x.PackageVersion).HasMaxLength(8).IsRequired();
+            e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasIndex(x=>new {x.TenantId,x.RequestId}).IsUnique();
+            e.HasIndex(x=>new {x.TenantId,x.PackageId}).IsUnique().HasFilter("[Status] IN ('Queued','Processing')");
+            e.HasIndex(x=>new {x.Status,x.NextAttemptUtc,x.LeaseUntilUtc});
+            e.HasOne<DrmPackage>().WithMany().HasForeignKey(x=>new {x.TenantId,x.PackageId})
                 .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
         });
         model.Entity<DrmPackage>(e=>
