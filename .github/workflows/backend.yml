@@ -33,3 +33,5 @@ jobs:
       - name: Compile baseline (legacy warnings reported)
         run: dotnet build KianAPI.sln --no-restore -c Release -p:TreatWarningsAsErrors=false -p:CodeAnalysisTreatWarningsAsErrors=false
       - run: dotnet test KianAPI.sln --no-build -c Release
+      - name: DRM initialization validation fixtures
+        run: dotnet run --project tests/DrmInitValidation/DrmInitValidation.csproj -c Release
