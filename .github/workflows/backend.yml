@@ -35,3 +35,10 @@ jobs:
       - run: dotnet test KianAPI.sln --no-build -c Release
       - name: DRM initialization validation fixtures
         run: dotnet run --project tests/DrmInitValidation/DrmInitValidation.csproj -c Release
+  drm-sql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+      - name: Run disposable SQL Server integration fixtures
+        run: bash tests/DrmSqlIntegration/run.sh
