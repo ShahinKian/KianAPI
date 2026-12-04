@@ -2,7 +2,7 @@
 using Kian.InternetRadio.DataAccess.Platform;
 using Microsoft.EntityFrameworkCore;
 namespace Kian.InternetRadio.Api.Platform.Infrastructure;
-public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbContext media,IDrmLicenseProvider provider,DrmStructuralVerifier verifier)
+public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbContext media,IDrmLicenseProvider provider,DrmStructuralVerifier verifier,IServiceScopeFactory scopes,IConfiguration config)
 {
     private static bool Hash(string? s)=>s is {Length:64} && s.All(char.IsAsciiHexDigit);
     public async Task RunAsync(Guid tenant,Guid id,CancellationToken ct)
@@ -22,16 +22,20 @@ public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbCon
         db.DrmVerificationAudits.Add(DrmVerificationAudit.Create(job,"Claimed",0));
         await db.SaveChangesAsync(ct); await claimTx.CommitAsync(ct);
         }
+        using var operation=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var monitorStop=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var monitor=MonitorAsync(tenant,id,lease,operation,monitorStop.Token);
+        var work=operation.Token;
         try
         {
             if(job.Attempts>5 || job.CreatedUtc.AddDays(1)<=now) throw new InvalidDataException("Job expired.");
-            var row=await db.DrmPackages.SingleAsync(x=>x.TenantId==tenant && x.Id==job.PackageId,ct);
+            var row=await db.DrmPackages.SingleAsync(x=>x.TenantId==tenant && x.Id==job.PackageId,work);
             if(row.Status is not ("Pending" or "Verified") || !row.RowVersion.SequenceEqual(job.PackageVersion))
                 throw new InvalidDataException("Package changed.");
             var source=await media.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==row.AssetId &&
-                x.ContentId==row.ContentId && x.Status=="Ready",ct);
+                x.ContentId==row.ContentId && x.Status=="Ready",work);
             if(source is null || !Hash(source.Sha256)) throw new InvalidDataException("Source invalid.");
-            var attestation=await provider.VerifyAsync(row,source.Sha256!,ct);
+            var attestation=await provider.VerifyAsync(row,source.Sha256!,work);
             if(!attestation.Encrypted || attestation.TenantId!=tenant || attestation.AssetId!=row.AssetId ||
                 attestation.PackageRef!=row.ProviderPackageRef || attestation.Scheme!=row.Scheme ||
                 attestation.Widevine!=row.Widevine || attestation.PlayReady!=row.PlayReady || attestation.FairPlay!=row.FairPlay ||
@@ -41,14 +45,17 @@ public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbCon
                 throw new InvalidDataException("Attestation mismatch.");
             async Task Progress(int fetched,int total)
             {
-                if(job.LeaseUntilUtc<=DateTimeOffset.UtcNow) throw new DbUpdateConcurrencyException();
+                work.ThrowIfCancellationRequested();
+                if(job.LeaseUntilUtc<=DateTimeOffset.UtcNow || job.CreatedUtc.AddDays(1)<=DateTimeOffset.UtcNow) throw new DbUpdateConcurrencyException();
                 job.FetchedArtifacts=fetched; job.TotalArtifacts=total; job.UpdatedUtc=DateTimeOffset.UtcNow;
                 job.LeaseUntilUtc=job.UpdatedUtc.AddMinutes(2);
-                await db.SaveChangesAsync(ct);
+                await db.SaveChangesAsync(work);
             }
-            var evidence=await verifier.VerifyAsync(row,attestation.PackageSha256,ct,true,Progress);
+            var evidence=await verifier.VerifyAsync(row,attestation.PackageSha256,work,true,Progress);
             if(!await media.Assets.AnyAsync(x=>x.TenantId==tenant && x.Id==row.AssetId && x.ContentId==row.ContentId &&
-                x.Status=="Ready" && x.Sha256==source.Sha256,ct)) throw new InvalidDataException("Source changed.");
+                x.Status=="Ready" && x.Sha256==source.Sha256,work)) throw new InvalidDataException("Source changed.");
+            work.ThrowIfCancellationRequested();
+            if(job.CreatedUtc.AddDays(1)<=DateTimeOffset.UtcNow) throw new InvalidDataException("Job expired.");
             if(job.LeaseUntilUtc<=DateTimeOffset.UtcNow) return;
             row.SourceSha256=source.Sha256!.ToUpperInvariant(); row.PackageSha256=attestation.PackageSha256.ToUpperInvariant();
             if(row.Status=="Pending") { row.Status="Verified"; row.VerifiedUtc=DateTimeOffset.UtcNow; row.VerifiedBy=job.ActorId; }
@@ -56,9 +63,10 @@ public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbCon
             job.Status="Completed"; job.FailureCode=null; job.NextAttemptUtc=null; job.LeaseId=null; job.LeaseUntilUtc=null;
             job.UpdatedUtc=DateTimeOffset.UtcNow;
             db.DrmVerificationAudits.Add(DrmVerificationAudit.Create(job,"Completed",0));
-            await db.SaveChangesAsync(ct);
+            await db.SaveChangesAsync(work);
         }
         catch(DbUpdateConcurrencyException) { }
+        catch(OperationCanceledException) when(operation.IsCancellationRequested && !ct.IsCancellationRequested) { }
         catch(Exception ex) when(!ct.IsCancellationRequested)
         {
             db.ChangeTracker.Clear();
@@ -71,5 +79,33 @@ public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbCon
             db.DrmVerificationAudits.Add(DrmVerificationAudit.Create(current,terminal?"Failed":"RetryScheduled",0));
             try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { }
         }
+        finally
+        {
+            await monitorStop.CancelAsync();
+            await monitor;
+        }
+    }
+    private async Task MonitorAsync(Guid tenant,Guid id,Guid lease,CancellationTokenSource operation,CancellationToken stop)
+    {
+        try
+        {
+            using var timer=new PeriodicTimer(TimeSpan.FromSeconds(3));
+            while(await timer.WaitForNextTickAsync(stop))
+            {
+                await using var scope=scopes.CreateAsyncScope();
+                var check=scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
+                var now=DateTimeOffset.UtcNow;
+                if(!config.GetValue<bool>("MediaProtection:Drm:VerificationWorkerEnabled") ||
+                    !await check.DrmVerificationJobs.AsNoTracking().AnyAsync(x=>x.TenantId==tenant && x.Id==id &&
+                        x.Status=="Processing" && x.LeaseId==lease && x.LeaseUntilUtc>now &&
+                        check.DrmPackages.Any(p=>p.TenantId==tenant && p.Id==x.PackageId &&
+                            (p.Status=="Pending" || p.Status=="Verified") && p.RowVersion==x.PackageVersion),stop))
+                {
+                    await operation.CancelAsync(); return;
+                }
+            }
+        }
+        catch(OperationCanceledException) when(stop.IsCancellationRequested) { }
+        catch(Exception) { await operation.CancelAsync(); }
     }
 }

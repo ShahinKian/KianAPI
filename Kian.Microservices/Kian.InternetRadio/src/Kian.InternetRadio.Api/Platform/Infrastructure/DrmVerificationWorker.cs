@@ -6,6 +6,7 @@ public sealed class DrmVerificationWorker(IServiceScopeFactory scopes,IConfigura
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer=new PeriodicTimer(TimeSpan.FromSeconds(10));
+        Guid? previousTenant=null;
         do
         {
             if(!config.GetValue<bool>("MediaProtection:Drm:VerificationWorkerEnabled")) continue;
@@ -14,10 +15,17 @@ public sealed class DrmVerificationWorker(IServiceScopeFactory scopes,IConfigura
                 await using var scope=scopes.CreateAsyncScope();
                 var db=scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
                 var now=DateTimeOffset.UtcNow;
-                var job=await db.DrmVerificationJobs.AsNoTracking().Where(x=>(x.Status=="Queued" || x.Status=="Processing") &&
+                var due=db.DrmVerificationJobs.AsNoTracking().Where(x=>(x.Status=="Queued" || x.Status=="Processing") &&
                     (x.NextAttemptUtc==null || x.NextAttemptUtc<=now) && (x.LeaseUntilUtc==null || x.LeaseUntilUtc<=now))
-                    .OrderBy(x=>x.NextAttemptUtc??x.CreatedUtc).ThenBy(x=>x.Id).Select(x=>new {x.TenantId,x.Id}).FirstOrDefaultAsync(stoppingToken);
-                if(job is not null) await scope.ServiceProvider.GetRequiredService<DrmVerificationProcessor>().RunAsync(job.TenantId,job.Id,stoppingToken);
+                    ;
+                var job=await due.OrderBy(x=>x.TenantId==previousTenant?1:0)
+                    .ThenBy(x=>x.NextAttemptUtc??x.CreatedUtc).ThenBy(x=>x.Id)
+                    .Select(x=>new {x.TenantId,x.Id}).FirstOrDefaultAsync(stoppingToken);
+                if(job is not null)
+                {
+                    previousTenant=job.TenantId;
+                    await scope.ServiceProvider.GetRequiredService<DrmVerificationProcessor>().RunAsync(job.TenantId,job.Id,stoppingToken);
+                }
             }
             catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { break; }
             catch(Exception ex) { logger.LogWarning("DRM verification sweep failed: {ErrorType}",ex.GetType().Name); }

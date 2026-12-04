@@ -69,7 +69,9 @@ public sealed class DrmStructuralVerifier(IDrmLicenseProvider provider)
                 var bytes=await provider.FetchArtifactAsync(package,digest,entry.Id,entry.Sha256,token);
                 DrmInventoryValidator.CheckArtifact(entry,bytes);
                 fetched++;
+                token.ThrowIfCancellationRequested();
                 if(progress is not null) await progress(fetched,inventory.Artifacts.Length);
+                token.ThrowIfCancellationRequested();
                 return bytes;
             }
         }
