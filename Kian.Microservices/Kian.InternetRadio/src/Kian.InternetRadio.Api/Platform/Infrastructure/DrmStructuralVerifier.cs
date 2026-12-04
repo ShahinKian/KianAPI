@@ -7,7 +7,9 @@ namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 public sealed class DrmStructuralVerifier(IDrmLicenseProvider provider)
 {
     private static readonly SemaphoreSlim Slots=new(2,2);
-    public async Task VerifyAsync(DrmPackage package,string digest,CancellationToken ct)
+    public sealed record Evidence(int Version,int ArtifactCount,long ByteCount);
+    public const int CurrentVersion=1;
+    public async Task<Evidence> VerifyAsync(DrmPackage package,string digest,CancellationToken ct)
     {
         if(!await Slots.WaitAsync(0,ct)) throw new DrmVerificationBusyException();
         try
@@ -60,6 +62,7 @@ public sealed class DrmStructuralVerifier(IDrmLicenseProvider provider)
                 DrmInitValidator.ValidateBoundFragment(bytes,track);
             }
             token.ThrowIfCancellationRequested();
+            return new Evidence(CurrentVersion,inventory.Artifacts.Length,inventory.Artifacts.Sum(x=>(long)x.Length));
             async Task<byte[]> Fetch(DrmArtifactEntry entry)
             {
                 var bytes=await provider.FetchArtifactAsync(package,digest,entry.Id,entry.Sha256,token);

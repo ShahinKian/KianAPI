@@ -28,6 +28,12 @@ public sealed class DrmPackage
     public string Status { get; set; }="Pending";
     public string? SourceSha256 { get; set; }
     public string? PackageSha256 { get; set; }
+    public int? StructuralVersion { get; set; }
+    public string? StructuralPackageSha256 { get; set; }
+    public DateTimeOffset? StructuralVerifiedUtc { get; set; }
+    public long? StructuralVerifiedBy { get; set; }
+    public int? StructuralArtifactCount { get; set; }
+    public long? StructuralByteCount { get; set; }
     public DateTimeOffset? VerifiedUtc { get; set; }
     public long? VerifiedBy { get; set; }
     public DateTimeOffset CreatedUtc { get; set; }

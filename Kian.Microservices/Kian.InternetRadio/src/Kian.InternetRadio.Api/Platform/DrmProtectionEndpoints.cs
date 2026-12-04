@@ -17,6 +17,7 @@ public static class DrmProtectionEndpoints
         g.MapGet("/packages",List);
         g.MapPost("/packages",Register).RequireAuthorization("PlatformAdmin");
         g.MapPost("/packages/{package:guid}/verify",Verify).RequireAuthorization("PlatformAdmin");
+        g.MapPost("/packages/{package:guid}/recheck",Recheck).RequireAuthorization("PlatformAdmin");
         g.MapPost("/packages/{package:guid}/revoke",Revoke).RequireAuthorization("PlatformAdmin");
     }
     private static Task<bool> Allowed(TenantAccess access,ClaimsPrincipal user,Guid tenant,CancellationToken ct)=>
@@ -103,11 +104,12 @@ public static class DrmProtectionEndpoints
             attestation.Widevine!=row.Widevine || attestation.PlayReady!=row.PlayReady || attestation.FairPlay!=row.FairPlay ||
             !string.Equals(attestation.SourceSha256,source.Sha256,StringComparison.OrdinalIgnoreCase) || !ValidHash(attestation.PackageSha256))
             return Results.Conflict("Provider attestation mismatch.");
-        if(http.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>("MediaProtection:Drm:StructuralVerificationRequired"))
+        DrmStructuralVerifier.Evidence? evidence=null;
+        if(DrmStructuralEvidence.Required(http.RequestServices.GetRequiredService<IConfiguration>()))
         {
             try
             {
-                await http.RequestServices.GetRequiredService<DrmStructuralVerifier>().VerifyAsync(row,attestation.PackageSha256,ct);
+                evidence=await http.RequestServices.GetRequiredService<DrmStructuralVerifier>().VerifyAsync(row,attestation.PackageSha256,ct);
             }
             catch(DrmVerificationBusyException) { return Results.StatusCode(429); }
             catch(InvalidDataException) { return Results.Conflict("Structural verification failed."); }
@@ -119,6 +121,7 @@ public static class DrmProtectionEndpoints
             x.Status=="Ready" && x.Sha256==source.Sha256,ct)) return Results.Conflict("Source changed.");
         row.SourceSha256=source.Sha256!.ToUpperInvariant(); row.PackageSha256=attestation.PackageSha256.ToUpperInvariant();
         row.VerifiedUtc=DateTimeOffset.UtcNow; row.VerifiedBy=actor; row.Status="Verified";
+        if(evidence is not null) DrmStructuralEvidence.Record(row,row.PackageSha256,actor,evidence);
         try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { return Results.Conflict(); }
         return Results.Ok(row);
     }
@@ -135,6 +138,33 @@ public static class DrmProtectionEndpoints
         await db.PlaybackSessions.Where(x=>x.TenantId==tenant && x.DrmPackageId==package && x.EndedUtc==null)
             .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.EndedUtc,(DateTimeOffset?)DateTimeOffset.UtcNow),ct);
         try { await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); } catch(DbUpdateConcurrencyException) { return Results.Conflict(); }
+        return Results.Ok(row);
+    }
+
+    private static async Task<IResult> Recheck(Guid tenant,Guid package,RevokeRequest input,LibraryDbContext db,
+        TenantAccess access,ClaimsPrincipal user,HttpContext http,DrmStructuralVerifier verifier,CancellationToken ct)
+    {
+        var actor=Actor(user);
+        if(actor<=0 || !await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        var row=await db.DrmPackages.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==package,ct);
+        if(row is null) return Results.NotFound();
+        if(row.Status!="Verified" || input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion) ||
+            !ValidHash(row.PackageSha256) || !ValidHash(row.SourceSha256)) return Results.Conflict();
+        var media=http.RequestServices.GetService<MediaAssetDbContext>();
+        if(media is null) return Results.StatusCode(503);
+        async Task<bool> Current()=>await media.Assets.AnyAsync(x=>x.TenantId==tenant && x.Id==row.AssetId &&
+            x.ContentId==row.ContentId && x.Status=="Ready" && x.Sha256==row.SourceSha256,ct);
+        if(!await Current()) return Results.Conflict();
+        DrmStructuralVerifier.Evidence evidence;
+        try { evidence=await verifier.VerifyAsync(row,row.PackageSha256!,ct); }
+        catch(DrmVerificationBusyException) { return Results.StatusCode(429); }
+        catch(InvalidDataException) { return Results.Conflict("Structural verification failed."); }
+        catch(System.Xml.XmlException) { return Results.Conflict("Structural verification failed."); }
+        catch(Exception) when(!ct.IsCancellationRequested) { return Results.StatusCode(502); }
+        if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
+        if(!await Current()) return Results.Conflict();
+        DrmStructuralEvidence.Record(row,row.PackageSha256!,actor,evidence);
+        try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { return Results.Conflict(); }
         return Results.Ok(row);
     }
 }
