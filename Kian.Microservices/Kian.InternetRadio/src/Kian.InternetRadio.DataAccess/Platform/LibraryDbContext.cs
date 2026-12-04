@@ -5,6 +5,7 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options) : DbContext(options)
 {
     public DbSet<DrmProtectionPolicy> DrmProtectionPolicies => Set<DrmProtectionPolicy>();
+    public DbSet<DrmPackagingJob> DrmPackagingJobs => Set<DrmPackagingJob>();
     public DbSet<DrmPackage> DrmPackages => Set<DrmPackage>();
     public DbSet<DrmPolicyAudit> DrmPolicyAudits => Set<DrmPolicyAudit>();
     public DbSet<HlsKeyVersion> HlsKeyVersions => Set<HlsKeyVersion>();
@@ -32,6 +33,21 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
         {
             e.ToTable("DrmProtectionPolicy"); e.HasKey(x=>x.TenantId);
             e.Property(x=>x.RowVersion).IsRowVersion();
+        });
+        model.Entity<DrmPackagingJob>(e=>
+        {
+            e.ToTable("DrmPackagingJob"); e.HasKey(x=>x.Id);
+            e.Property(x=>x.ProviderCode).HasMaxLength(40).IsUnicode(false);
+            e.Property(x=>x.SourceSha256).HasMaxLength(64).IsUnicode(false);
+            e.Property(x=>x.Scheme).HasMaxLength(10).IsUnicode(false);
+            e.Property(x=>x.Status).HasMaxLength(20).IsUnicode(false);
+            e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasIndex(x=>new {x.TenantId,x.RequestId}).IsUnique();
+            e.HasIndex(x=>new {x.TenantId,x.Status,x.CreatedUtc});
+            e.HasOne<DrmPackage>().WithMany().HasForeignKey(x=>new {x.TenantId,x.PackageId})
+                .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<LibraryContent>().WithMany().HasForeignKey(x=>new {x.TenantId,x.ContentId})
+                .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
         });
         model.Entity<DrmPackage>(e=>
         {

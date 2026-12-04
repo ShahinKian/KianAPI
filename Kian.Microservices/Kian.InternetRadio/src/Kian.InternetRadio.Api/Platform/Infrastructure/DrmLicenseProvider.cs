@@ -13,8 +13,12 @@ public sealed record DrmLicenseContext(Guid TenantId,Guid AssetId,Guid SessionId
 public sealed record DrmManifestGrant(Guid TenantId,Guid AssetId,Guid SessionId,string System,string PackageSha256,
     string Format,string Url,DateTimeOffset ExpiresUtc);
 
+public sealed record DrmPackagingReceipt(Guid TenantId,Guid AssetId,Guid JobId,string SourceSha256,string Scheme,
+    bool Widevine,bool PlayReady,bool FairPlay,string Status,string? PackageRef);
+
 public interface IDrmLicenseProvider
 {
+    Task<DrmPackagingReceipt> PackageAsync(DrmPackagingJob job,CancellationToken ct);
     Task<DrmPackageAttestation> VerifyAsync(DrmPackage package,string sourceSha256,CancellationToken ct);
     Task<DrmManifestGrant> ManifestAsync(DrmPackage package,DrmLicenseContext context,CancellationToken ct);
     Task<byte[]> IssueAsync(DrmPackage package,DrmLicenseContext context,byte[] challenge,CancellationToken ct);
@@ -54,6 +58,25 @@ public sealed class HttpDrmLicenseProvider(IHttpClientFactory clients,IConfigura
         }
         if(buffer.Length==0) throw new InvalidDataException("Empty DRM provider response.");
         return buffer.ToArray();
+    }
+    public async Task<DrmPackagingReceipt> PackageAsync(DrmPackagingJob job,CancellationToken ct)
+    {
+        var bytes=await SendAsync(new DrmPackage{ProviderCode=job.ProviderCode},"Packaging",new
+        {
+            job.TenantId,job.AssetId,job.ContentId,jobId=job.Id,job.SourceSha256,job.Scheme,
+            job.Widevine,job.PlayReady,job.FairPlay
+        },"application/json",16384,ct);
+        var receipt=JsonSerializer.Deserialize<DrmPackagingReceipt>(bytes,new JsonSerializerOptions(JsonSerializerDefaults.Web))
+            ??throw new InvalidDataException("Missing packaging receipt.");
+        if(receipt.TenantId!=job.TenantId || receipt.AssetId!=job.AssetId || receipt.JobId!=job.Id ||
+            !string.Equals(receipt.SourceSha256,job.SourceSha256,StringComparison.OrdinalIgnoreCase) || receipt.Scheme!=job.Scheme ||
+            receipt.Widevine!=job.Widevine || receipt.PlayReady!=job.PlayReady || receipt.FairPlay!=job.FairPlay ||
+            receipt.Status is not ("Processing" or "Completed" or "Failed") ||
+            (receipt.Status=="Completed" && (receipt.PackageRef is not {Length:>0 and <=200} ||
+                !receipt.PackageRef.All(c=>char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.'))) ||
+            (receipt.Status!="Completed" && receipt.PackageRef is not null))
+            throw new InvalidDataException("Invalid packaging receipt.");
+        return receipt;
     }
     public async Task<DrmPackageAttestation> VerifyAsync(DrmPackage package,string sourceSha256,CancellationToken ct)
     {
