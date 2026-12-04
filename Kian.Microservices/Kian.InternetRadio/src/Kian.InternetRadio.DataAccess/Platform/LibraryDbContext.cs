@@ -43,6 +43,7 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
             e.Property(x=>x.Status).HasMaxLength(20).IsUnicode(false);
             e.Property(x=>x.RowVersion).IsRowVersion();
             e.HasIndex(x=>new {x.TenantId,x.RequestId}).IsUnique();
+            e.HasIndex(x=>new {x.Status,x.NextAttemptUtc,x.LeaseUntilUtc});
             e.HasIndex(x=>new {x.TenantId,x.Status,x.CreatedUtc});
             e.HasOne<DrmPackage>().WithMany().HasForeignKey(x=>new {x.TenantId,x.PackageId})
                 .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);

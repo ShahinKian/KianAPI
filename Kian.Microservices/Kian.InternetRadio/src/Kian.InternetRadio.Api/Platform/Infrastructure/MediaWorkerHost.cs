@@ -24,6 +24,17 @@ public static class MediaWorkerHost
             builder.Services.AddDbContext<LibraryDbContext>(options=>options.UseSqlServer(library));
         builder.Services.AddScoped<MediaStorageQuota>();
         PlatformInfrastructure.Register(builder.Services,config);
+        if(config.GetValue<bool>("MediaProtection:Drm:PackagingWorkerEnabled"))
+        {
+            if(string.IsNullOrWhiteSpace(config.GetConnectionString("Library")) ||
+                !config.GetValue<bool>("MediaProtection:Drm:PackagingEnabled"))
+                throw new InvalidOperationException("DRM packaging worker requires Library and PackagingEnabled.");
+            builder.Services.AddHttpClient("drm-provider").ConfigurePrimaryHttpMessageHandler(()=>new HttpClientHandler
+            { AllowAutoRedirect=false,UseCookies=false,UseProxy=false });
+            builder.Services.AddScoped<IDrmLicenseProvider,HttpDrmLicenseProvider>();
+            builder.Services.AddScoped<DrmPackagingProcessor>();
+            builder.Services.AddHostedService<DrmPackagingWorker>();
+        }
         using var host=builder.Build();
         await host.RunAsync();
     }

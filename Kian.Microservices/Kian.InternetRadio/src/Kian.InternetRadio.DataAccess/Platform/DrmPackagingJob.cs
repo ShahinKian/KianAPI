@@ -17,6 +17,10 @@ public sealed class DrmPackagingJob
     public string Status { get; set; }="Queued";
     public DateTimeOffset CreatedUtc { get; set; }
     public DateTimeOffset UpdatedUtc { get; set; }
+    public Guid? LeaseId { get; set; }
+    public DateTimeOffset? LeaseUntilUtc { get; set; }
+    public DateTimeOffset? NextAttemptUtc { get; set; }
+    public int ConsecutiveFailures { get; set; }
     public long CreatedBy { get; set; }
     public byte[] RowVersion { get; set; }=[];
 }

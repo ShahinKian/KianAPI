@@ -59,36 +59,15 @@ public static class DrmPackagingEndpoints
         var row=await db.DrmPackagingJobs.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==job,ct);
         return row is null?Results.NotFound():Results.Ok(row);
     }
-    private static Task<bool> SourceCurrent(MediaAssetDbContext media,DrmPackagingJob row,CancellationToken ct)=>
-        media.Assets.AnyAsync(x=>x.TenantId==row.TenantId && x.Id==row.AssetId && x.ContentId==row.ContentId &&
-            x.Status=="Ready" && x.Sha256==row.SourceSha256,ct);
-    private static async Task<IResult> Advance(Guid tenant,Guid job,LibraryDbContext db,MediaAssetDbContext media,TenantAccess access,
-        ClaimsPrincipal user,IConfiguration config,IDrmLicenseProvider provider,CancellationToken ct)
+    private static async Task<IResult> Advance(Guid tenant,Guid job,LibraryDbContext db,TenantAccess access,
+        ClaimsPrincipal user,DrmPackagingProcessor processor,CancellationToken ct)
     {
         if(!await Allowed(access,user,tenant,ct) || Actor(user)<=0) return Results.NotFound();
-        var row=await db.DrmPackagingJobs.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==job,ct);
+        var row=await db.DrmPackagingJobs.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==job,ct);
         if(row is null) return Results.NotFound();
         if(row.Status is "Completed" or "Failed") return Results.Ok(row);
-        if(!Enabled(config,row.ProviderCode)) return Results.StatusCode(503);
-        if(!await SourceCurrent(media,row,ct)) return Results.Conflict("Source changed.");
-        DrmPackagingReceipt receipt;
-        // The bridge must treat JobId as an idempotency key even during concurrent requests or ambiguous timeouts.
-        try { receipt=await provider.PackageAsync(row,ct); }
-        catch(Exception) when(!ct.IsCancellationRequested) { return Results.StatusCode(502); }
-        if(!await SourceCurrent(media,row,ct) || !await Allowed(access,user,tenant,ct)) return Results.Conflict();
-        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
-        if(receipt.Status=="Completed")
-        {
-            if(await db.DrmPackages.AnyAsync(x=>x.TenantId==tenant && x.ProviderCode==row.ProviderCode &&
-                x.ProviderPackageRef==receipt.PackageRef,ct)) return Results.Conflict("Package reference already registered.");
-            var package=new DrmPackage{TenantId=tenant,ContentId=row.ContentId,AssetId=row.AssetId,ProviderCode=row.ProviderCode,
-                ProviderPackageRef=receipt.PackageRef!,Scheme=row.Scheme,Widevine=row.Widevine,PlayReady=row.PlayReady,FairPlay=row.FairPlay,
-                CreatedBy=row.CreatedBy,CreatedUtc=DateTimeOffset.UtcNow,Status="Pending"};
-            db.DrmPackages.Add(package); row.PackageId=package.Id;
-        }
-        row.Status=receipt.Status; row.UpdatedUtc=DateTimeOffset.UtcNow;
-        try { await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); }
-        catch(DbUpdateConcurrencyException) { return Results.Conflict("Job changed; reload status."); }
-        return Results.Ok(row);
+        var status=await processor.RunAsync(tenant,job,ct,()=>Allowed(access,user,tenant,ct));
+        if(status!=200) return Results.StatusCode(status);
+        return Results.Ok(await db.DrmPackagingJobs.AsNoTracking().SingleAsync(x=>x.TenantId==tenant && x.Id==job,ct));
     }
 }
