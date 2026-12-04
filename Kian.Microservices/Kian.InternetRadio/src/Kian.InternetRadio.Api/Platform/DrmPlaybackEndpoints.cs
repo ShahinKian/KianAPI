@@ -14,6 +14,7 @@ public static class DrmPlaybackEndpoints
         var g=app.MapGroup("/api/v1/tenants/{tenant:guid}/drm/playback").RequireAuthorization().RequireRateLimiting("tenant-api");
         g.MapPost("/centers/{center:guid}/contents/{content:guid}/sessions",Start);
         g.MapPost("/sessions/{session:guid}/license",License);
+        g.MapPost("/sessions/{session:guid}/manifest",Manifest);
     }
     private static long Uid(ClaimsPrincipal user)=>long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var id)?id:0;
     private static bool Supported(string system,DrmProtectionPolicy policy,DrmPackage package)=>system switch
@@ -55,7 +56,8 @@ public static class DrmPlaybackEndpoints
         db.PlaybackSessions.Add(row); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         http.Response.Headers.CacheControl="private, no-store";
         return Results.Ok(new {row.Id,row.AssetId,row.DrmPackageId,row.DrmSystem,row.ExpiresUtc,row.DurationSeconds,
-            licenseUrl=$"/api/v1/tenants/{tenant:D}/drm/playback/sessions/{row.Id:D}/license",manifestAvailable=false});
+            licenseUrl=$"/api/v1/tenants/{tenant:D}/drm/playback/sessions/{row.Id:D}/license",manifestAvailable=config.GetValue<bool>("MediaProtection:Drm:ManifestDeliveryEnabled"),
+            manifestGrantUrl=$"/api/v1/tenants/{tenant:D}/drm/playback/sessions/{row.Id:D}/manifest"});
     }
     internal static async Task<DrmPackage?> AuthorizedPackageAsync(LibraryDbContext db,MediaAssetDbContext media,PlaybackSession row,CancellationToken ct)
     {
@@ -72,6 +74,34 @@ public static class DrmPlaybackEndpoints
         if(row.MediaKind=="Video" && (await db.PlaybackWatermarkPolicies.AnyAsync(x=>x.TenantId==row.TenantId && x.Enabled,ct) ||
             await media.WatermarkPolicies.AnyAsync(x=>x.TenantId==row.TenantId && x.Enabled,ct))) return null;
         return package;
+    }
+    private static async Task<IResult> Manifest(Guid tenant,Guid session,LibraryDbContext db,MediaAssetDbContext media,
+        TenantAccess access,ClaimsPrincipal user,IConfiguration config,IDrmLicenseProvider provider,HttpContext http,CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl="private, no-store";
+        if(!config.GetValue<bool>("MediaProtection:Drm:SessionLicenseEnabled") ||
+            !config.GetValue<bool>("MediaProtection:Drm:ManifestDeliveryEnabled")) return Results.StatusCode(503);
+        var uid=Uid(user); var now=DateTimeOffset.UtcNow;
+        if(uid<=0) return Results.NotFound();
+        var row=await db.PlaybackSessions.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==session &&
+            x.UserId==uid && x.DrmPackageId!=null && x.EndedUtc==null && x.ExpiresUtc>now,ct);
+        if(row is null || !await access.Centers(user,tenant).AnyAsync(x=>x.PublicId==row.CenterId,ct)) return Results.NotFound();
+        var package=await AuthorizedPackageAsync(db,media,row,ct);
+        if(package is null) return Results.StatusCode(410);
+        var lifetime=Math.Min(60,(int)Math.Floor((row.ExpiresUtc-DateTimeOffset.UtcNow).TotalSeconds)-5);
+        if(lifetime<1) return Results.StatusCode(410);
+        DrmManifestGrant grant;
+        try
+        {
+            grant=await provider.ManifestAsync(package,new DrmLicenseContext(tenant,package.AssetId,row.Id,row.DrmSystem!,lifetime),ct);
+        }
+        catch(Exception) when(!ct.IsCancellationRequested) { return Results.StatusCode(502); }
+        var current=await db.PlaybackSessions.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==session &&
+            x.UserId==uid && x.EndedUtc==null && x.ExpiresUtc>DateTimeOffset.UtcNow,ct);
+        if(current is null || grant.ExpiresUtc<=DateTimeOffset.UtcNow || grant.ExpiresUtc>current.ExpiresUtc ||
+            !await access.Centers(user,tenant).AnyAsync(x=>x.PublicId==current.CenterId,ct) ||
+            await AuthorizedPackageAsync(db,media,current,ct) is null) return Results.StatusCode(410);
+        return Results.Ok(new {manifestUrl=grant.Url,grant.Format,grant.ExpiresUtc});
     }
     private static async Task<IResult> License(Guid tenant,Guid session,LibraryDbContext db,MediaAssetDbContext media,
         TenantAccess access,ClaimsPrincipal user,IConfiguration config,IDrmLicenseProvider provider,HttpContext http,CancellationToken ct)

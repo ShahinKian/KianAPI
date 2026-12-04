@@ -10,9 +10,13 @@ public sealed record DrmPackageAttestation(Guid TenantId,Guid AssetId,string Pac
 
 public sealed record DrmLicenseContext(Guid TenantId,Guid AssetId,Guid SessionId,string System,int LifetimeSeconds);
 
+public sealed record DrmManifestGrant(Guid TenantId,Guid AssetId,Guid SessionId,string System,string PackageSha256,
+    string Format,string Url,DateTimeOffset ExpiresUtc);
+
 public interface IDrmLicenseProvider
 {
     Task<DrmPackageAttestation> VerifyAsync(DrmPackage package,string sourceSha256,CancellationToken ct);
+    Task<DrmManifestGrant> ManifestAsync(DrmPackage package,DrmLicenseContext context,CancellationToken ct);
     Task<byte[]> IssueAsync(DrmPackage package,DrmLicenseContext context,byte[] challenge,CancellationToken ct);
 }
 
@@ -57,6 +61,28 @@ public sealed class HttpDrmLicenseProvider(IHttpClientFactory clients,IConfigura
             package.Scheme,package.Widevine,package.PlayReady,package.FairPlay,sourceSha256},"application/json",16384,ct);
         return JsonSerializer.Deserialize<DrmPackageAttestation>(bytes,new JsonSerializerOptions(JsonSerializerDefaults.Web))
             ??throw new InvalidDataException("Missing package attestation.");
+    }
+    public async Task<DrmManifestGrant> ManifestAsync(DrmPackage package,DrmLicenseContext context,CancellationToken ct)
+    {
+        if(package.Status!="Verified" || package.TenantId!=context.TenantId || package.AssetId!=context.AssetId ||
+            context.SessionId==Guid.Empty || context.LifetimeSeconds is <1 or >60 || string.IsNullOrEmpty(package.PackageSha256) ||
+            !(context.System switch {"Widevine"=>package.Widevine,"PlayReady"=>package.PlayReady,"FairPlay"=>package.FairPlay,_=>false}))
+            throw new InvalidDataException("Invalid DRM manifest context.");
+        var deadline=DateTimeOffset.UtcNow.AddSeconds(context.LifetimeSeconds);
+        var bytes=await SendAsync(package,"Manifest",new {context.TenantId,context.AssetId,context.SessionId,context.System,
+            context.LifetimeSeconds,package.ProviderPackageRef,package.PackageSha256},"application/json",16384,ct);
+        var grant=JsonSerializer.Deserialize<DrmManifestGrant>(bytes,new JsonSerializerOptions(JsonSerializerDefaults.Web))
+            ??throw new InvalidDataException("Missing manifest grant.");
+        var host=config[$"MediaProtection:Drm:Providers:{package.ProviderCode}:ManifestAllowedHost"];
+        if(grant.TenantId!=context.TenantId || grant.AssetId!=context.AssetId || grant.SessionId!=context.SessionId ||
+            grant.System!=context.System || !string.Equals(grant.PackageSha256,package.PackageSha256,StringComparison.OrdinalIgnoreCase) ||
+            grant.Format!=(context.System=="FairPlay"?"hls":"dash") || grant.ExpiresUtc<=DateTimeOffset.UtcNow || grant.ExpiresUtc>deadline ||
+            string.IsNullOrWhiteSpace(host) || grant.Url is not {Length:>0 and <=4096} ||
+            !Uri.TryCreate(grant.Url,UriKind.Absolute,out var uri) || uri.Scheme!="https" || !uri.IsDefaultPort ||
+            !string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Fragment) || string.IsNullOrEmpty(uri.Query) ||
+            !string.Equals(uri.IdnHost,host,StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Invalid manifest grant.");
+        return grant;
     }
     public Task<byte[]> IssueAsync(DrmPackage package,DrmLicenseContext context,byte[] challenge,CancellationToken ct)
     {

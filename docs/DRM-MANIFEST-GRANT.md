@@ -1,0 +1,9 @@
+# DRM manifest grant (provider bridge)
+
+Disabled by default. Enable MediaProtection:Drm:ManifestDeliveryEnabled only after validating the integration bridge and CDN. SessionLicenseEnabled must also be enabled. Configure each provider's ManifestEndpoint (HTTPS, existing AllowedHost) and ManifestAllowedHost (exact CDN host, HTTPS default port). Use a dedicated controlled CDN host, not a shared arbitrary redirector.
+
+POST /api/v1/tenants/{tenant}/drm/playback/sessions/{session}/manifest returns manifestUrl, format, expiresUtc. Requires current authenticated session owner, center access, published rights, verified package, unchanged DRM policy and source, and compatible watermark policy. Rechecks after bridge call. No server-side retrieval or redirect to the returned URL. Response is no-store.
+
+Bridge POST receives tenantId, assetId, sessionId, system, lifetimeSeconds (max 60), providerPackageRef, packageSha256. Return application/json (max 16 KiB) with tenantId, assetId, sessionId, system, packageSha256, format (dash for Widevine/PlayReady, hls for FairPlay), url, expiresUtc. The URL must be a short-lived signed HTTPS URL on ManifestAllowedHost. The bridge must enforce scope, expiration, encrypted-only manifest and segment delivery, no clear fallback, appropriate DRM signaling, and authorization of every segment including initialization and byte-range requests. Kian validates response binding and URL shape, not the signature or contents of the remote manifest. Never log signed URLs. The player must refresh grants as needed and use the existing license endpoint. Already-issued grants cannot be recalled by Kian alone; bridge/CDN revocation or expiry is required. Do not send Kian bearer tokens to the CDN.
+
+No schema migration. No real provider/CDN integration, independent binary validation or playback test in this change. Keep feature disabled in production until negative tests and actual CDM playback pass.
