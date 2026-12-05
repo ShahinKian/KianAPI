@@ -1,0 +1,69 @@
+#nullable enable
+using System.Security.Claims;
+using Kian.InternetRadio.Api.Tenancy;
+using Kian.InternetRadio.DataAccess.Platform;
+using Microsoft.EntityFrameworkCore;
+
+namespace Kian.InternetRadio.Api.Platform;
+
+public static class PlaybackHistoryEndpoints
+{
+    public static void Map(RouteGroupBuilder group)
+    {
+        group.MapGet("/centers/{center:guid}/me/history",History);
+        group.MapGet("/centers/{center:guid}/me/continue",Continue);
+        group.MapGet("/centers/{center:guid}/me/resume/{content:guid}",Resume);
+    }
+    private static long Actor(ClaimsPrincipal user)=>
+        long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var id)?id:0;
+    private static Task<bool> Allowed(TenantAccess access,ClaimsPrincipal user,Guid tenant,Guid center,CancellationToken ct)=>
+        access.Centers(user,tenant).AnyAsync(x=>x.PublicId==center,ct);
+    private static IQueryable<PlaybackSession> Visible(LibraryDbContext db,Guid tenant,Guid center,long actor)
+    {
+        var available=OnDemandCatalogEndpoints.Available(db,tenant,center,DateTimeOffset.UtcNow);
+        return db.PlaybackSessions.AsNoTracking().Where(s=>s.TenantId==tenant && s.CenterId==center &&
+            s.UserId==actor && s.AssetId!=null && s.PositionSeconds>0 && s.DurationSeconds>0 &&
+            available.Any(c=>c.Id==s.ContentId));
+    }
+    private static IQueryable<PlaybackSession> Latest(IQueryable<PlaybackSession> rows)=>
+        rows.Where(s=>!rows.Any(t=>t.ContentId==s.ContentId && t.AssetId==s.AssetId &&
+            (t.LastSeenUtc>s.LastSeenUtc || (t.LastSeenUtc==s.LastSeenUtc && t.Id.CompareTo(s.Id)>0))));
+    private static Task<IResult> History(Guid tenant,Guid center,LibraryDbContext db,TenantAccess access,
+        ClaimsPrincipal user,HttpContext http,CancellationToken ct,int page=1,int size=24)=>
+        List(tenant,center,db,access,user,http,ct,page,size,false);
+    private static Task<IResult> Continue(Guid tenant,Guid center,LibraryDbContext db,TenantAccess access,
+        ClaimsPrincipal user,HttpContext http,CancellationToken ct,int page=1,int size=24)=>
+        List(tenant,center,db,access,user,http,ct,page,size,true);
+    private static async Task<IResult> List(Guid tenant,Guid center,LibraryDbContext db,TenantAccess access,
+        ClaimsPrincipal user,HttpContext http,CancellationToken ct,int page,int size,bool unfinished)
+    {
+        var actor=Actor(user);
+        if(actor<=0 || !await Allowed(access,user,tenant,center,ct)) return Results.NotFound();
+        if(page is <1 or >1000 || size is <1 or >100) return Results.BadRequest();
+        var rows=Visible(db,tenant,center,actor);
+        if(unfinished) rows=Latest(rows).Where(x=>x.PositionSeconds<x.DurationSeconds);
+        var items=await (from s in rows
+            join c in db.Contents.AsNoTracking().Where(x=>x.TenantId==tenant) on s.ContentId equals c.Id
+            orderby s.LastSeenUtc descending,s.Id descending
+            select new {s.ContentId,s.AssetId,c.Title,c.MediaKind,s.PositionSeconds,s.DurationSeconds,
+                s.LastSeenUtc,completed=s.PositionSeconds>=s.DurationSeconds})
+            .Skip((page-1)*size).Take(size+1).ToListAsync(ct);
+        http.Response.Headers.CacheControl="private, no-store";
+        return Results.Ok(new {page,size,hasMore=items.Count>size,items=items.Take(size)});
+    }
+    private static async Task<IResult> Resume(Guid tenant,Guid center,Guid content,Guid assetId,LibraryDbContext db,
+        TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct)
+    {
+        var actor=Actor(user);
+        if(actor<=0 || !await Allowed(access,user,tenant,center,ct)) return Results.NotFound();
+        if(assetId==Guid.Empty) return Results.BadRequest();
+        var row=await Visible(db,tenant,center,actor).Where(x=>x.ContentId==content && x.AssetId==assetId)
+            .OrderByDescending(x=>x.LastSeenUtc).ThenByDescending(x=>x.Id)
+            .Select(x=>new {x.ContentId,x.AssetId,x.PositionSeconds,x.DurationSeconds,x.LastSeenUtc})
+            .FirstOrDefaultAsync(ct);
+        if(row is null) return Results.NotFound();
+        http.Response.Headers.CacheControl="private, no-store";
+        return Results.Ok(new {row.ContentId,row.AssetId,row.PositionSeconds,row.DurationSeconds,row.LastSeenUtc,
+            completed=row.PositionSeconds>=row.DurationSeconds,resumeSeconds=row.PositionSeconds>=row.DurationSeconds?0:row.PositionSeconds});
+    }
+}

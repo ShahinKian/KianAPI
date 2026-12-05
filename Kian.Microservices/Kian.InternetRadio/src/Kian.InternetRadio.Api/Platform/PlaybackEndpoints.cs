@@ -14,6 +14,7 @@ public static class PlaybackEndpoints
         g.MapPost("/centers/{center:guid}/contents/{content:guid}/sessions", Start);
         g.MapPut("/sessions/{session:guid}/progress", Progress);
         g.MapDelete("/sessions/{session:guid}", End);
+        PlaybackHistoryEndpoints.Map(g);
     }
 
     private static long Uid(ClaimsPrincipal user) =>

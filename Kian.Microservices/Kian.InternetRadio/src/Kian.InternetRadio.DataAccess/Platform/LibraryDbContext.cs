@@ -180,6 +180,8 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
             e.Property(x=>x.WatermarkCode).HasMaxLength(32).IsUnicode(false);
             e.HasIndex(x=>new { x.TenantId,x.WatermarkCode }).IsUnique().HasFilter("[WatermarkCode] IS NOT NULL");
             e.HasIndex(x => new { x.TenantId, x.UserId, x.ExpiresUtc });
+            e.HasIndex(x => new { x.TenantId, x.CenterId, x.UserId, x.LastSeenUtc, x.Id });
+            e.HasIndex(x => new { x.TenantId, x.CenterId, x.UserId, x.ContentId, x.AssetId, x.LastSeenUtc, x.Id });
             e.Property(x => x.MediaKind).HasMaxLength(20);
             e.Property(x => x.RowVersion).IsRowVersion();
             e.HasOne<LibraryContent>().WithMany().HasForeignKey(x => new { x.TenantId, x.ContentId })
