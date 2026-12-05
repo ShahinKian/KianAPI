@@ -185,7 +185,8 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
         model.Entity<MediaCaption>(e =>
         {
             e.ToTable("MediaCaption"); e.HasKey(x=>x.Id);
-            e.HasIndex(x=>new { x.TenantId,x.AssetId,x.Language }).IsUnique();
+            e.HasIndex(x=>new { x.TenantId,x.AssetId,x.Language,x.Kind }).IsUnique();
+            e.Property(x=>x.Kind).HasMaxLength(20).IsUnicode(false);
             e.Property(x=>x.Language).HasMaxLength(20);
             e.Property(x=>x.Label).HasMaxLength(80);
             e.Property(x=>x.RowVersion).IsRowVersion();
