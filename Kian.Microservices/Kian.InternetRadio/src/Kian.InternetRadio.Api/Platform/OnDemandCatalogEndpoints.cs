@@ -14,6 +14,7 @@ public static class OnDemandCatalogEndpoints
         PersonalLibraryEndpoints.Map(group);
         PersonalPlaylistEndpoints.Map(group);
         OnDemandStructureEndpoints.Map(group);
+        OnDemandDiscoveryEndpoints.Map(group);
         group.MapGet("/centers/{center:guid}/on-demand",Browse);
         group.MapGet("/centers/{center:guid}/on-demand/{content:guid}",Detail);
     }

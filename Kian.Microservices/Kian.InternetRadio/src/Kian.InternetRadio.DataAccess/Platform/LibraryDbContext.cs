@@ -25,6 +25,7 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
     public DbSet<PlaybackSession> PlaybackSessions => Set<PlaybackSession>();
     public DbSet<Brand> Brands => Set<Brand>();
     public DbSet<BrandCenter> BrandCenters => Set<BrandCenter>();
+    public DbSet<DiscoverySelection> DiscoverySelections => Set<DiscoverySelection>();
     public DbSet<PersonalPlaylist> PersonalPlaylists => Set<PersonalPlaylist>();
     public DbSet<PersonalPlaylistItem> PersonalPlaylistItems => Set<PersonalPlaylistItem>();
     public DbSet<PersonalLibraryItem> PersonalLibraryItems => Set<PersonalLibraryItem>();
@@ -35,6 +36,14 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
     protected override void OnModelCreating(ModelBuilder model)
     {
         ContentMetadataConfiguration.Configure(model);
+        model.Entity<DiscoverySelection>(e=>
+        {
+            e.ToTable("DiscoverySelection");
+            e.HasKey(x=>new {x.TenantId,x.CenterId,x.ContentId});
+            e.HasIndex(x=>new {x.TenantId,x.CenterId,x.Position}).IsUnique();
+            e.HasOne<LibraryContent>().WithMany().HasForeignKey(x=>new {x.TenantId,x.ContentId})
+                .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
+        });
         model.Entity<PersonalPlaylist>(e=>
         {
             e.ToTable("PersonalPlaylist");
