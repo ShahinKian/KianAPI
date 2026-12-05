@@ -4,6 +4,7 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 
 public sealed class TenantProfileDbContext(DbContextOptions<TenantProfileDbContext> options) : DbContext(options)
 {
+    public DbSet<PlaybackPreference> PlaybackPreferences => Set<PlaybackPreference>();
     public DbSet<UserLocalePreference> UserLocalePreferences => Set<UserLocalePreference>();
     public DbSet<TenantLocalization> Localizations => Set<TenantLocalization>();
     public DbSet<TenantLocale> Locales => Set<TenantLocale>();
@@ -11,6 +12,15 @@ public sealed class TenantProfileDbContext(DbContextOptions<TenantProfileDbConte
 
     protected override void OnModelCreating(ModelBuilder model)
     {
+        model.Entity<PlaybackPreference>(e=>
+        {
+            e.ToTable("PlaybackPreference");
+            e.HasKey(x=>new {x.TenantId,x.UserId});
+            e.Property(x=>x.AudioCulture).HasMaxLength(64).IsUnicode(false);
+            e.Property(x=>x.SubtitleCulture).HasMaxLength(64).IsUnicode(false);
+            e.Property(x=>x.SubtitleMode).HasMaxLength(20).IsUnicode(false);
+            e.Property(x=>x.RowVersion).IsRowVersion();
+        });
         model.Entity<UserLocalePreference>(e=>
         {
             e.ToTable("UserLocalePreference");

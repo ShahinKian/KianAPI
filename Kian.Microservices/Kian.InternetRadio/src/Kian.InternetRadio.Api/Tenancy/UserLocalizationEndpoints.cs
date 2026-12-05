@@ -11,6 +11,7 @@ public static class UserLocalizationEndpoints
     {
         group.MapGet("/me",Read);
         group.MapPut("/me",Save);
+        PlaybackPreferenceEndpoints.Map(group);
     }
     private static long Actor(ClaimsPrincipal user)=>long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var id)?id:0;
     private static async Task<IResult> Read(Guid tenant,TenantProfileDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct)

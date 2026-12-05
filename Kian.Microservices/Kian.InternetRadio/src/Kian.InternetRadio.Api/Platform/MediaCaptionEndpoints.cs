@@ -84,9 +84,18 @@ public static class MediaCaptionEndpoints
             .OrderBy(x=>x.Language).ThenBy(x=>x.Kind).Select(x=>new { x.Id,x.Language,x.Label,x.Kind,x.RowVersion }).ToListAsync(ct);
         var selected=http.Items["Kian.ResolvedCulture"] as string;
         var preferred=LocalePolicy.Match(selected,rows.Select(x=>x.Language).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
+        var profile=http.RequestServices.GetService<TenantProfileDbContext>();
+        PlaybackPreference? playback=null;
+        if(profile is not null && long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor) && actor>0)
+            playback=await profile.PlaybackPreferences.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.UserId==actor,ct);
+        var mode=playback?.SubtitleMode??"Auto";
+        var eligible=rows.Where(x=>mode=="Auto"?x.Kind=="Subtitles":x.Kind==mode).ToArray();
+        var language=LocalePolicy.Match(playback?.SubtitleCulture??selected,eligible.Select(x=>x.Language).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
+        var recommended=mode=="Off"?null:eligible.Where(x=>language is not null && string.Equals(x.Language,language,StringComparison.OrdinalIgnoreCase))
+            .Select(x=>(Guid?)x.Id).FirstOrDefault();
         http.Response.Headers.CacheControl="private, no-store";
         return Results.Ok(rows.Select(x=>new {x.Id,x.Language,x.Label,x.Kind,x.RowVersion,
-            matchesUiLanguage=preferred is not null && string.Equals(x.Language,preferred,StringComparison.OrdinalIgnoreCase)}));
+            recommended=x.Id==recommended,matchesUiLanguage=preferred is not null && string.Equals(x.Language,preferred,StringComparison.OrdinalIgnoreCase)}));
     }
     private static async Task<IResult> Read(Guid tenant,Guid asset,Guid caption,MediaAssetDbContext db,LibraryDbContext library,
         TenantAccess access,TenantPermissionService permissions,ClaimsPrincipal user,HttpContext http,IConfiguration configuration,CancellationToken ct,Guid? sessionId=null)
