@@ -43,12 +43,13 @@ public static class PersonalPlaylistEndpoints
         var row=await Own(db,tenant,center,actor).AsNoTracking().SingleOrDefaultAsync(x=>x.Id==id,ct);
         if(row is null) return Results.NotFound();
         var available=OnDemandCatalogEndpoints.Available(db,tenant,center,DateTimeOffset.UtcNow);
+        var localized=LocalizedContent.Project(db,available,http);
         var items=await (from entry in Items(db,tenant,center,actor,id).AsNoTracking()
             join content in available on entry.ContentId equals content.Id into matches
             from content in matches.DefaultIfEmpty()
             orderby entry.Position
             select new {entry.Position,entry.ContentId,available=content!=null,
-                title=content==null?null:content.Title,mediaKind=content==null?null:content.MediaKind}).ToListAsync(ct);
+                title=content==null?null:localized.Where(c=>c.Id==entry.ContentId).Select(c=>c.Title).FirstOrDefault(),mediaKind=content==null?null:content.MediaKind}).ToListAsync(ct);
         await tx.CommitAsync(ct);
         http.Response.Headers.CacheControl="private, no-store";
         return Results.Ok(new {row.Id,row.Title,row.RowVersion,row.UpdatedUtc,items});

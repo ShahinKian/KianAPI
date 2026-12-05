@@ -27,11 +27,11 @@ public static class OnDemandStructureEndpoints
         if(!await Allowed(access,user,tenant,center,ct)) return Results.NotFound();
         if(page is <1 or >1000 || size is <1 or >100 ||
             (structure is not null && structure is not ("Series" or "Season" or "Collection"))) return Results.BadRequest();
-        var query=Visible(db,tenant,center,DateTimeOffset.UtcNow).Where(x=>
+        var query=LocalizedContent.Project(db,Visible(db,tenant,center,DateTimeOffset.UtcNow),http).Where(x=>
             x.Structure=="Series" || x.Structure=="Season" || x.Structure=="Collection");
         if(structure is not null) query=query.Where(x=>x.Structure==structure);
         var rows=await query.OrderByDescending(x=>x.CreatedUtc).ThenBy(x=>x.Id).Skip((page-1)*size).Take(size+1)
-            .Select(x=>new {x.Id,x.Title,x.Description,x.Structure,x.MediaKind,x.Language}).ToListAsync(ct);
+            .Select(x=>new {x.Id,x.Title,x.Description,x.Structure,x.MediaKind,x.Language,x.TranslationCulture}).ToListAsync(ct);
         http.Response.Headers.CacheControl="private, no-store";
         return Results.Ok(new {page,size,hasMore=rows.Count>size,items=rows.Take(size)});
     }
@@ -40,9 +40,9 @@ public static class OnDemandStructureEndpoints
     {
         if(!await Allowed(access,user,tenant,center,ct)) return Results.NotFound();
         if(page is <1 or >1000 || size is <1 or >100) return Results.BadRequest();
-        var visible=Visible(db,tenant,center,DateTimeOffset.UtcNow);
+        var visible=LocalizedContent.Project(db,Visible(db,tenant,center,DateTimeOffset.UtcNow),http);
         var containers=visible.Where(x=>x.Structure=="Series" || x.Structure=="Season" || x.Structure=="Collection");
-        var root=await containers.Where(x=>x.Id==parent).Select(x=>new {x.Id,x.Title,x.Structure}).SingleOrDefaultAsync(ct);
+        var root=await containers.Where(x=>x.Id==parent).Select(x=>new {x.Id,x.Title,x.Structure,x.TranslationCulture}).SingleOrDefaultAsync(ct);
         if(root is null) return Results.NotFound();
         var rows=await (from r in db.Relations.AsNoTracking()
             join p in containers on r.ParentId equals p.Id
@@ -52,7 +52,7 @@ public static class OnDemandStructureEndpoints
                  (p.Structure=="Season" && c.Structure=="Episode") ||
                  (p.Structure=="Collection" && (c.Structure=="Single" || c.Structure=="Series" || c.Structure=="Episode")))
             orderby r.Position,c.Id
-            select new {c.Id,c.Title,c.Description,c.Structure,c.MediaKind,c.Language,c.DurationMilliseconds,r.Position})
+            select new {c.Id,c.Title,c.Description,c.Structure,c.MediaKind,c.Language,c.DurationMilliseconds,r.Position,c.TranslationCulture})
             .Skip((page-1)*size).Take(size+1).ToListAsync(ct);
         http.Response.Headers.CacheControl="private, no-store";
         return Results.Ok(new {parent=root,page,size,hasMore=rows.Count>size,items=rows.Take(size)});
@@ -62,7 +62,7 @@ public static class OnDemandStructureEndpoints
     {
         if(!await Allowed(access,user,tenant,center,ct)) return Results.NotFound();
         if(page is <1 or >1000 || size is <1 or >100) return Results.BadRequest();
-        var visible=Visible(db,tenant,center,DateTimeOffset.UtcNow);
+        var visible=LocalizedContent.Project(db,Visible(db,tenant,center,DateTimeOffset.UtcNow),http);
         if(!await visible.AnyAsync(x=>x.Id==content,ct)) return Results.NotFound();
         var rows=await (from r in db.Relations.AsNoTracking()
             join p in visible on r.ParentId equals p.Id
@@ -72,7 +72,7 @@ public static class OnDemandStructureEndpoints
                  (p.Structure=="Season" && c.Structure=="Episode") ||
                  (p.Structure=="Collection" && (c.Structure=="Single" || c.Structure=="Series" || c.Structure=="Episode")))
             orderby p.Title,p.Id
-            select new {p.Id,p.Title,p.Structure,p.MediaKind,r.Position})
+            select new {p.Id,p.Title,p.Structure,p.MediaKind,r.Position,p.TranslationCulture})
             .Skip((page-1)*size).Take(size+1).ToListAsync(ct);
         http.Response.Headers.CacheControl="private, no-store";
         return Results.Ok(new {page,size,hasMore=rows.Count>size,items=rows.Take(size)});

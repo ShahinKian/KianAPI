@@ -35,16 +35,16 @@ public static class OnDemandCatalogEndpoints
         if(!await access.Centers(user,tenant).AnyAsync(x=>x.PublicId==center,ct)) return Results.NotFound();
         if(page is <1 or >1000 || size is <1 or >100 || (mediaKind is not null && mediaKind is not ("Audio" or "Video")) ||
             q?.Length>100) return Results.BadRequest();
-        var query=Available(db,tenant,center,DateTimeOffset.UtcNow);
+        var query=LocalizedContent.Project(db,Available(db,tenant,center,DateTimeOffset.UtcNow),http);
         if(mediaKind is not null) query=query.Where(x=>x.MediaKind==mediaKind);
         if(!string.IsNullOrWhiteSpace(q))
         {
             var term=q.Trim();
-            query=query.Where(x=>x.Title.Contains(term));
+            query=query.Where(x=>x.Title.Contains(term) || x.Description.Contains(term));
         }
         var rows=await query.OrderByDescending(x=>x.CreatedUtc).ThenBy(x=>x.Id)
             .Skip((page-1)*size).Take(size+1)
-            .Select(x=>new {x.Id,x.Title,x.Description,x.Kind,x.Structure,x.MediaKind,x.Language,x.DurationMilliseconds,x.CreatedUtc})
+            .Select(x=>new {x.Id,x.Title,x.Description,x.Kind,x.Structure,x.MediaKind,x.Language,x.DurationMilliseconds,x.CreatedUtc,x.TranslationCulture})
             .ToListAsync(ct);
         http.Response.Headers.CacheControl="private, no-store";
         return Results.Ok(new {page,size,hasMore=rows.Count>size,items=rows.Take(size)});
@@ -54,8 +54,8 @@ public static class OnDemandCatalogEndpoints
         ClaimsPrincipal user,HttpContext http,CancellationToken ct)
     {
         if(!await access.Centers(user,tenant).AnyAsync(x=>x.PublicId==center,ct)) return Results.NotFound();
-        var row=await Available(db,tenant,center,DateTimeOffset.UtcNow).Where(x=>x.Id==content)
-            .Select(x=>new {x.Id,x.Title,x.Description,x.Kind,x.Structure,x.MediaKind,x.Language,x.DurationMilliseconds,x.CreatedUtc})
+        var row=await LocalizedContent.Project(db,Available(db,tenant,center,DateTimeOffset.UtcNow).Where(x=>x.Id==content),http)
+            .Select(x=>new {x.Id,x.Title,x.Description,x.Kind,x.Structure,x.MediaKind,x.Language,x.DurationMilliseconds,x.CreatedUtc,x.TranslationCulture})
             .SingleOrDefaultAsync(ct);
         if(row is null) return Results.NotFound();
         http.Response.Headers.CacheControl="private, no-store";

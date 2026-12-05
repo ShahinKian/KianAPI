@@ -43,9 +43,9 @@ public static class PlaybackHistoryEndpoints
         var rows=Visible(db,tenant,center,actor);
         if(unfinished) rows=Latest(rows).Where(x=>x.PositionSeconds<x.DurationSeconds);
         var items=await (from s in rows
-            join c in db.Contents.AsNoTracking().Where(x=>x.TenantId==tenant) on s.ContentId equals c.Id
+            join c in LocalizedContent.Project(db,OnDemandCatalogEndpoints.Available(db,tenant,center,DateTimeOffset.UtcNow),http) on s.ContentId equals c.Id
             orderby s.LastSeenUtc descending,s.Id descending
-            select new {s.ContentId,s.AssetId,c.Title,c.MediaKind,s.PositionSeconds,s.DurationSeconds,
+            select new {s.ContentId,s.AssetId,c.Title,c.MediaKind,c.TranslationCulture,s.PositionSeconds,s.DurationSeconds,
                 s.LastSeenUtc,completed=s.PositionSeconds>=s.DurationSeconds})
             .Skip((page-1)*size).Take(size+1).ToListAsync(ct);
         http.Response.Headers.CacheControl="private, no-store";

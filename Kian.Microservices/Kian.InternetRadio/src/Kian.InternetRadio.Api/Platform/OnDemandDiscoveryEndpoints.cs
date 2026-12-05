@@ -17,16 +17,16 @@ public static class OnDemandDiscoveryEndpoints
     }
     private static Task<bool> Allowed(TenantAccess access,ClaimsPrincipal user,Guid tenant,Guid center,CancellationToken ct,bool owner=false)=>
         access.Centers(user,tenant,owner).AnyAsync(x=>x.PublicId==center,ct);
-    public sealed record Card(Guid Id,string Title,string Kind,string Structure,string MediaKind,string Language,long? DurationMilliseconds);
-    private static IQueryable<Card> Cards(IQueryable<LibraryContent> query)=>query.Select(x=>
-        new Card(x.Id,x.Title,x.Kind,x.Structure,x.MediaKind,x.Language,x.DurationMilliseconds));
+    public sealed record Card(Guid Id,string Title,string Kind,string Structure,string MediaKind,string Language,long? DurationMilliseconds,string? TranslationCulture);
+    private static IQueryable<Card> Cards(IQueryable<LocalizedContent.View> query)=>query.Select(x=>
+        new Card(x.Id,x.Title,x.Kind,x.Structure,x.MediaKind,x.Language,x.DurationMilliseconds,x.TranslationCulture));
     private static async Task<IResult> Home(Guid tenant,Guid center,LibraryDbContext db,TenantAccess access,
         ClaimsPrincipal user,HttpContext http,CancellationToken ct,int limit=12)
     {
         if(!await Allowed(access,user,tenant,center,ct)) return Results.NotFound();
         if(limit is <1 or >30) return Results.BadRequest();
         var now=DateTimeOffset.UtcNow;
-        var available=OnDemandCatalogEndpoints.Available(db,tenant,center,now);
+        var available=LocalizedContent.Project(db,OnDemandCatalogEndpoints.Available(db,tenant,center,now),http);
         var recent=await Cards(from c in available join p in db.Publications.AsNoTracking()
             on c.Id equals p.ContentId where p.TenantId==tenant && p.CenterId==center &&
             p.Enabled && p.StartUtc<=now && (p.EndUtc==null || p.EndUtc>now)
@@ -52,10 +52,10 @@ public static class OnDemandDiscoveryEndpoints
         if(!await Allowed(access,user,tenant,center,ct)) return Results.NotFound();
         if(page is <1 or >1000 || size is <1 or >100) return Results.BadRequest();
         var available=OnDemandCatalogEndpoints.Available(db,tenant,center,DateTimeOffset.UtcNow);
-        var rows=await db.Categories.AsNoTracking().Where(c=>c.TenantId==tenant &&
-            db.CategoryLinks.Any(l=>l.TenantId==tenant && l.CategoryId==c.Id && available.Any(a=>a.Id==l.ContentId)))
+        var rows=await LocalizedContent.Categories(db,db.Categories.AsNoTracking().Where(c=>c.TenantId==tenant &&
+            db.CategoryLinks.Any(l=>l.TenantId==tenant && l.CategoryId==c.Id && available.Any(a=>a.Id==l.ContentId))),http)
             .OrderBy(x=>x.Name).ThenBy(x=>x.Id).Skip((page-1)*size).Take(size+1)
-            .Select(x=>new {x.Id,x.Name,x.Slug}).ToListAsync(ct);
+            .Select(x=>new {x.Id,x.Name,x.Slug,x.TranslationCulture}).ToListAsync(ct);
         http.Response.Headers.CacheControl="private, no-store";
         return Results.Ok(new {page,size,hasMore=rows.Count>size,items=rows.Take(size)});
     }
@@ -65,7 +65,7 @@ public static class OnDemandDiscoveryEndpoints
         if(!await Allowed(access,user,tenant,center,ct)) return Results.NotFound();
         if(page is <1 or >1000 || size is <1 or >100) return Results.BadRequest();
         var available=OnDemandCatalogEndpoints.Available(db,tenant,center,DateTimeOffset.UtcNow);
-        var query=available.Where(c=>db.CategoryLinks.Any(l=>l.TenantId==tenant && l.CategoryId==category && l.ContentId==c.Id));
+        var query=LocalizedContent.Project(db,available.Where(c=>db.CategoryLinks.Any(l=>l.TenantId==tenant && l.CategoryId==category && l.ContentId==c.Id)),http);
         var rows=await Cards(query.OrderByDescending(x=>x.CreatedUtc).ThenBy(x=>x.Id)).Skip((page-1)*size).Take(size+1).ToListAsync(ct);
         http.Response.Headers.CacheControl="private, no-store";
         return Results.Ok(new {page,size,hasMore=rows.Count>size,items=rows.Take(size)});
