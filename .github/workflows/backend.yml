@@ -103,10 +103,22 @@ jobs:
         run: dotnet restore tests/DrmInitValidation/DrmInitValidation.csproj -p:Configuration=Release
       - name: Compile DRM fixtures
         timeout-minutes: 3
-        run: dotnet build tests/DrmInitValidation/DrmInitValidation.csproj --no-restore -c Release
+        run: |
+          dotnet build tests/DrmInitValidation/DrmInitValidation.csproj --no-restore -c Release \
+            --disable-build-servers -m:1 -p:UseSharedCompilation=false \
+            -p:RunAnalyzersDuringBuild=false -p:RunAnalyzers=false \
+            -v:normal -bl:"$RUNNER_TEMP/drm-compile.binlog"
+      - name: Upload DRM compile diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: drm-compile-diagnostics
+          path: ${{ runner.temp }}/drm-compile.binlog
+          if-no-files-found: warn
+          retention-days: 7
       - name: Run DRM structural and authorization fixtures
         timeout-minutes: 2
-        run: timeout --kill-after=5s 60s dotnet run --project tests/DrmInitValidation/DrmInitValidation.csproj --no-build --no-restore -c Release
+        run: timeout --kill-after=5s 60s dotnet tests/DrmInitValidation/bin/Release/net10.0/DrmInitValidation.dll
   drm-sql:
     needs: changes
     if: needs.changes.outputs.sql == 'true'
