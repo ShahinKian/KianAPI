@@ -46,6 +46,20 @@ public static class MediaWorkerHost
                 { AllowAutoRedirect=false,UseCookies=false,UseProxy=false });
                 builder.Services.AddScoped<IDrmLicenseProvider,HttpDrmLicenseProvider>();
             }
+            var radio=config.GetConnectionString("DefaultConnection");
+            var secret=config["InternalServices:DrmVerification:Token"];
+            if(string.IsNullOrWhiteSpace(radio) || string.IsNullOrWhiteSpace(secret) ||
+                System.Text.Encoding.UTF8.GetByteCount(secret)<32 ||
+                !Uri.TryCreate(config["Authorization:InternalBaseUrl"],UriKind.Absolute,out var authUri) ||
+                authUri.Scheme!="https" || authUri.AbsolutePath!="/" ||
+                !string.IsNullOrEmpty(authUri.UserInfo) || !string.IsNullOrEmpty(authUri.Query) || !string.IsNullOrEmpty(authUri.Fragment))
+                throw new InvalidOperationException("DRM verification requires tenant DB, HTTPS authorization and dedicated credential.");
+            builder.Services.AddDbContext<Kian.InternetRadio.DataAccess.Context.RadioDbContext>(options=>options.UseSqlServer(radio));
+            builder.Services.AddHttpClient<DrmVerificationAuthorization>(client=>
+            {
+                client.BaseAddress=authUri; client.Timeout=TimeSpan.FromSeconds(3);
+            }).ConfigurePrimaryHttpMessageHandler(()=>new HttpClientHandler
+            { AllowAutoRedirect=false,UseCookies=false,UseProxy=false });
             builder.Services.AddScoped<DrmStructuralVerifier>();
             builder.Services.AddScoped<DrmVerificationProcessor>();
             builder.Services.AddHostedService<DrmVerificationWorker>();

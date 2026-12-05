@@ -2,7 +2,7 @@
 using Kian.InternetRadio.DataAccess.Platform;
 using Microsoft.EntityFrameworkCore;
 namespace Kian.InternetRadio.Api.Platform.Infrastructure;
-public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbContext media,IDrmLicenseProvider provider,DrmStructuralVerifier verifier,IServiceScopeFactory scopes,IConfiguration config)
+public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbContext media,IDrmLicenseProvider provider,DrmStructuralVerifier verifier,IServiceScopeFactory scopes,IConfiguration config,DrmVerificationAuthorization authorization)
 {
     private static bool Hash(string? s)=>s is {Length:64} && s.All(char.IsAsciiHexDigit);
     public async Task RunAsync(Guid tenant,Guid id,CancellationToken ct)
@@ -29,6 +29,7 @@ public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbCon
         try
         {
             if(job.Attempts>5 || job.CreatedUtc.AddDays(1)<=now) throw new InvalidDataException("Job expired.");
+            await authorization.EnsureAsync(tenant,job.ActorId,work);
             var row=await db.DrmPackages.SingleAsync(x=>x.TenantId==tenant && x.Id==job.PackageId,work);
             if(row.Status is not ("Pending" or "Verified") || !row.RowVersion.SequenceEqual(job.PackageVersion))
                 throw new InvalidDataException("Package changed.");
@@ -54,6 +55,7 @@ public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbCon
             var evidence=await verifier.VerifyAsync(row,attestation.PackageSha256,work,true,Progress);
             if(!await media.Assets.AnyAsync(x=>x.TenantId==tenant && x.Id==row.AssetId && x.ContentId==row.ContentId &&
                 x.Status=="Ready" && x.Sha256==source.Sha256,work)) throw new InvalidDataException("Source changed.");
+            await authorization.EnsureAsync(tenant,job.ActorId,work);
             work.ThrowIfCancellationRequested();
             if(job.CreatedUtc.AddDays(1)<=DateTimeOffset.UtcNow) throw new InvalidDataException("Job expired.");
             if(job.LeaseUntilUtc<=DateTimeOffset.UtcNow) return;
@@ -72,8 +74,8 @@ public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbCon
             db.ChangeTracker.Clear();
             var current=await db.DrmVerificationJobs.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id && x.LeaseId==lease,ct);
             if(current is null || current.LeaseUntilUtc<=DateTimeOffset.UtcNow) return;
-            bool terminal=ex is InvalidDataException or System.Xml.XmlException || current.Attempts>=5;
-            current.Status=terminal?"Failed":"Queued"; current.FailureCode=terminal?"VerificationFailed":"TransientFailure";
+            bool terminal=ex is InvalidDataException or System.Xml.XmlException or DrmVerificationDeniedException || current.Attempts>=5;
+            current.Status=terminal?"Failed":"Queued"; current.FailureCode=ex is DrmVerificationDeniedException?"AuthorizationRevoked":terminal?"VerificationFailed":"TransientFailure";
             current.NextAttemptUtc=terminal?null:DateTimeOffset.UtcNow.AddSeconds(30*Math.Pow(2,current.Attempts-1));
             current.LeaseId=null; current.LeaseUntilUtc=null; current.UpdatedUtc=DateTimeOffset.UtcNow;
             db.DrmVerificationAudits.Add(DrmVerificationAudit.Create(current,terminal?"Failed":"RetryScheduled",0));

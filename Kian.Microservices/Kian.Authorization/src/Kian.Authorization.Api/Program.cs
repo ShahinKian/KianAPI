@@ -31,6 +31,7 @@ app.MapGet("/internal/users/{userId:long}/active", async (long userId,
     var user = await users.FindUserAsync(userId);
     return user is { IsActive: true, IsDeleted: false } ? Results.NoContent() : Results.NotFound();
 }).RequireAuthorization("Admin");
+Kian.Authorization.Api.DrmWorkerAuthorization.Map(app);
 ConfigureDatabase(app);
 
 await app.RunAsync();
