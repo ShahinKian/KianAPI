@@ -14,6 +14,7 @@ public static class TenantProfileEndpoints
             .RequireAuthorization().RequireRateLimiting("tenant-api");
         group.MapGet("/", Read);
         group.MapPut("/", Save);
+        TenantLocalizationEndpoints.Map(app);
     }
 
     public sealed record ProfileRequest(string CustomerType, string LegalName, string RegistrationNumber,

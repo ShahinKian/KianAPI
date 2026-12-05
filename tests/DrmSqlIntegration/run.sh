@@ -33,3 +33,9 @@ wait "$p2"
 [[ "$(cat /tmp/"$name".{a,b} | tr -d '\r' | grep -c '^CLAIMED:0$')" == 1 ]]
 rm -f /tmp/"$name".{a,b}
 sql_file tests/DrmSqlIntegration/assert.sql
+sql -Q 'CREATE DATABASE KianTenantProfileFixture'
+for migration in database/tenant-profile/[0-9][0-9][0-9]_*.sql; do
+  echo "Applying $migration"
+  sql -d KianTenantProfileFixture < "$migration"
+done
+sql -d KianTenantProfileFixture < tests/DrmSqlIntegration/localization.sql

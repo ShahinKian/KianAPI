@@ -1,3 +1,5 @@
+# Superseded by ROADMAP-21-PHASES.md
+
 # KianAPI roadmap (20 phases)
 1. Security & Identity
 2. RBAC

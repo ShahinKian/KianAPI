@@ -4,10 +4,27 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 
 public sealed class TenantProfileDbContext(DbContextOptions<TenantProfileDbContext> options) : DbContext(options)
 {
+    public DbSet<TenantLocalization> Localizations => Set<TenantLocalization>();
+    public DbSet<TenantLocale> Locales => Set<TenantLocale>();
     public DbSet<TenantProfile> Profiles => Set<TenantProfile>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
+        model.Entity<TenantLocalization>(e=>
+        {
+            e.ToTable("TenantLocalization"); e.HasKey(x=>x.TenantId);
+            e.Property(x=>x.DefaultCulture).HasMaxLength(64).IsUnicode(false);
+            e.Property(x=>x.TimeZoneId).HasMaxLength(100);
+            e.Property(x=>x.Currency).HasMaxLength(3).IsUnicode(false);
+            e.Property(x=>x.Calendar).HasMaxLength(20).IsUnicode(false);
+            e.Property(x=>x.RowVersion).IsRowVersion();
+        });
+        model.Entity<TenantLocale>(e=>
+        {
+            e.ToTable("TenantLocale"); e.HasKey(x=>new {x.TenantId,x.Culture});
+            e.Property(x=>x.Culture).HasMaxLength(64).IsUnicode(false);
+            e.HasOne<TenantLocalization>().WithMany().HasForeignKey(x=>x.TenantId).OnDelete(DeleteBehavior.Cascade);
+        });
         model.Entity<TenantProfile>(e =>
         {
             e.ToTable("TenantProfile");
