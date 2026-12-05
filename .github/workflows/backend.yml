@@ -6,21 +6,38 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: backend-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: '10.0.x'
+          global-json-file: global.json
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('global.json', '**/*.csproj', '**/*.props', '**/*.targets', '**/NuGet.Config', '**/nuget.config') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
       - name: Verify Mapster-only source and package declarations
         run: |
           if git grep -inE 'AutoMapper|ConfigurationProvider' -- '*.cs' '*.csproj' 'Directory.Packages.props'; then
             echo "Unexpected legacy mapper reference"
             exit 1
           fi
-      - run: dotnet restore KianAPI.sln
+      - name: Restore solution
+        timeout-minutes: 5
+        run: dotnet restore KianAPI.sln -p:Configuration=Release
       - name: Verify resolved package graph
         run: |
           python3 - <<'PY'
@@ -31,14 +48,94 @@ jobs:
                       raise SystemExit(f'Unexpected mapping dependency: {package} in {p}')
           PY
       - name: Compile baseline (legacy warnings reported)
+        timeout-minutes: 6
         run: dotnet build KianAPI.sln --no-restore -c Release -p:TreatWarningsAsErrors=false -p:CodeAnalysisTreatWarningsAsErrors=false
-      - run: dotnet test KianAPI.sln --no-build -c Release
-      - name: DRM initialization validation fixtures
-        run: dotnet run --project tests/DrmInitValidation/DrmInitValidation.csproj -c Release
+      - name: Solution tests
+        timeout-minutes: 3
+        run: dotnet test KianAPI.sln --no-build --no-restore -c Release
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      sql: ${{ steps.scope.outputs.sql }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Detect SQL contract changes
+        id: scope
+        env:
+          BEFORE: ${{ github.event.before }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          # Fail safe: full SQL validation on PR, main, manual or unknown baseline.
+          if [[ "$EVENT" != push || "$GITHUB_REF" != refs/heads/feature/multitenant-aod-vod || -z "$BEFORE" ]] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            echo "sql=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git diff --name-only "$BEFORE" "$GITHUB_SHA" > "$RUNNER_TEMP/changed-paths"
+          if grep -Ei '(^database/|^tests/DrmSqlIntegration/|^\.github/workflows/|DataAccess/|DbContext\.cs$|\.csproj$|\.props$|\.targets$)' "$RUNNER_TEMP/changed-paths"; then
+            echo "sql=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "sql=false" >> "$GITHUB_OUTPUT"
+          fi
+  drm-fixtures:
+    # Preserve the security gate on every push; separate stages pinpoint hangs.
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('global.json', '**/*.csproj', '**/*.props', '**/*.targets', '**/NuGet.Config', '**/nuget.config') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+      - name: Restore DRM fixtures
+        timeout-minutes: 3
+        run: dotnet restore tests/DrmInitValidation/DrmInitValidation.csproj -p:Configuration=Release
+      - name: Compile DRM fixtures
+        timeout-minutes: 3
+        run: dotnet build tests/DrmInitValidation/DrmInitValidation.csproj --no-restore -c Release
+      - name: Run DRM structural and authorization fixtures
+        timeout-minutes: 2
+        run: timeout --kill-after=5s 60s dotnet run --project tests/DrmInitValidation/DrmInitValidation.csproj --no-build --no-restore -c Release
   drm-sql:
+    needs: changes
+    if: needs.changes.outputs.sql == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - name: Run disposable SQL Server integration fixtures
         run: bash tests/DrmSqlIntegration/run.sh
+  validation:
+    if: always()
+    needs: [build, changes, drm-fixtures, drm-sql]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      BUILD: ${{ needs.build.result }}
+      CHANGES: ${{ needs.changes.result }}
+      FIXTURES: ${{ needs.drm-fixtures.result }}
+      SQL: ${{ needs.drm-sql.result }}
+      SQL_REQUIRED: ${{ needs.changes.outputs.sql }}
+    steps:
+      - name: Enforce validation result
+        run: |
+          set -euo pipefail
+          [[ "$BUILD" == success && "$CHANGES" == success && "$FIXTURES" == success ]]
+          if [[ "$SQL_REQUIRED" == true ]]; then
+            [[ "$SQL" == success ]]
+          else
+            [[ "$SQL_REQUIRED" == false && "$SQL" == skipped ]]
+          fi
