@@ -39,3 +39,12 @@ for migration in database/tenant-profile/[0-9][0-9][0-9]_*.sql; do
   sql -d KianTenantProfileFixture < "$migration"
 done
 sql -d KianTenantProfileFixture < tests/DrmSqlIntegration/localization.sql
+
+# Media schemas are isolated from library and profile fixtures.
+sql -Q 'CREATE DATABASE KianMediaFixture'
+media_file() { { printf '%s\n' 'SET ANSI_NULLS ON;' 'SET ANSI_PADDING ON;' 'SET ANSI_WARNINGS ON;' 'SET ARITHABORT ON;' 'SET CONCAT_NULL_YIELDS_NULL ON;' 'SET QUOTED_IDENTIFIER ON;' 'SET NUMERIC_ROUNDABORT OFF;' 'GO'; cat "$1"; } | sql -d KianMediaFixture; }
+for migration in database/media/[0-9][0-9][0-9]_*.sql; do
+  echo "Applying $migration"
+  media_file "$migration"
+done
+media_file tests/MediaIntegration/tracks.sql
