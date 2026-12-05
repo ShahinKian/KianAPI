@@ -13,6 +13,7 @@ public static class TenantLocalizationEndpoints
         var g=app.MapGroup("/api/v1/tenants/{tenant:guid}/localization").RequireAuthorization().RequireRateLimiting("tenant-api");
         g.MapGet("/",Read);
         g.MapPut("/",Save);
+        UserLocalizationEndpoints.Map(g);
     }
     private static Task<bool> Allowed(TenantAccess access,ClaimsPrincipal user,Guid tenant,CancellationToken ct,bool owner=false)=>
         access.Companies(user,owner).AnyAsync(x=>x.PublicId==tenant,ct);

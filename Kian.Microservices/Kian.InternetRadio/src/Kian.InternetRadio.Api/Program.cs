@@ -55,6 +55,7 @@ app.UseCors("VodCorsPolicy");
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
+app.UseMiddleware<TenantLocalizationMiddleware>();
 app.MapHealthChecks("/health/live");
 
 //Register all endpoints

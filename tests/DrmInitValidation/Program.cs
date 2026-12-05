@@ -188,6 +188,7 @@ if((await verifier.VerifyAsync(testPackage,digest2,CancellationToken.None)).Arti
 Console.WriteLine("DRM integrated structural gate fixtures passed.");
 
 await AuthorizationFixtures.RunAsync();
+LocaleFixtures.Run();
 
 sealed class FixtureProvider(DrmArtifactInventory inventory,Dictionary<string,byte[]> files):IDrmLicenseProvider
 {

@@ -31,6 +31,22 @@ public static class LocalePolicy
         return fallback;
     }
 
+    public static string? Match(string? requested,IReadOnlyCollection<string> supported)
+    {
+        var resolved=Resolve(requested,supported,"");
+        return resolved.Length==0?null:resolved;
+    }
+    public static string Negotiate(string? preference,IEnumerable<string> requested,IReadOnlyCollection<string> supported,string fallback)
+    {
+        var match=Match(preference,supported);
+        if(match is not null) return match;
+        foreach(var candidate in requested.Take(16))
+        {
+            match=Match(candidate,supported);
+            if(match is not null) return match;
+        }
+        return fallback;
+    }
     public static string Direction(string culture)=>CultureInfo.GetCultureInfo(culture).TextInfo.IsRightToLeft?"rtl":"ltr";
     public static bool ValidCurrency(string? value)=>value is {Length:3} && value.All(c=>c is >= 'A' and <= 'Z') &&
         CultureInfo.GetCultures(CultureTypes.SpecificCultures).Any(c=>

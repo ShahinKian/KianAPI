@@ -14,5 +14,6 @@
   <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.DataAccess/Platform/DrmPackagingJob.cs" Link="DrmPackagingJob.cs" />
     <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/Infrastructure/DrmAuthorizationTransport.cs" Link="DrmAuthorizationTransport.cs" />
     <Compile Include="../../Kian.Microservices/Kian.Authorization/src/Kian.Authorization.Api/DrmServiceCredential.cs" Link="DrmServiceCredential.cs" />
+    <Compile Include="../../Kian.Infrastructure/Kian.Core/Globalization/LocalePolicy.cs" Link="LocalePolicy.cs" />
   </ItemGroup>
 </Project>
