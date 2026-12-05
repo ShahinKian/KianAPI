@@ -11,11 +11,12 @@ public static class OnDemandCatalogEndpoints
 {
     public static void Map(RouteGroupBuilder group)
     {
+        PersonalLibraryEndpoints.Map(group);
         group.MapGet("/centers/{center:guid}/on-demand",Browse);
         group.MapGet("/centers/{center:guid}/on-demand/{content:guid}",Detail);
     }
 
-    private static IQueryable<LibraryContent> Available(LibraryDbContext db,Guid tenant,Guid center,DateTimeOffset now) =>
+    internal static IQueryable<LibraryContent> Available(LibraryDbContext db,Guid tenant,Guid center,DateTimeOffset now) =>
         db.Contents.AsNoTracking().Where(x=>x.TenantId==tenant && x.Status=="Published" &&
             (x.MediaKind=="Audio" || x.MediaKind=="Video") &&
             db.Publications.Any(p=>p.TenantId==tenant && p.CenterId==center && p.ContentId==x.Id &&

@@ -25,6 +25,7 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
     public DbSet<PlaybackSession> PlaybackSessions => Set<PlaybackSession>();
     public DbSet<Brand> Brands => Set<Brand>();
     public DbSet<BrandCenter> BrandCenters => Set<BrandCenter>();
+    public DbSet<PersonalLibraryItem> PersonalLibraryItems => Set<PersonalLibraryItem>();
     public DbSet<LibraryContent> Contents => Set<LibraryContent>();
     public DbSet<LibraryPublication> Publications => Set<LibraryPublication>();
     public DbSet<LibraryRelation> Relations => Set<LibraryRelation>();
@@ -32,6 +33,15 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
     protected override void OnModelCreating(ModelBuilder model)
     {
         ContentMetadataConfiguration.Configure(model);
+        model.Entity<PersonalLibraryItem>(e=>
+        {
+            e.ToTable("PersonalLibraryItem");
+            e.HasKey(x=>new {x.TenantId,x.CenterId,x.UserId,x.Kind,x.ContentId});
+            e.Property(x=>x.Kind).HasMaxLength(16).IsUnicode(false);
+            e.HasIndex(x=>new {x.TenantId,x.CenterId,x.UserId,x.Kind,x.CreatedUtc,x.ContentId});
+            e.HasOne<LibraryContent>().WithMany().HasForeignKey(x=>new {x.TenantId,x.ContentId})
+                .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
+        });
         model.Entity<DrmProtectionPolicy>(e=>
         {
             e.ToTable("DrmProtectionPolicy"); e.HasKey(x=>x.TenantId);
