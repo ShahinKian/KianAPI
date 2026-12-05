@@ -18,7 +18,9 @@ DECLARE @constraint sysname;
 SELECT @constraint=name FROM sys.check_constraints WHERE parent_object_id=OBJECT_ID('dbo.HlsKeyLifecycleAudit')
  AND definition LIKE '%Stage%' AND definition LIKE '%Activate%';
 IF @constraint IS NULL THROW 50001,'Lifecycle audit constraint missing',1;
-EXEC(N'ALTER TABLE dbo.HlsKeyLifecycleAudit DROP CONSTRAINT '+QUOTENAME(@constraint));
+DECLARE @dropSql nvarchar(512);
+SET @dropSql=N'ALTER TABLE dbo.HlsKeyLifecycleAudit DROP CONSTRAINT '+QUOTENAME(@constraint);
+EXEC sys.sp_executesql @dropSql;
 ALTER TABLE dbo.HlsKeyLifecycleAudit ADD CONSTRAINT CK_HlsKeyLifecycleAudit_Action
  CHECK(Action IN ('Stage','Activate','Retire','Revoke','Schedule','CancelSchedule','EmergencyRevoke','AutoActivate','AutoRetire'));
 COMMIT;
