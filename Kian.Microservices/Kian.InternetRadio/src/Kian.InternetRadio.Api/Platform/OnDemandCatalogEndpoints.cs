@@ -12,6 +12,7 @@ public static class OnDemandCatalogEndpoints
     public static void Map(RouteGroupBuilder group)
     {
         PersonalLibraryEndpoints.Map(group);
+        PersonalPlaylistEndpoints.Map(group);
         group.MapGet("/centers/{center:guid}/on-demand",Browse);
         group.MapGet("/centers/{center:guid}/on-demand/{content:guid}",Detail);
     }

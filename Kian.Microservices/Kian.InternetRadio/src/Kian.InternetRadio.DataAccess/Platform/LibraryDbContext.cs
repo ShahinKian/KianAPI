@@ -25,6 +25,8 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
     public DbSet<PlaybackSession> PlaybackSessions => Set<PlaybackSession>();
     public DbSet<Brand> Brands => Set<Brand>();
     public DbSet<BrandCenter> BrandCenters => Set<BrandCenter>();
+    public DbSet<PersonalPlaylist> PersonalPlaylists => Set<PersonalPlaylist>();
+    public DbSet<PersonalPlaylistItem> PersonalPlaylistItems => Set<PersonalPlaylistItem>();
     public DbSet<PersonalLibraryItem> PersonalLibraryItems => Set<PersonalLibraryItem>();
     public DbSet<LibraryContent> Contents => Set<LibraryContent>();
     public DbSet<LibraryPublication> Publications => Set<LibraryPublication>();
@@ -33,6 +35,24 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
     protected override void OnModelCreating(ModelBuilder model)
     {
         ContentMetadataConfiguration.Configure(model);
+        model.Entity<PersonalPlaylist>(e=>
+        {
+            e.ToTable("PersonalPlaylist");
+            e.HasKey(x=>new {x.TenantId,x.CenterId,x.UserId,x.Id});
+            e.Property(x=>x.Title).HasMaxLength(200);
+            e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasIndex(x=>new {x.TenantId,x.CenterId,x.UserId,x.UpdatedUtc,x.Id});
+        });
+        model.Entity<PersonalPlaylistItem>(e=>
+        {
+            e.ToTable("PersonalPlaylistItem");
+            e.HasKey(x=>new {x.TenantId,x.CenterId,x.UserId,x.PlaylistId,x.Position});
+            e.HasIndex(x=>new {x.TenantId,x.CenterId,x.UserId,x.PlaylistId,x.ContentId}).IsUnique();
+            e.HasOne<PersonalPlaylist>().WithMany().HasForeignKey(x=>new {x.TenantId,x.CenterId,x.UserId,Id=x.PlaylistId})
+                .OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<LibraryContent>().WithMany().HasForeignKey(x=>new {x.TenantId,x.ContentId})
+                .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
+        });
         model.Entity<PersonalLibraryItem>(e=>
         {
             e.ToTable("PersonalLibraryItem");
