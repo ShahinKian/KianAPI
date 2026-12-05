@@ -1,0 +1,58 @@
+#nullable enable
+using System.Security.Claims;
+using Kian.InternetRadio.Api.Tenancy;
+using Kian.InternetRadio.DataAccess.Platform;
+using Microsoft.EntityFrameworkCore;
+
+namespace Kian.InternetRadio.Api.Platform;
+
+// Consumer discovery: metadata only, never grants playback or exposes storage keys.
+public static class OnDemandCatalogEndpoints
+{
+    public static void Map(RouteGroupBuilder group)
+    {
+        group.MapGet("/centers/{center:guid}/on-demand",Browse);
+        group.MapGet("/centers/{center:guid}/on-demand/{content:guid}",Detail);
+    }
+
+    private static IQueryable<LibraryContent> Available(LibraryDbContext db,Guid tenant,Guid center,DateTimeOffset now) =>
+        db.Contents.AsNoTracking().Where(x=>x.TenantId==tenant && x.Status=="Published" &&
+            (x.MediaKind=="Audio" || x.MediaKind=="Video") &&
+            db.Publications.Any(p=>p.TenantId==tenant && p.CenterId==center && p.ContentId==x.Id &&
+                p.Enabled && p.StartUtc<=now && (p.EndUtc==null || p.EndUtc>now)) &&
+            db.Rights.Any(r=>r.TenantId==tenant && r.ContentId==x.Id && r.AllowOnDemand &&
+                r.ValidFromUtc<=now && (r.ValidUntilUtc==null || r.ValidUntilUtc>now)));
+
+    private static async Task<IResult> Browse(Guid tenant,Guid center,LibraryDbContext db,TenantAccess access,
+        ClaimsPrincipal user,HttpContext http,CancellationToken ct,string? mediaKind=null,string? q=null,int page=1,int size=24)
+    {
+        if(!await access.Centers(user,tenant).AnyAsync(x=>x.PublicId==center,ct)) return Results.NotFound();
+        if(page is <1 or >1000 || size is <1 or >100 || (mediaKind is not null && mediaKind is not ("Audio" or "Video")) ||
+            q?.Length>100) return Results.BadRequest();
+        var query=Available(db,tenant,center,DateTimeOffset.UtcNow);
+        if(mediaKind is not null) query=query.Where(x=>x.MediaKind==mediaKind);
+        if(!string.IsNullOrWhiteSpace(q))
+        {
+            var term=q.Trim();
+            query=query.Where(x=>x.Title.Contains(term));
+        }
+        var rows=await query.OrderByDescending(x=>x.CreatedUtc).ThenBy(x=>x.Id)
+            .Skip((page-1)*size).Take(size+1)
+            .Select(x=>new {x.Id,x.Title,x.Description,x.Kind,x.Structure,x.MediaKind,x.Language,x.DurationMilliseconds,x.CreatedUtc})
+            .ToListAsync(ct);
+        http.Response.Headers.CacheControl="private, no-store";
+        return Results.Ok(new {page,size,hasMore=rows.Count>size,items=rows.Take(size)});
+    }
+
+    private static async Task<IResult> Detail(Guid tenant,Guid center,Guid content,LibraryDbContext db,TenantAccess access,
+        ClaimsPrincipal user,HttpContext http,CancellationToken ct)
+    {
+        if(!await access.Centers(user,tenant).AnyAsync(x=>x.PublicId==center,ct)) return Results.NotFound();
+        var row=await Available(db,tenant,center,DateTimeOffset.UtcNow).Where(x=>x.Id==content)
+            .Select(x=>new {x.Id,x.Title,x.Description,x.Kind,x.Structure,x.MediaKind,x.Language,x.DurationMilliseconds,x.CreatedUtc})
+            .SingleOrDefaultAsync(ct);
+        if(row is null) return Results.NotFound();
+        http.Response.Headers.CacheControl="private, no-store";
+        return Results.Ok(row);
+    }
+}

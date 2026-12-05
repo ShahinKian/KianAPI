@@ -19,6 +19,7 @@ public static class LibraryEndpoints
         g.MapPost("/contents", CreateContent);
         g.MapPost("/contents/{content:guid}/publish/{center:guid}", Publish);
         g.MapGet("/centers/{center:guid}/catalog", Catalog);
+        OnDemandCatalogEndpoints.Map(g);
     }
 
     private static Task<bool> Own(TenantAccess access, ClaimsPrincipal user, Guid tenant, CancellationToken ct) =>
