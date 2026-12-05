@@ -8,7 +8,8 @@ export MSSQL_SA_PASSWORD="$password"
 cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 docker run -d --name "$name" -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD -e MSSQL_PID=Developer mcr.microsoft.com/mssql/server:2022-latest >/dev/null
-sql() { docker exec -i -e SQLCMDPASSWORD="$password" "$name" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b "$@"; }
+sql() { docker exec -i -e SQLCMDPASSWORD="$password" "$name" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -I -b -l 10 -t 60 "$@"; }
+sql_file() { { printf '%s\n' 'SET ANSI_NULLS ON;' 'SET ANSI_PADDING ON;' 'SET ANSI_WARNINGS ON;' 'SET ARITHABORT ON;' 'SET CONCAT_NULL_YIELDS_NULL ON;' 'SET QUOTED_IDENTIFIER ON;' 'SET NUMERIC_ROUNDABORT OFF;' 'GO'; cat "$1"; } | sql -d KianDrmFixture "${@:2}"; }
 ready=0
 for i in $(seq 1 90); do
   if sql -Q 'SELECT 1' >/dev/null 2>&1; then ready=1; break; fi
@@ -18,17 +19,17 @@ if [[ "$ready" != 1 ]]; then echo "SQL Server did not become ready"; exit 1; fi
 sql -Q 'CREATE DATABASE KianDrmFixture'
 for migration in database/library/[0-9][0-9][0-9]_*.sql; do
   echo "Applying $migration"
-  sql -d KianDrmFixture < "$migration"
+  sql_file "$migration"
 done
-sql -d KianDrmFixture < tests/DrmSqlIntegration/setup.sql
+sql_file tests/DrmSqlIntegration/setup.sql
 # Two independent SQL connections compete for the same lease.
-sql -d KianDrmFixture -h -1 -W < tests/DrmSqlIntegration/claim.sql > /tmp/"$name".a &
+sql_file tests/DrmSqlIntegration/claim.sql -h -1 -W > /tmp/"$name".a &
 p1=$!
-sql -d KianDrmFixture -h -1 -W < tests/DrmSqlIntegration/claim.sql > /tmp/"$name".b &
+sql_file tests/DrmSqlIntegration/claim.sql -h -1 -W > /tmp/"$name".b &
 p2=$!
 wait "$p1"
 wait "$p2"
 [[ "$(cat /tmp/"$name".{a,b} | tr -d '\r' | grep -c '^CLAIMED:1$')" == 1 ]]
 [[ "$(cat /tmp/"$name".{a,b} | tr -d '\r' | grep -c '^CLAIMED:0$')" == 1 ]]
 rm -f /tmp/"$name".{a,b}
-sql -d KianDrmFixture < tests/DrmSqlIntegration/assert.sql
+sql_file tests/DrmSqlIntegration/assert.sql
