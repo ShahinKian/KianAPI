@@ -190,6 +190,7 @@ Console.WriteLine("DRM integrated structural gate fixtures passed.");
 await AuthorizationFixtures.RunAsync();
 LocaleFixtures.Run();
 ApiMessageFixtures.Run();
+MediaTrackFixtures.Run();
 
 sealed class FixtureProvider(DrmArtifactInventory inventory,Dictionary<string,byte[]> files):IDrmLicenseProvider
 {
