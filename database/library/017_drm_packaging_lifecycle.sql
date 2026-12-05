@@ -2,7 +2,9 @@ SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 ALTER TABLE dbo.DrmPackagingJob ADD DeadlineUtc datetimeoffset NULL,
  RetryCount int NOT NULL CONSTRAINT DF_DrmPackagingJob_RetryCount DEFAULT(0), FailureCode varchar(40) NULL;
+GO
 UPDATE dbo.DrmPackagingJob SET DeadlineUtc=DATEADD(hour,24,CreatedUtc);
+GO
 ALTER TABLE dbo.DrmPackagingJob ALTER COLUMN DeadlineUtc datetimeoffset NOT NULL;
 ALTER TABLE dbo.DrmPackagingJob DROP CONSTRAINT CK_DrmPackagingJob_Status;
 ALTER TABLE dbo.DrmPackagingJob ADD CONSTRAINT CK_DrmPackagingJob_Status CHECK

@@ -1,6 +1,7 @@
 SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 ALTER TABLE dbo.HlsKeyVersion ADD ScheduledActivationUtc datetimeoffset NULL, ScheduledBy bigint NULL;
+GO
 ALTER TABLE dbo.HlsKeyVersion ADD CONSTRAINT CK_HlsKeyVersion_Schedule CHECK(
  (ScheduledActivationUtc IS NULL AND ScheduledBy IS NULL) OR
  (ScheduledActivationUtc IS NOT NULL AND ScheduledBy IS NOT NULL AND ScheduledBy>0 AND Status='Staged'));

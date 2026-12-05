@@ -2,6 +2,7 @@ SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 ALTER TABLE dbo.PlaybackSession ADD HlsKeyVersion varchar(32) NULL, HlsVariantId uniqueidentifier NULL,
  EmbeddedWatermarkRequired bit NOT NULL CONSTRAINT DF_PlaybackSession_EmbeddedWatermarkRequired DEFAULT 0;
+GO
 UPDATE dbo.PlaybackSession SET EndedUtc=SYSUTCDATETIME() WHERE EndedUtc IS NULL;
 ALTER TABLE dbo.PlaybackSession ADD CONSTRAINT CK_PlaybackSession_HlsProtection CHECK(
  (HlsKeyVersion IS NULL OR HlsVariantId IS NOT NULL) AND

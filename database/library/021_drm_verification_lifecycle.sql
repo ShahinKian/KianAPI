@@ -1,7 +1,9 @@
 SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 ALTER TABLE dbo.DrmVerificationJob ADD RetryOfJobId uniqueidentifier NULL, RetryDepth int NOT NULL CONSTRAINT DF_DrmVerificationJob_RetryDepth DEFAULT 0;
+GO
 ALTER TABLE dbo.DrmVerificationJob DROP CONSTRAINT CK_DrmVerificationJob_Status;
+GO
 ALTER TABLE dbo.DrmVerificationJob ADD CONSTRAINT CK_DrmVerificationJob_Status CHECK(Status IN ('Queued','Processing','Completed','Failed','Cancelled'));
 ALTER TABLE dbo.DrmVerificationJob ADD CONSTRAINT UQ_DrmVerificationJob_TenantId_Id UNIQUE(TenantId,Id);
 ALTER TABLE dbo.DrmVerificationJob ADD CONSTRAINT FK_DrmVerificationJob_Retry FOREIGN KEY(TenantId,RetryOfJobId) REFERENCES dbo.DrmVerificationJob(TenantId,Id);

@@ -7,6 +7,7 @@ CREATE TABLE dbo.PlaybackWatermarkPolicy (
  Revision uniqueidentifier NOT NULL, RowVersion rowversion NOT NULL);
 ALTER TABLE dbo.PlaybackSession ADD WatermarkCode varchar(32) NULL, WatermarkPolicyRevision uniqueidentifier NULL,
  WatermarkOpacityPercent int NULL, WatermarkMoveIntervalSeconds int NULL;
+GO
 ALTER TABLE dbo.PlaybackSession ADD CONSTRAINT CK_PlaybackSession_Watermark CHECK(
  (WatermarkCode IS NULL AND WatermarkPolicyRevision IS NULL AND WatermarkOpacityPercent IS NULL AND WatermarkMoveIntervalSeconds IS NULL) OR
  (WatermarkCode IS NOT NULL AND LEN(WatermarkCode)=32 AND WatermarkPolicyRevision IS NOT NULL AND WatermarkOpacityPercent IS NOT NULL AND WatermarkMoveIntervalSeconds IS NOT NULL AND WatermarkOpacityPercent BETWEEN 15 AND 70 AND WatermarkMoveIntervalSeconds BETWEEN 10 AND 60));

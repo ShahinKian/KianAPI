@@ -3,6 +3,7 @@ BEGIN TRANSACTION;
 ALTER TABLE dbo.DrmPackage ADD StructuralVersion int NULL, StructuralPackageSha256 varchar(64) NULL,
  StructuralVerifiedUtc datetimeoffset NULL, StructuralVerifiedBy bigint NULL,
  StructuralArtifactCount int NULL, StructuralByteCount bigint NULL;
+GO
 ALTER TABLE dbo.DrmPackage ADD CONSTRAINT CK_DrmPackage_StructuralEvidence CHECK (
  (StructuralVersion IS NULL AND StructuralPackageSha256 IS NULL AND StructuralVerifiedUtc IS NULL AND StructuralVerifiedBy IS NULL AND StructuralArtifactCount IS NULL AND StructuralByteCount IS NULL)
  OR (StructuralVersion IS NOT NULL AND StructuralVersion>0 AND StructuralPackageSha256 IS NOT NULL AND PackageSha256 IS NOT NULL AND StructuralPackageSha256=PackageSha256
