@@ -22,6 +22,7 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
     public DbSet<MediaCover> Covers => Set<MediaCover>();
     public DbSet<MediaMultipartUpload> MultipartUploads => Set<MediaMultipartUpload>();
     public DbSet<MediaAsset> Assets => Set<MediaAsset>();
+    public DbSet<MediaVariantTrack> VariantTracks => Set<MediaVariantTrack>();
     public DbSet<MediaVariant> Variants => Set<MediaVariant>();
     public DbSet<MediaOutbox> Outbox => Set<MediaOutbox>();
 
@@ -240,6 +241,16 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
             e.HasIndex(x => new { x.Status, x.ProcessingLeaseUntilUtc });
             e.HasIndex(x => new { x.TenantId, x.Sha256 });
             e.Property(x => x.RowVersion).IsRowVersion();
+        });
+        model.Entity<MediaVariantTrack>(e=>
+        {
+            e.ToTable("MediaVariantTrack");
+            e.HasKey(x=>new {x.TenantId,x.AssetId,x.VariantId,x.Rendition});
+            e.Property(x=>x.Rendition).HasMaxLength(8).IsUnicode(false);
+            e.Property(x=>x.Kind).HasMaxLength(10).IsUnicode(false);
+            e.Property(x=>x.Language).HasMaxLength(64).IsUnicode(false);
+            e.HasOne<MediaVariant>().WithMany(x=>x.Tracks).HasForeignKey(x=>new {x.TenantId,x.AssetId,x.VariantId})
+                .HasPrincipalKey(x=>new {x.TenantId,x.AssetId,x.Id}).OnDelete(DeleteBehavior.Cascade);
         });
         model.Entity<MediaVariant>(e =>
         {

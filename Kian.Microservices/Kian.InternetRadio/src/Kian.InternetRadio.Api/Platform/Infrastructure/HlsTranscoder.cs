@@ -11,6 +11,17 @@ public sealed class HlsTranscoder(MediaStorageRouter router, IConfiguration conf
 {
     private static string Number(int n) => n.ToString(CultureInfo.InvariantCulture);
 
+    private static void Record(MediaVariant variant,MediaTrack track,string rendition,bool isDefault)
+    {
+        variant.Tracks.Add(new MediaVariantTrack
+        {
+            TenantId=variant.TenantId,AssetId=variant.AssetId,VariantId=variant.Id,Rendition=rendition,
+            SourceIndex=track.Index,Kind=track.Kind,Language=track.Language,IsDefault=isDefault,
+            Original=track.Original,Dubbed=track.Dubbed,AudioDescription=track.AudioDescription,
+            HearingImpaired=track.HearingImpaired,Forced=track.Forced
+        });
+    }
+
     public async Task<MediaVariant> CreateAsync(MediaAsset asset, string input, CancellationToken ct, long byteBudget = long.MaxValue, IReadOnlyList<MediaTrack>? tracks = null, MediaWatermarkPolicy? watermark = null,string? logoPath = null)
     {
         var dir = Path.Combine(Path.GetTempPath(), "kian-hls-" + Guid.NewGuid().ToString("N"));
@@ -39,7 +50,8 @@ public sealed class HlsTranscoder(MediaStorageRouter router, IConfiguration conf
                         await EncodeAsync(input,output,null,ct,track.Index);
                         await UploadPlaylistAsync(output,folder+"/",variant,uploaded,ct,byteBudget);
                         Directory.Delete(output,true);
-                        master.Append($"#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"Audio {i+1} ({track.Language})\",LANGUAGE=\"{track.Language}\",DEFAULT={(i==0?"YES":"NO")},AUTOSELECT=YES{track.HlsCharacteristics},URI=\"{folder}/index.m3u8\"\n");
+                        Record(variant,track,folder,i==0);
+                    master.Append($"#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"Audio {i+1} ({track.Language})\",LANGUAGE=\"{track.Language}\",DEFAULT={(i==0?"YES":"NO")},AUTOSELECT=YES{track.HlsCharacteristics},URI=\"{folder}/index.m3u8\"\n");
                     }
                 }
                 var subtitles=config.GetValue<bool>("MediaWorker:SubtitlesEnabled")?(tracks??[]).Where(x=>x.Kind=="subtitle").Take(8).ToArray():[];
@@ -52,6 +64,7 @@ public sealed class HlsTranscoder(MediaStorageRouter router, IConfiguration conf
                     await EncodeSubtitleAsync(input,output,track.Index,asset.DurationMilliseconds??0,ct);
                     await UploadPlaylistAsync(output,folder+"/",variant,uploaded,ct,byteBudget);
                     Directory.Delete(output,true);
+                    Record(variant,track,folder,false);
                     master.Append($"#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"Subtitle {i+1} ({track.Language})\",LANGUAGE=\"{track.Language}\",DEFAULT=NO,AUTOSELECT=YES,FORCED={(track.Forced?"YES":"NO")}{track.HlsCharacteristics},URI=\"{folder}/index.m3u8\"\n");
                 }
                 foreach (var profile in profiles)
@@ -87,6 +100,7 @@ public sealed class HlsTranscoder(MediaStorageRouter router, IConfiguration conf
                     await EncodeAsync(input,output,null,ct,track.Index);
                     await UploadPlaylistAsync(output,folder+"/",variant,uploaded,ct,byteBudget);
                     Directory.Delete(output,true);
+                    Record(variant,track,folder,i==0);
                     master.Append($"#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"Audio {i+1} ({track.Language})\",LANGUAGE=\"{track.Language}\",DEFAULT={(i==0?"YES":"NO")},AUTOSELECT=YES{track.HlsCharacteristics},URI=\"{folder}/index.m3u8\"\n");
                 }
                 master.Append("#EXT-X-STREAM-INF:BANDWIDTH=160000,CODECS=\"mp4a.40.2\",AUDIO=\"audio\"\na0/index.m3u8\n");

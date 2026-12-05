@@ -208,7 +208,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
             {
                 UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
             };
-            foreach (var arg in new[] { "-v", "error", "-protocol_whitelist", "file,pipe", "-show_entries", "stream=index,codec_type,codec_name,width,height,sample_aspect_ratio:stream_tags=language,rotate:stream_side_data=rotation:stream_disposition=default:format=format_name,duration", "-of", "json", file })
+            foreach (var arg in new[] { "-v", "error", "-protocol_whitelist", "file,pipe", "-show_entries", "stream=index,codec_type,codec_name,width,height,sample_aspect_ratio:stream_tags=language,rotate:stream_side_data=rotation:stream_disposition=default,original,dub,visual_impaired,hearing_impaired,forced:format=format_name,duration", "-of", "json", file })
                 info.ArgumentList.Add(arg);
             using var process = Process.Start(info) ?? throw new InvalidOperationException("ffprobe did not start.");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);

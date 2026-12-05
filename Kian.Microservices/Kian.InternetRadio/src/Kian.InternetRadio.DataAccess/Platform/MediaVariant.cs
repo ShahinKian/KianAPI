@@ -2,6 +2,7 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 
 public sealed class MediaVariant
 {
+    public List<MediaVariantTrack> Tracks { get; set; } = [];
     public bool IsActive { get; set; } = true;
     public DateTimeOffset? RetiredUtc { get; set; }
     public Guid? WatermarkRevision { get; set; }
