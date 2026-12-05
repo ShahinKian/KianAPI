@@ -12,5 +12,7 @@
   <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/Infrastructure/DrmStructuralVerifier.cs" Link="DrmStructuralVerifier.cs" />
   <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.DataAccess/Platform/DrmProtectionPolicy.cs" Link="DrmProtectionPolicy.cs" />
   <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.DataAccess/Platform/DrmPackagingJob.cs" Link="DrmPackagingJob.cs" />
+    <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/Infrastructure/DrmAuthorizationTransport.cs" Link="DrmAuthorizationTransport.cs" />
+    <Compile Include="../../Kian.Microservices/Kian.Authorization/src/Kian.Authorization.Api/DrmServiceCredential.cs" Link="DrmServiceCredential.cs" />
   </ItemGroup>
 </Project>

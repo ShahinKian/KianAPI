@@ -187,6 +187,8 @@ using(var cancelled=new CancellationTokenSource())
 if((await verifier.VerifyAsync(testPackage,digest2,CancellationToken.None)).ArtifactCount!=3)throw new Exception("Slot not released.");
 Console.WriteLine("DRM integrated structural gate fixtures passed.");
 
+await AuthorizationFixtures.RunAsync();
+
 sealed class FixtureProvider(DrmArtifactInventory inventory,Dictionary<string,byte[]> files):IDrmLicenseProvider
 {
     public DrmArtifactInventory Inventory {get;set;}=inventory;

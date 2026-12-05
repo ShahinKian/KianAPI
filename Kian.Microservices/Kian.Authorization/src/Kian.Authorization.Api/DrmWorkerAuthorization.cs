@@ -1,6 +1,4 @@
 #nullable enable
-using System.Security.Cryptography;
-using System.Text;
 using Kian.Authorization.DataAccess.Context;
 using Microsoft.EntityFrameworkCore;
 
@@ -18,12 +16,8 @@ public static class DrmWorkerAuthorization
     {
         http.Response.Headers.CacheControl="no-store";
         var secret=config["InternalServices:DrmVerification:Token"];
-        if(string.IsNullOrWhiteSpace(secret) || Encoding.UTF8.GetByteCount(secret)<32)
-            return Results.StatusCode(503);
-        var header=http.Request.Headers.Authorization.ToString();
-        if(header.Length>1024 || !header.StartsWith("Bearer ",StringComparison.Ordinal) ||
-            !CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(header[7..])),
-                SHA256.HashData(Encoding.UTF8.GetBytes(secret)))) return Results.Unauthorized();
+        if(!DrmServiceCredential.Configured(secret)) return Results.StatusCode(503);
+        if(!DrmServiceCredential.Matches(secret,http.Request.Headers.Authorization.ToString())) return Results.Unauthorized();
         if(actor<=0) return Results.NotFound();
         var now=DateTimeOffset.UtcNow;
         var allowed=await db.Users.AsNoTracking().AnyAsync(u=>u.Id==actor && u.IsActive && !u.IsDeleted &&
