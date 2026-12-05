@@ -13,13 +13,16 @@ public static class OnDemandCatalogEndpoints
     {
         PersonalLibraryEndpoints.Map(group);
         PersonalPlaylistEndpoints.Map(group);
+        OnDemandStructureEndpoints.Map(group);
         group.MapGet("/centers/{center:guid}/on-demand",Browse);
         group.MapGet("/centers/{center:guid}/on-demand/{content:guid}",Detail);
     }
 
     internal static IQueryable<LibraryContent> Available(LibraryDbContext db,Guid tenant,Guid center,DateTimeOffset now) =>
+        Licensed(db,tenant,center,now).Where(x=>x.MediaKind=="Audio" || x.MediaKind=="Video");
+
+    internal static IQueryable<LibraryContent> Licensed(LibraryDbContext db,Guid tenant,Guid center,DateTimeOffset now) =>
         db.Contents.AsNoTracking().Where(x=>x.TenantId==tenant && x.Status=="Published" &&
-            (x.MediaKind=="Audio" || x.MediaKind=="Video") &&
             db.Publications.Any(p=>p.TenantId==tenant && p.CenterId==center && p.ContentId==x.Id &&
                 p.Enabled && p.StartUtc<=now && (p.EndUtc==null || p.EndUtc>now)) &&
             db.Rights.Any(r=>r.TenantId==tenant && r.ContentId==x.Id && r.AllowOnDemand &&
