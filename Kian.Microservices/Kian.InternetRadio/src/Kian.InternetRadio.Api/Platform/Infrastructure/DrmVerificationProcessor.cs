@@ -24,7 +24,7 @@ public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbCon
         }
         using var operation=CancellationTokenSource.CreateLinkedTokenSource(ct);
         using var monitorStop=CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var monitor=MonitorAsync(tenant,id,lease,operation,monitorStop.Token);
+        var monitor=MonitorAsync(tenant,id,lease,job.ActorId,operation,monitorStop.Token);
         var work=operation.Token;
         try
         {
@@ -68,18 +68,14 @@ public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbCon
             await db.SaveChangesAsync(work);
         }
         catch(DbUpdateConcurrencyException) { }
-        catch(OperationCanceledException) when(operation.IsCancellationRequested && !ct.IsCancellationRequested) { }
+        catch(OperationCanceledException) when(operation.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            var reason=await monitor;
+            await RecordFailureAsync(tenant,id,lease,reason,ct);
+        }
         catch(Exception ex) when(!ct.IsCancellationRequested)
         {
-            db.ChangeTracker.Clear();
-            var current=await db.DrmVerificationJobs.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id && x.LeaseId==lease,ct);
-            if(current is null || current.LeaseUntilUtc<=DateTimeOffset.UtcNow) return;
-            bool terminal=ex is InvalidDataException or System.Xml.XmlException or DrmVerificationDeniedException || current.Attempts>=5;
-            current.Status=terminal?"Failed":"Queued"; current.FailureCode=ex is DrmVerificationDeniedException?"AuthorizationRevoked":terminal?"VerificationFailed":"TransientFailure";
-            current.NextAttemptUtc=terminal?null:DateTimeOffset.UtcNow.AddSeconds(30*Math.Pow(2,current.Attempts-1));
-            current.LeaseId=null; current.LeaseUntilUtc=null; current.UpdatedUtc=DateTimeOffset.UtcNow;
-            db.DrmVerificationAudits.Add(DrmVerificationAudit.Create(current,terminal?"Failed":"RetryScheduled",0));
-            try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { }
+            await RecordFailureAsync(tenant,id,lease,ex,ct);
         }
         finally
         {
@@ -87,11 +83,25 @@ public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbCon
             await monitor;
         }
     }
-    private async Task MonitorAsync(Guid tenant,Guid id,Guid lease,CancellationTokenSource operation,CancellationToken stop)
+    private async Task RecordFailureAsync(Guid tenant,Guid id,Guid lease,Exception? ex,CancellationToken ct)
+    {
+        if(ex is null) return;
+        db.ChangeTracker.Clear();
+        var current=await db.DrmVerificationJobs.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id && x.LeaseId==lease,ct);
+        if(current is null || current.LeaseUntilUtc<=DateTimeOffset.UtcNow) return;
+        bool terminal=ex is InvalidDataException or System.Xml.XmlException or DrmVerificationDeniedException || current.Attempts>=5;
+        current.Status=terminal?"Failed":"Queued"; current.FailureCode=ex is DrmVerificationDeniedException?"AuthorizationRevoked":ex is DrmVerificationUnavailableException?"AuthorizationUnavailable":terminal?"VerificationFailed":"TransientFailure";
+        current.NextAttemptUtc=terminal?null:DateTimeOffset.UtcNow.AddSeconds(30*Math.Pow(2,current.Attempts-1));
+        current.LeaseId=null; current.LeaseUntilUtc=null; current.UpdatedUtc=DateTimeOffset.UtcNow;
+        db.DrmVerificationAudits.Add(DrmVerificationAudit.Create(current,terminal?"Failed":"RetryScheduled",0));
+        try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { }
+    }
+    private async Task<Exception?> MonitorAsync(Guid tenant,Guid id,Guid lease,long actor,CancellationTokenSource operation,CancellationToken stop)
     {
         try
         {
             using var timer=new PeriodicTimer(TimeSpan.FromSeconds(3));
+            var nextAuthorization=DateTimeOffset.UtcNow.AddSeconds(15);
             while(await timer.WaitForNextTickAsync(stop))
             {
                 await using var scope=scopes.CreateAsyncScope();
@@ -103,11 +113,21 @@ public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbCon
                         check.DrmPackages.Any(p=>p.TenantId==tenant && p.Id==x.PackageId &&
                             (p.Status=="Pending" || p.Status=="Verified") && p.RowVersion==x.PackageVersion),stop))
                 {
-                    await operation.CancelAsync(); return;
+                    await operation.CancelAsync(); return null;
+                }
+                if(now>=nextAuthorization)
+                {
+                    await scope.ServiceProvider.GetRequiredService<DrmVerificationAuthorization>().EnsureAsync(tenant,actor,stop);
+                    nextAuthorization=DateTimeOffset.UtcNow.AddSeconds(15);
                 }
             }
         }
         catch(OperationCanceledException) when(stop.IsCancellationRequested) { }
-        catch(Exception) { await operation.CancelAsync(); }
+        catch(Exception ex)
+        {
+            await operation.CancelAsync();
+            return ex;
+        }
+        return null;
     }
 }
