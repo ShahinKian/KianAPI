@@ -21,8 +21,8 @@ public static class TenantLocalizationEndpoints
     private static async Task<IResult> Read(Guid tenant,TenantProfileDbContext db,TenantAccess access,ClaimsPrincipal user,
         HttpContext http,CancellationToken ct,string? culture=null)
     {
-        if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
-        if(culture is not null && LocalePolicy.CanonicalCulture(culture) is null) return Results.BadRequest();
+        if(!await Allowed(access,user,tenant,ct)) return LocalizedProblem.Error("not_found",Results.NotFound());
+        if(culture is not null && LocalePolicy.CanonicalCulture(culture) is null) return LocalizedProblem.Error("invalid_request",Results.BadRequest());
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await db.Localizations.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant,ct);
         var profile=row is null?await db.Profiles.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant,ct):null;
@@ -43,24 +43,24 @@ public static class TenantLocalizationEndpoints
     private static async Task<IResult> Save(Guid tenant,SettingsRequest input,TenantProfileDbContext db,TenantAccess access,
         ClaimsPrincipal user,CancellationToken ct)
     {
-        if(!await Allowed(access,user,tenant,ct,true)) return Results.NotFound();
+        if(!await Allowed(access,user,tenant,ct,true)) return LocalizedProblem.Error("not_found",Results.NotFound());
         var fallback=LocalePolicy.CanonicalCulture(input.DefaultCulture);
         if(fallback is null || input.SupportedCultures is null || input.SupportedCultures.Length is <1 or >32 ||
             !LocalePolicy.ValidTimeZone(input.TimeZoneId) || !LocalePolicy.ValidCurrency(input.Currency) ||
             !LocalePolicy.ValidCalendar(input.Calendar) || (input.RowVersion is not null && input.RowVersion.Length!=8))
-            return Results.BadRequest();
+            return LocalizedProblem.Error("invalid_request",Results.BadRequest());
         var cultures=input.SupportedCultures.Select(LocalePolicy.CanonicalCulture).ToArray();
         if(cultures.Any(x=>x is null) || cultures.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=cultures.Length ||
-            !cultures.Contains(fallback,StringComparer.OrdinalIgnoreCase)) return Results.BadRequest();
+            !cultures.Contains(fallback,StringComparer.OrdinalIgnoreCase)) return LocalizedProblem.Error("invalid_request",Results.BadRequest());
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await db.Localizations.SingleOrDefaultAsync(x=>x.TenantId==tenant,ct);
         if(row is null)
         {
-            if(input.RowVersion is not null) return Results.Conflict();
+            if(input.RowVersion is not null) return LocalizedProblem.Error("version_conflict",Results.Conflict());
             row=new TenantLocalization{TenantId=tenant};
             db.Localizations.Add(row);
         }
-        else if(input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
+        else if(input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion)) return LocalizedProblem.Error("version_conflict",Results.Conflict());
         row.DefaultCulture=fallback; row.TimeZoneId=input.TimeZoneId; row.Currency=input.Currency;
         row.Calendar=input.Calendar; row.UpdatedUtc=DateTimeOffset.UtcNow;
         try
@@ -69,7 +69,7 @@ public static class TenantLocalizationEndpoints
             db.Locales.AddRange(cultures.Select(x=>new TenantLocale{TenantId=tenant,Culture=x!}));
             await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         }
-        catch(DbUpdateException) { return Results.Conflict(); }
+        catch(DbUpdateException) { return LocalizedProblem.Error("conflict",Results.Conflict()); }
         return Results.Ok(new {row.RowVersion,row.UpdatedUtc});
     }
 }

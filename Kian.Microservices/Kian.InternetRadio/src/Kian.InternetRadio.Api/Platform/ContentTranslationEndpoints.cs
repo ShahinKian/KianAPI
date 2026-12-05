@@ -29,8 +29,8 @@ public static class ContentTranslationEndpoints
     private static async Task<IResult> ReadContent(Guid tenant,Guid id,LibraryDbContext db,TenantPermissionService permissions,
         ClaimsPrincipal user,HttpContext http,CancellationToken ct)
     {
-        if(!await Allowed(permissions,user,tenant,ct)) return Results.NotFound();
-        if(!await db.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==id,ct)) return Results.NotFound();
+        if(!await Allowed(permissions,user,tenant,ct)) return LocalizedProblem.Error("not_found",Results.NotFound());
+        if(!await db.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==id,ct)) return LocalizedProblem.Error("not_found",Results.NotFound());
         var rows=await db.ContentTranslations.AsNoTracking().Where(x=>x.TenantId==tenant && x.ContentId==id)
             .OrderBy(x=>x.Culture).Take(32).Select(x=>new {x.Culture,x.Title,x.Description,x.SeoTitle,x.SeoDescription,x.UpdatedUtc,x.RowVersion}).ToListAsync(ct);
         http.Response.Headers.CacheControl="private, no-store";
@@ -39,20 +39,20 @@ public static class ContentTranslationEndpoints
     private static async Task<IResult> SaveContent(Guid tenant,Guid id,string culture,ContentRequest input,LibraryDbContext db,
         TenantPermissionService permissions,ClaimsPrincipal user,CancellationToken ct)
     {
-        if(!await Allowed(permissions,user,tenant,ct)) return Results.NotFound();
+        if(!await Allowed(permissions,user,tenant,ct)) return LocalizedProblem.Error("not_found",Results.NotFound());
         var canonical=LocalePolicy.CanonicalCulture(culture);
         if(canonical is null || !Valid(input.Title,300,true) || !Valid(input.Description,4000) || !Valid(input.SeoTitle,300) || !Valid(input.SeoDescription,500) ||
-            (input.RowVersion is not null && input.RowVersion.Length!=8)) return Results.BadRequest();
+            (input.RowVersion is not null && input.RowVersion.Length!=8)) return LocalizedProblem.Error("invalid_request",Results.BadRequest());
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var parent=await db.Contents.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
-        if(parent is null) return Results.NotFound();
-        if(parent.Status!="Draft") return Results.Conflict("Content must be draft.");
+        if(parent is null) return LocalizedProblem.Error("not_found",Results.NotFound());
+        if(parent.Status!="Draft") return LocalizedProblem.Error("content_draft_required",Results.Conflict("Content must be draft."));
         var query=db.ContentTranslations.Where(x=>x.TenantId==tenant && x.ContentId==id);
         var row=await query.SingleOrDefaultAsync(x=>x.Culture==canonical,ct);
-        if(!VersionMatches(row?.RowVersion,input.RowVersion)) return Results.Conflict();
+        if(!VersionMatches(row?.RowVersion,input.RowVersion)) return LocalizedProblem.Error("version_conflict",Results.Conflict());
         if(row is null)
         {
-            if(await query.CountAsync(ct)>=32) return Results.Conflict("Translation limit reached.");
+            if(await query.CountAsync(ct)>=32) return LocalizedProblem.Error("translation_limit",Results.Conflict("Translation limit reached."));
             row=new LibraryContentTranslation{TenantId=tenant,ContentId=id,Culture=canonical};
             db.ContentTranslations.Add(row);
         }
@@ -63,7 +63,7 @@ public static class ContentTranslationEndpoints
         row.UpdatedUtc=DateTimeOffset.UtcNow;
         db.Entry(parent).Property(x=>x.Title).IsModified=true;
         try { await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); }
-        catch(DbUpdateException) { return Results.Conflict(); }
+        catch(DbUpdateException) { return LocalizedProblem.Error("conflict",Results.Conflict()); }
         return Results.Ok(new {row.Culture,row.RowVersion,row.UpdatedUtc});
     }
 
@@ -71,8 +71,8 @@ public static class ContentTranslationEndpoints
     private static async Task<IResult> ReadCategory(Guid tenant,Guid id,LibraryDbContext db,TenantPermissionService permissions,
         ClaimsPrincipal user,HttpContext http,CancellationToken ct)
     {
-        if(!await Allowed(permissions,user,tenant,ct)) return Results.NotFound();
-        if(!await db.Categories.AnyAsync(x=>x.TenantId==tenant && x.Id==id,ct)) return Results.NotFound();
+        if(!await Allowed(permissions,user,tenant,ct)) return LocalizedProblem.Error("not_found",Results.NotFound());
+        if(!await db.Categories.AnyAsync(x=>x.TenantId==tenant && x.Id==id,ct)) return LocalizedProblem.Error("not_found",Results.NotFound());
         var rows=await db.CategoryTranslations.AsNoTracking().Where(x=>x.TenantId==tenant && x.CategoryId==id)
             .OrderBy(x=>x.Culture).Take(32).Select(x=>new {x.Culture,x.Name,x.UpdatedUtc,x.RowVersion}).ToListAsync(ct);
         http.Response.Headers.CacheControl="private, no-store";
@@ -81,18 +81,18 @@ public static class ContentTranslationEndpoints
     private static async Task<IResult> SaveCategory(Guid tenant,Guid id,string culture,CategoryRequest input,LibraryDbContext db,
         TenantPermissionService permissions,ClaimsPrincipal user,CancellationToken ct)
     {
-        if(!await Allowed(permissions,user,tenant,ct)) return Results.NotFound();
+        if(!await Allowed(permissions,user,tenant,ct)) return LocalizedProblem.Error("not_found",Results.NotFound());
         var canonical=LocalePolicy.CanonicalCulture(culture);
         if(canonical is null || !Valid(input.Name,200,true) ||
-            (input.RowVersion is not null && input.RowVersion.Length!=8)) return Results.BadRequest();
+            (input.RowVersion is not null && input.RowVersion.Length!=8)) return LocalizedProblem.Error("invalid_request",Results.BadRequest());
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
-        if(!await db.Categories.AnyAsync(x=>x.TenantId==tenant && x.Id==id,ct)) return Results.NotFound();
+        if(!await db.Categories.AnyAsync(x=>x.TenantId==tenant && x.Id==id,ct)) return LocalizedProblem.Error("not_found",Results.NotFound());
         var query=db.CategoryTranslations.Where(x=>x.TenantId==tenant && x.CategoryId==id);
         var row=await query.SingleOrDefaultAsync(x=>x.Culture==canonical,ct);
-        if(!VersionMatches(row?.RowVersion,input.RowVersion)) return Results.Conflict();
+        if(!VersionMatches(row?.RowVersion,input.RowVersion)) return LocalizedProblem.Error("version_conflict",Results.Conflict());
         if(row is null)
         {
-            if(await query.CountAsync(ct)>=32) return Results.Conflict("Translation limit reached.");
+            if(await query.CountAsync(ct)>=32) return LocalizedProblem.Error("translation_limit",Results.Conflict("Translation limit reached."));
             row=new ContentCategoryTranslation{TenantId=tenant,CategoryId=id,Culture=canonical};
             db.CategoryTranslations.Add(row);
         }
@@ -100,7 +100,7 @@ public static class ContentTranslationEndpoints
         row.UpdatedUtc=DateTimeOffset.UtcNow;
         
         try { await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); }
-        catch(DbUpdateException) { return Results.Conflict(); }
+        catch(DbUpdateException) { return LocalizedProblem.Error("conflict",Results.Conflict()); }
         return Results.Ok(new {row.Culture,row.RowVersion,row.UpdatedUtc});
     }
 
@@ -108,8 +108,8 @@ public static class ContentTranslationEndpoints
     private static async Task<IResult> ReadPerson(Guid tenant,Guid id,LibraryDbContext db,TenantPermissionService permissions,
         ClaimsPrincipal user,HttpContext http,CancellationToken ct)
     {
-        if(!await Allowed(permissions,user,tenant,ct)) return Results.NotFound();
-        if(!await db.People.AnyAsync(x=>x.TenantId==tenant && x.Id==id,ct)) return Results.NotFound();
+        if(!await Allowed(permissions,user,tenant,ct)) return LocalizedProblem.Error("not_found",Results.NotFound());
+        if(!await db.People.AnyAsync(x=>x.TenantId==tenant && x.Id==id,ct)) return LocalizedProblem.Error("not_found",Results.NotFound());
         var rows=await db.PersonTranslations.AsNoTracking().Where(x=>x.TenantId==tenant && x.PersonId==id)
             .OrderBy(x=>x.Culture).Take(32).Select(x=>new {x.Culture,x.Name,x.Biography,x.UpdatedUtc,x.RowVersion}).ToListAsync(ct);
         http.Response.Headers.CacheControl="private, no-store";
@@ -118,18 +118,18 @@ public static class ContentTranslationEndpoints
     private static async Task<IResult> SavePerson(Guid tenant,Guid id,string culture,PersonRequest input,LibraryDbContext db,
         TenantPermissionService permissions,ClaimsPrincipal user,CancellationToken ct)
     {
-        if(!await Allowed(permissions,user,tenant,ct)) return Results.NotFound();
+        if(!await Allowed(permissions,user,tenant,ct)) return LocalizedProblem.Error("not_found",Results.NotFound());
         var canonical=LocalePolicy.CanonicalCulture(culture);
         if(canonical is null || !Valid(input.Name,200,true) || !Valid(input.Biography,2000) ||
-            (input.RowVersion is not null && input.RowVersion.Length!=8)) return Results.BadRequest();
+            (input.RowVersion is not null && input.RowVersion.Length!=8)) return LocalizedProblem.Error("invalid_request",Results.BadRequest());
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
-        if(!await db.People.AnyAsync(x=>x.TenantId==tenant && x.Id==id,ct)) return Results.NotFound();
+        if(!await db.People.AnyAsync(x=>x.TenantId==tenant && x.Id==id,ct)) return LocalizedProblem.Error("not_found",Results.NotFound());
         var query=db.PersonTranslations.Where(x=>x.TenantId==tenant && x.PersonId==id);
         var row=await query.SingleOrDefaultAsync(x=>x.Culture==canonical,ct);
-        if(!VersionMatches(row?.RowVersion,input.RowVersion)) return Results.Conflict();
+        if(!VersionMatches(row?.RowVersion,input.RowVersion)) return LocalizedProblem.Error("version_conflict",Results.Conflict());
         if(row is null)
         {
-            if(await query.CountAsync(ct)>=32) return Results.Conflict("Translation limit reached.");
+            if(await query.CountAsync(ct)>=32) return LocalizedProblem.Error("translation_limit",Results.Conflict("Translation limit reached."));
             row=new ContentPersonTranslation{TenantId=tenant,PersonId=id,Culture=canonical};
             db.PersonTranslations.Add(row);
         }
@@ -138,7 +138,7 @@ public static class ContentTranslationEndpoints
         row.UpdatedUtc=DateTimeOffset.UtcNow;
         
         try { await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); }
-        catch(DbUpdateException) { return Results.Conflict(); }
+        catch(DbUpdateException) { return LocalizedProblem.Error("conflict",Results.Conflict()); }
         return Results.Ok(new {row.Culture,row.RowVersion,row.UpdatedUtc});
     }
 }
