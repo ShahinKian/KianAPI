@@ -4,6 +4,9 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 
 public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options) : DbContext(options)
 {
+    public DbSet<LibraryContentTranslation> ContentTranslations => Set<LibraryContentTranslation>();
+    public DbSet<ContentCategoryTranslation> CategoryTranslations => Set<ContentCategoryTranslation>();
+    public DbSet<ContentPersonTranslation> PersonTranslations => Set<ContentPersonTranslation>();
     public DbSet<DrmProtectionPolicy> DrmProtectionPolicies => Set<DrmProtectionPolicy>();
     public DbSet<DrmPackagingAudit> DrmPackagingAudits => Set<DrmPackagingAudit>();
     public DbSet<DrmPackagingJob> DrmPackagingJobs => Set<DrmPackagingJob>();
@@ -36,6 +39,38 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
     protected override void OnModelCreating(ModelBuilder model)
     {
         ContentMetadataConfiguration.Configure(model);
+        model.Entity<LibraryContentTranslation>(e=>
+        {
+            e.ToTable("LibraryContentTranslation"); e.HasKey(x=>new {x.TenantId,x.ContentId,x.Culture});
+            e.Property(x=>x.Culture).HasMaxLength(64).IsUnicode(false);
+            e.Property(x=>x.Title).HasMaxLength(300);
+            e.Property(x=>x.Description).HasMaxLength(4000);
+            e.Property(x=>x.SeoTitle).HasMaxLength(300);
+            e.Property(x=>x.SeoDescription).HasMaxLength(500);
+            e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasOne<LibraryContent>().WithMany().HasForeignKey(x=>new {x.TenantId,x.ContentId})
+                .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
+        });
+        model.Entity<ContentCategoryTranslation>(e=>
+        {
+            e.ToTable("ContentCategoryTranslation"); e.HasKey(x=>new {x.TenantId,x.CategoryId,x.Culture});
+            e.Property(x=>x.Culture).HasMaxLength(64).IsUnicode(false);
+            e.Property(x=>x.Name).HasMaxLength(200);
+            e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasOne<ContentCategory>().WithMany().HasForeignKey(x=>new {x.TenantId,x.CategoryId})
+                .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
+        });
+        model.Entity<ContentPersonTranslation>(e=>
+        {
+            e.ToTable("ContentPersonTranslation"); e.HasKey(x=>new {x.TenantId,x.PersonId,x.Culture});
+            e.Property(x=>x.Culture).HasMaxLength(64).IsUnicode(false);
+            e.Property(x=>x.Name).HasMaxLength(200);
+            e.Property(x=>x.Biography).HasMaxLength(2000);
+            e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasOne<ContentPerson>().WithMany().HasForeignKey(x=>new {x.TenantId,x.PersonId})
+                .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
+        });
+
         model.Entity<DiscoverySelection>(e=>
         {
             e.ToTable("DiscoverySelection");

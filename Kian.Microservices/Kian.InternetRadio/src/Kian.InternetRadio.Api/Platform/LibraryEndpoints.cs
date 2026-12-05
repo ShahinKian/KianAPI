@@ -11,6 +11,7 @@ public static class LibraryEndpoints
     {
         var g = app.MapGroup("/api/v1/tenants/{tenant:guid}/library").RequireAuthorization().RequireRateLimiting("tenant-api");
         ContentMetadataEndpoints.Map(g);
+        ContentTranslationEndpoints.Map(g);
         ContentWorkflowEndpoints.Map(g);
         ContentStructureEndpoints.Map(g);
         ContentRightsEndpoints.Map(g);
