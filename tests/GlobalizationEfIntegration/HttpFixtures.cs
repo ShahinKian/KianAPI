@@ -852,6 +852,12 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 app.Configuration["LiveStreaming:Hls:Enabled"]="false";
                 Check(LiveHlsEndpoints.Rewrite("#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:2,\nseg1.mp4\n") is not null,"relative manifest accepted");
                 Check(LiveHlsEndpoints.Rewrite("#EXTM3U\nhttps://evil.invalid/seg.ts\n") is null,"external manifest URI rejected");
+                var lowLatencyManifest="#EXTM3U\n#EXT-X-PART-INF:PART-TARGET=0.2\n#EXT-X-PART:DURATION=0.2,URI=\"part1.mp4\"\n#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"part2.mp4\"\n";
+                Check(LiveHlsEndpoints.Rewrite(lowLatencyManifest) is null,"LL-HLS disabled by default");
+                Check(LiveHlsEndpoints.Rewrite(lowLatencyManifest,true) is not null,"relative LL-HLS parts accepted by pilot parser");
+                Check(LiveHlsEndpoints.Rewrite(lowLatencyManifest.Replace("part1.mp4","https://evil.invalid/part.mp4"),true) is null,"external LL-HLS part rejected");
+                Check(LiveHlsEndpoints.Rewrite("#EXTM3U\n#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES\n",true) is null,"unsupported blocking reload rejected");
+                Check(LiveHlsEndpoints.Rewrite("#EXTM3U\n#EXT-X-PART:DURATION=0.2,URI=\"part.mp4\",BYTERANGE=\"10@0\"\n",true) is null,"LL-HLS byte range rejected");
                 Check(LiveHlsEndpoints.Rewrite("#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.ts\"\n") is null,"unsupported encryption rejected");
                 var authorizationPath=audiencePath+$"/sessions/{audienceId:D}/authorization";
                 using(var audienceResponse=await Send(HttpMethod.Get,authorizationPath,2))

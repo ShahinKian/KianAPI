@@ -19,7 +19,7 @@ internal static partial class LiveHlsEndpoints
         group.MapGet("/channels/{channel:guid}/audience/sessions/{session:guid}/hls/{resource}",Read);
     }
     // Standard HLS only: reject arbitrary origins, paths, query strings, encryption keys and LL-HLS tags.
-    internal static string? Rewrite(string manifest)
+    internal static string? Rewrite(string manifest,bool lowLatency=false)
     {
         if(manifest.Length>262144 || manifest.Contains('\0'))return null;
         var lines=manifest.Replace("\r\n","\n").Split('\n');
@@ -33,11 +33,17 @@ internal static partial class LiveHlsEndpoints
             {
                 var colon=line.IndexOf(':');
                 var tag=colon<0?line:line[..colon];
-                if(tag is not ("#EXTM3U" or "#EXT-X-VERSION" or "#EXT-X-TARGETDURATION" or "#EXT-X-MEDIA-SEQUENCE" or
+                var llTag=tag is "#EXT-X-PART" or "#EXT-X-PART-INF" or "#EXT-X-PRELOAD-HINT" or "#EXT-X-SERVER-CONTROL";
+                if(llTag && !lowLatency)return null;
+                if(!llTag && tag is not ("#EXTM3U" or "#EXT-X-VERSION" or "#EXT-X-TARGETDURATION" or "#EXT-X-MEDIA-SEQUENCE" or
                     "#EXT-X-DISCONTINUITY-SEQUENCE" or "#EXT-X-DISCONTINUITY" or "#EXT-X-INDEPENDENT-SEGMENTS" or
                     "#EXT-X-ENDLIST" or "#EXT-X-PLAYLIST-TYPE" or "#EXTINF" or "#EXT-X-PROGRAM-DATE-TIME" or
                     "#EXT-X-MAP" or "#EXT-X-MEDIA" or "#EXT-X-STREAM-INF" or "#EXT-X-GAP"))return null;
-                if(tag is "#EXT-X-MAP" or "#EXT-X-MEDIA")
+                // Blocking reload and delta updates require a separate bounded transport implementation.
+                if(tag=="#EXT-X-SERVER-CONTROL" && (line.Contains("CAN-BLOCK-RELOAD=YES",StringComparison.Ordinal) ||
+                    line.Contains("CAN-SKIP-",StringComparison.Ordinal)))return null;
+                if(llTag && (line.Contains("BYTERANGE",StringComparison.OrdinalIgnoreCase) || line.Contains("URI=",StringComparison.OrdinalIgnoreCase) && tag is not ("#EXT-X-PART" or "#EXT-X-PRELOAD-HINT")))return null;
+                if(tag is "#EXT-X-MAP" or "#EXT-X-MEDIA" or "#EXT-X-PART" or "#EXT-X-PRELOAD-HINT")
                 {
                     var match=UriAttribute().Match(line);
                     if(!match.Success || (match.Index>0 && line[match.Index-1] is not (':' or ',')) ||
