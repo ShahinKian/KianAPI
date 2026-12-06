@@ -8,8 +8,32 @@ public sealed class LearningDbContext(DbContextOptions<LearningDbContext> option
     public DbSet<LearningLesson> Lessons=>Set<LearningLesson>();
     public DbSet<LearningEnrollment> Enrollments=>Set<LearningEnrollment>();
     public DbSet<LearningProgress> Progress=>Set<LearningProgress>();
+    public DbSet<LearningInstructor> Instructors=>Set<LearningInstructor>();
+    public DbSet<LearningPrerequisite> Prerequisites=>Set<LearningPrerequisite>();
+    public DbSet<LearningModuleTranslation> ModuleTranslations=>Set<LearningModuleTranslation>();
+    public DbSet<LearningLessonTranslation> LessonTranslations=>Set<LearningLessonTranslation>();
     protected override void OnModelCreating(ModelBuilder b)
     {
+        b.Entity<LearningInstructor>(e=>{
+            e.ToTable("LearningInstructor");e.HasKey(x=>new{x.TenantId,x.CourseId,x.UserId});
+            e.Property(x=>x.Role).HasMaxLength(20);e.Property(x=>x.DisplayName).HasMaxLength(200);
+            e.HasOne<LearningCourse>().WithMany().HasForeignKey(x=>new{x.TenantId,Id=x.CourseId}).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<LearningPrerequisite>(e=>{
+            e.ToTable("LearningPrerequisite");e.HasKey(x=>new{x.TenantId,x.CourseId,x.RequiredCourseId});
+            e.HasOne<LearningCourse>().WithMany().HasForeignKey(x=>new{x.TenantId,Id=x.CourseId}).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<LearningCourse>().WithMany().HasForeignKey(x=>new{x.TenantId,Id=x.RequiredCourseId}).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<LearningModuleTranslation>(e=>{
+            e.ToTable("LearningModuleTranslation");e.HasKey(x=>new{x.TenantId,x.CourseId,x.ModuleId,x.Culture});
+            e.Property(x=>x.Culture).HasMaxLength(32);e.Property(x=>x.Title).HasMaxLength(300);e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasOne<LearningModule>().WithMany().HasForeignKey(x=>new{x.TenantId,x.CourseId,Id=x.ModuleId}).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<LearningLessonTranslation>(e=>{
+            e.ToTable("LearningLessonTranslation");e.HasKey(x=>new{x.TenantId,x.CourseId,x.LessonId,x.Culture});
+            e.Property(x=>x.Culture).HasMaxLength(32);e.Property(x=>x.Title).HasMaxLength(300);e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasOne<LearningLesson>().WithMany().HasForeignKey(x=>new{x.TenantId,x.CourseId,Id=x.LessonId}).OnDelete(DeleteBehavior.Restrict);
+        });
         b.Entity<LearningCourse>(e=>{
             e.ToTable("LearningCourse");e.HasKey(x=>new{x.TenantId,x.Id});
             e.Property(x=>x.Title).HasMaxLength(300);e.Property(x=>x.Description).HasMaxLength(4000);

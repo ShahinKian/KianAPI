@@ -18,6 +18,7 @@ internal static class LearningEndpoints
         g.MapPost("/courses/{course:guid}/modules/{module:guid}/lessons",Lesson);
         g.MapPut("/courses/{course:guid}/status",Status);
         LearningEnrollmentEndpoints.Map(g);
+        LearningCourseManagement.Map(g);
     }
     internal static bool ValidTitle(string? title)=>!string.IsNullOrWhiteSpace(title)&&title.Length<=300;
     internal static async Task<LearningCourse?> Allowed(LearningDbContext db,TenantAccess access,ClaimsPrincipal user,Guid tenant,Guid course,bool owner,CancellationToken ct)
@@ -57,10 +58,12 @@ internal static class LearningEndpoints
         var enrolled=await db.Enrollments.AnyAsync(x=>x.TenantId==tenant && x.CourseId==course && x.UserId==actor && x.RevokedUtc==null && x.StartsUtc<=now && x.EndsUtc>now,ct);
         var culture=System.Globalization.CultureInfo.CurrentUICulture.Name;
         var translated=await db.Translations.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.CourseId==course && x.Culture==culture,ct);
-        var modules=await db.Modules.AsNoTracking().Where(x=>x.TenantId==tenant && x.CourseId==course).OrderBy(x=>x.Position).Take(100).ToListAsync(ct);
+        var modules=await db.Modules.AsNoTracking().Where(x=>x.TenantId==tenant && x.CourseId==course).OrderBy(x=>x.Position).Take(100).Select(x=>new{x.Id,x.Position,Title=db.ModuleTranslations.Where(t=>t.TenantId==tenant && t.CourseId==course && t.ModuleId==x.Id && t.Culture==culture).Select(t=>t.Title).FirstOrDefault()??x.Title}).ToListAsync(ct);
         var lessons=await db.Lessons.AsNoTracking().Where(x=>x.TenantId==tenant && x.CourseId==course).OrderBy(x=>x.ModuleId).ThenBy(x=>x.Position).Take(1000)
-            .Select(x=>new{x.Id,x.ModuleId,x.Title,x.Kind,x.Position,contentId=owner||enrolled?x.ContentId:null}).ToListAsync(ct);
-        return Results.Ok(new{row.Id,title=translated?.Title??row.Title,description=translated?.Description??row.Description,row.Status,row.RowVersion,enrolled,modules,lessons});
+            .Select(x=>new{x.Id,x.ModuleId,Title=db.LessonTranslations.Where(t=>t.TenantId==tenant && t.CourseId==course && t.LessonId==x.Id && t.Culture==culture).Select(t=>t.Title).FirstOrDefault()??x.Title,x.Kind,x.Position,contentId=owner||enrolled?x.ContentId:null}).ToListAsync(ct);
+        var instructors=await db.Instructors.AsNoTracking().Where(x=>x.TenantId==tenant && x.CourseId==course).OrderBy(x=>x.DisplayName).ThenBy(x=>x.UserId).Take(50).Select(x=>new{x.DisplayName,x.Role}).ToListAsync(ct);
+        var prerequisites=await db.Prerequisites.AsNoTracking().Where(x=>x.TenantId==tenant && x.CourseId==course).Select(x=>x.RequiredCourseId).Take(20).ToListAsync(ct);
+        return Results.Ok(new{row.Id,title=translated?.Title??row.Title,description=translated?.Description??row.Description,row.Status,row.RowVersion,enrolled,modules,lessons,instructors,prerequisites,prerequisitesVerified=false});
     }
     public sealed record TranslationInput(string Title,string Description,byte[]? RowVersion);
     private static async Task<IResult> Translate(Guid tenant,Guid course,string culture,TranslationInput input,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,CancellationToken ct)

@@ -59,3 +59,36 @@ public sealed class LearningProgress
     public int Percent {get;set;}
     public DateTimeOffset UpdatedUtc {get;set;}
 }
+
+public sealed class LearningInstructor
+{
+    public Guid TenantId {get;set;}
+    public Guid CourseId {get;set;}
+    public long UserId {get;set;}
+    public string Role {get;set;}="Instructor";
+    public string DisplayName {get;set;}="";
+}
+public sealed class LearningPrerequisite
+{
+    public Guid TenantId {get;set;}
+    public Guid CourseId {get;set;}
+    public Guid RequiredCourseId {get;set;}
+}
+public sealed class LearningModuleTranslation
+{
+    public Guid TenantId {get;set;}
+    public Guid CourseId {get;set;}
+    public Guid ModuleId {get;set;}
+    public string Culture {get;set;}="";
+    public string Title {get;set;}="";
+    public byte[] RowVersion {get;set;}=[];
+}
+public sealed class LearningLessonTranslation
+{
+    public Guid TenantId {get;set;}
+    public Guid CourseId {get;set;}
+    public Guid LessonId {get;set;}
+    public string Culture {get;set;}="";
+    public string Title {get;set;}="";
+    public byte[] RowVersion {get;set;}=[];
+}

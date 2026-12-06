@@ -984,6 +984,16 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     Check(response.StatusCode==HttpStatusCode.OK,"offline lesson");
                     using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));lessonId=json.RootElement.GetProperty("id").GetGuid();
                 }
+                using(var response=await Send(HttpMethod.Put,coursePath+$"/modules/{moduleId:D}/translations/fa",1,new{title="فصل",rowVersion=(byte[]?)null}))
+                    Check(response.StatusCode==HttpStatusCode.OK,"module translation");
+                using(var response=await Send(HttpMethod.Put,coursePath+$"/lessons/{lessonId:D}/translations/fa",1,new{title="درس",rowVersion=(byte[]?)null}))
+                    Check(response.StatusCode==HttpStatusCode.OK,"lesson translation");
+                using(var response=await Send(HttpMethod.Put,coursePath+"/instructors/3",1,new{role="Instructor",displayName="Foreign"}))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"foreign instructor denied");
+                using(var response=await Send(HttpMethod.Put,coursePath+"/instructors/2",1,new{role="Instructor",displayName="Fixture instructor"}))
+                    Check(response.StatusCode==HttpStatusCode.OK,"course instructor assigned");
+                using(var response=await Send(HttpMethod.Put,coursePath+$"/prerequisites/{courseId:D}",1))
+                    Check(response.StatusCode==HttpStatusCode.BadRequest,"self prerequisite denied");
                 using(var response=await Send(HttpMethod.Put,coursePath+"/status",1,new{status="Published",rowVersion=courseVersion}))
                     Check(response.StatusCode==HttpStatusCode.OK,"publish course");
                 var progressPath=coursePath+$"/lessons/{lessonId:D}/progress";

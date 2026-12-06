@@ -22,6 +22,8 @@ internal static class LearningEnrollmentEndpoints
         if(!await radio.CompanyUsers.AnyAsync(x=>x.UserId==actor && x.Company.PublicId==tenant && x.Company.IsActive && !x.Company.IsDeleted,ct))return Results.NotFound();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         if(!await db.Courses.AnyAsync(x=>x.TenantId==tenant && x.Id==course && x.Status=="Published",ct))return Results.NotFound();
+        // Self-reported progress is not trusted proof of prerequisite completion. Fail closed pending assessment integration.
+        if(await db.Prerequisites.AnyAsync(x=>x.TenantId==tenant && x.CourseId==course,ct))return Results.Conflict("Verified prerequisite completion is not available yet.");
         var row=await db.Enrollments.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.CourseId==course && x.UserId==actor,ct);
         if(row is null)
         {
