@@ -176,7 +176,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Validate isolated classroom integration compose
-        run: bash tests/MediaIntegration/classroom-config.sh
+        run: |
+          bash -n tests/MediaIntegration/classroom-runtime.sh
+          bash -n tests/MediaIntegration/classroom-s3-smoke.sh
+          bash tests/MediaIntegration/classroom-config.sh
   validation:
     if: always()
     needs: [build, changes, drm-fixtures, drm-sql, media-fixtures, classroom-config]

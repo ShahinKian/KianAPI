@@ -66,3 +66,6 @@ Manual capture import revalidates owner, media upload permission, published cour
 
 ## 10-B4a isolated classroom integration deployment
 Adds opt-in Compose overlay for Egress and disposable S3-compatible storage, Redis health dependency, example config, operator acceptance runbook and required CI configuration isolation checks. No real images pulled or runtime Egress/S3 tests performed by this package; local output mapping, TLS, ICE/TURN and actual provider compatibility must be validated before enabling capture. See docs/CLASSROOM-INTEGRATION-RUNBOOK.md. No migration. CI pending.
+
+## 10-B4b runtime transport and S3 smoke tooling
+Adds bounded loopback readiness probes and an operator-run synthetic multipart reconnect/readback/delete smoke test limited to a dedicated nonversioned test bucket. CI checks script syntax and Compose isolation. No real runtime execution verified, no Egress registration or recording acceptance, no production monitoring service. See integration runbook. No migration. CI pending.
