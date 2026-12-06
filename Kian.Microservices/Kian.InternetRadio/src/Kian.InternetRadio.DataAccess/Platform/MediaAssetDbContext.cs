@@ -14,6 +14,7 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
     public DbSet<MediaVariantReplica> VariantReplicas => Set<MediaVariantReplica>();
     public DbSet<MediaReplica> Replicas => Set<MediaReplica>();
     public DbSet<MediaRetentionPolicy> RetentionPolicies => Set<MediaRetentionPolicy>();
+    public DbSet<TenantStorageRegion> StorageRegions => Set<TenantStorageRegion>();
     public DbSet<TenantStoragePlacement> StoragePlacements => Set<TenantStoragePlacement>();
     public DbSet<MediaStorageLocation> StorageLocations => Set<MediaStorageLocation>();
     public DbSet<MediaWatermarkPolicy> WatermarkPolicies => Set<MediaWatermarkPolicy>();
@@ -168,9 +169,16 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
             e.Property(x=>x.RowVersion).IsRowVersion();
             e.HasOne<MediaStorageLocation>().WithMany().HasForeignKey(x=>x.LocationCode).OnDelete(DeleteBehavior.Restrict);
         });
+        model.Entity<TenantStorageRegion>(e=>
+        {
+            e.ToTable("TenantStorageRegion"); e.HasKey(x=>x.TenantId);
+            e.Property(x=>x.Country).HasMaxLength(2).IsUnicode(false);
+            e.Property(x=>x.RowVersion).IsRowVersion();
+        });
         model.Entity<MediaStorageLocation>(e =>
         {
             e.ToTable("MediaStorageLocation"); e.HasKey(x=>x.Code);
+            e.Property(x=>x.Country).HasMaxLength(2).IsUnicode(false);
             e.Property(x=>x.Code).HasMaxLength(40);
             e.Property(x=>x.Name).HasMaxLength(100);
             e.Property(x=>x.RowVersion).IsRowVersion();

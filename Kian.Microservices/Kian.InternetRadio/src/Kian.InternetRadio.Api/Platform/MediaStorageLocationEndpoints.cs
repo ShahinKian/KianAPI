@@ -11,15 +11,16 @@ public static class MediaStorageLocationEndpoints
     public static void Map(WebApplication app)
     {
         var g=app.MapGroup("/api/v1/media-storage").RequireAuthorization("PlatformAdmin").RequireRateLimiting("tenant-api");
+        StorageRegionEndpoints.Map(g);
         g.MapGet("/locations",List);
         g.MapGet("/health",(MediaStorageRouter router,StorageHealthRegistry health)=>Results.Ok(router.Codes.Select(health.Get).ToArray()));
         g.MapPut("/locations/{code}",SaveLocation);
         g.MapPut("/tenants/{tenant:guid}/placement",Place);
     }
-    public sealed record LocationRequest(string Name,bool Enabled,long CapacityBytes,byte[]? RowVersion,bool IsArchive=false);
+    public sealed record LocationRequest(string Name,bool Enabled,long CapacityBytes,byte[]? RowVersion,bool IsArchive=false,string? Country=null);
     private static async Task<IResult> SaveLocation(string code,LocationRequest input,MediaAssetDbContext db,MediaStorageRouter router,CancellationToken ct)
     {
-        if(!router.Contains(code) || string.IsNullOrWhiteSpace(input.Name) || input.Name.Length>100 || input.CapacityBytes<0)
+        if(!router.Contains(code) || string.IsNullOrWhiteSpace(input.Name) || input.Name.Length>100 || input.CapacityBytes<0 || (input.Country is not null && !RegionalPriceEndpoints.ValidCountry(input.Country)))
             return Results.BadRequest();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await db.StorageLocations.SingleOrDefaultAsync(x=>x.Code==code,ct);
@@ -35,6 +36,15 @@ public static class MediaStorageLocationEndpoints
             await db.VariantRelocations.AnyAsync(x=>x.Status!="Released" && (x.SourceCode==code || x.DestinationCode==code),ct) ||
             await db.Relocations.AnyAsync(x=>x.Status!="Released" && (x.SourceCode==code || x.DestinationCode==code),ct)))
             return Results.Conflict("Cannot change storage class while media or moves exist.");
+        if(row.Country!=input.Country && (await db.Assets.AnyAsync(x=>x.StorageLocationCode==code,ct) ||
+            await db.Variants.AnyAsync(x=>x.StorageLocationCode==code,ct) ||
+            await db.Replicas.AnyAsync(x=>x.SourceCode==code || x.DestinationCode==code,ct) ||
+            await db.VariantReplicas.AnyAsync(x=>x.SourceCode==code || x.DestinationCode==code,ct) ||
+            await db.StoragePlacements.AnyAsync(x=>x.LocationCode==code,ct) ||
+            await db.Relocations.AnyAsync(x=>x.SourceCode==code || x.DestinationCode==code,ct) ||
+            await db.VariantRelocations.AnyAsync(x=>x.SourceCode==code || x.DestinationCode==code,ct)))
+            return Results.Conflict("Cannot relabel occupied storage.");
+        row.Country=input.Country;
         row.IsArchive=input.IsArchive;
         row.Name=input.Name.Trim(); row.Enabled=input.Enabled; row.CapacityBytes=input.CapacityBytes;
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
@@ -48,6 +58,7 @@ public static class MediaStorageLocationEndpoints
         if(string.IsNullOrWhiteSpace(input.LocationCode) || !router.Contains(input.LocationCode)) return Results.BadRequest();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         if(!await db.StorageLocations.AnyAsync(x=>x.Code==input.LocationCode && x.Enabled && !x.IsArchive,ct)) return Results.Conflict();
+        if(!await StorageRegionPolicy.AllowsAsync(db,tenant,input.LocationCode,ct)) return Results.Conflict("Storage country not permitted.");
         var row=await db.StoragePlacements.SingleOrDefaultAsync(x=>x.TenantId==tenant,ct);
         if(row is null ? input.RowVersion is not null : input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion))
             return Results.Conflict();
@@ -74,7 +85,7 @@ public static class MediaStorageLocationEndpoints
         var variantMoves=await db.VariantRelocations.Where(x=>x.Status!="Released")
             .GroupBy(x=>x.Status=="Promoted"?x.SourceCode:x.DestinationCode)
             .Select(g=>new { Code=g.Key,Bytes=g.Sum(x=>x.SizeBytes) }).ToListAsync(ct);
-        return Results.Ok(locations.Select(x=>new { x.Code,x.Name,x.Enabled,x.IsArchive,x.CapacityBytes,
+        return Results.Ok(locations.Select(x=>new { x.Code,x.Name,x.Enabled,x.IsArchive,x.Country,x.CapacityBytes,x.RowVersion,
             originalBytes=original.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0,
             reservedBytes=original.FirstOrDefault(a=>a.Code==x.Code)?.Reserved??0,
             replicaBytes=copies.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0,

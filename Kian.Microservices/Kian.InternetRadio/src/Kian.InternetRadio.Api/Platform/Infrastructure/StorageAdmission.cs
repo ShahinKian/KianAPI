@@ -32,7 +32,7 @@ public static class StorageAdmission
         if(code is not null || !automatic)
         {
             code??="primary";
-            return router.Contains(code) && await db.StorageLocations.AnyAsync(x=>x.Code==code && !x.IsArchive,ct) && await FitsAsync(db,code,bytes,ct)?code:null;
+            return router.Contains(code) && await StorageRegionPolicy.AllowsAsync(db,tenant,code,ct) && await db.StorageLocations.AnyAsync(x=>x.Code==code && !x.IsArchive,ct) && await FitsAsync(db,code,bytes,ct)?code:null;
         }
         // Only explicitly bounded, enabled destinations participate in automatic placement.
         var candidates=await db.StorageLocations.AsNoTracking().Where(x=>x.Enabled && !x.IsArchive && x.CapacityBytes>0).ToListAsync(ct);
@@ -57,7 +57,7 @@ public static class StorageAdmission
                 -(reservations.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0)-(variants.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0)-(copies.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0)-(variantCopies.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0)-(moves.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0)-(variantMoves.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0)
         }).Where(x=>x.Free>=bytes).OrderByDescending(x=>x.Free).ThenBy(x=>x.Code,StringComparer.Ordinal);
         foreach(var candidate in ranked)
-            if(await FitsAsync(db,candidate.Code,bytes,ct)) return candidate.Code;
+            if(await StorageRegionPolicy.AllowsAsync(db,tenant,candidate.Code,ct) && await FitsAsync(db,candidate.Code,bytes,ct)) return candidate.Code;
         return null;
     }
 }

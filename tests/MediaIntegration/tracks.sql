@@ -28,3 +28,14 @@ END CATCH;
 DELETE dbo.MediaVariant WHERE Id=@variant AND TenantId=@tenant;
 IF EXISTS(SELECT 1 FROM dbo.MediaVariantTrack WHERE TenantId=@tenant AND VariantId=@variant) THROW 51003,'Track cascade failed',1;
 PRINT 'Media caption and rendition SQL fixtures passed';
+
+DECLARE @regionTenant uniqueidentifier=NEWID();
+INSERT dbo.TenantStorageRegion(TenantId,Country,UpdatedUtc,ActorId) VALUES(@regionTenant,'DE',SYSDATETIMEOFFSET(),1);
+BEGIN TRY
+ UPDATE dbo.TenantStorageRegion SET Country='de' WHERE TenantId=@regionTenant;
+ THROW 51020,'Invalid country accepted',1;
+END TRY
+BEGIN CATCH
+ IF ERROR_NUMBER()<>547 THROW;
+END CATCH;
+PRINT 'Storage region constraints passed';

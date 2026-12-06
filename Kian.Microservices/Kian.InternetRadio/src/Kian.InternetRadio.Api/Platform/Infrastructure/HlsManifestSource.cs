@@ -25,6 +25,7 @@ public static class HlsManifestSource
         foreach(var candidate in candidates)
         {
             if(!router.Contains(candidate.Code) || (configuration.GetValue<bool>("Storage:CircuitBreakerEnabled") && !health.CanAttempt(candidate.Code))) continue;
+            if(!await StorageRegionPolicy.AllowsAsync(db,variant.TenantId,candidate.Code,ct))continue;
             var target=router.Resolve(candidate.Code);
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(5));
