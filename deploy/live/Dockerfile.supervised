@@ -1,0 +1,8 @@
+FROM bluenviron/mediamtx:1.22.1 AS engine
+FROM python:3.13-alpine
+COPY --from=engine /mediamtx /mediamtx
+COPY mediamtx-supervised.yml /mediamtx.yml
+COPY publisher-watchdog.py gateway-supervisor.py /opt/kian/
+RUN addgroup -S media && adduser -S -G media media
+USER media
+ENTRYPOINT ["python3", "/opt/kian/gateway-supervisor.py"]

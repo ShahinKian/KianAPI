@@ -3,14 +3,16 @@ on:
   workflow_dispatch:
   push:
     branches: [feature/multitenant-aod-vod, main]
-    paths: ['deploy/live/**', 'tests/MediaIntegration/live-smoke.sh', '.github/workflows/live-media.yml']
+    paths: ['deploy/live/**', 'tests/MediaIntegration/live-smoke.sh', 'tests/MediaIntegration/live-supervised.sh', '.github/workflows/live-media.yml']
 permissions:
   contents: read
 jobs:
   mediamtx:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: bash tests/MediaIntegration/live-smoke.sh
+
+      - run: bash tests/MediaIntegration/live-supervised.sh

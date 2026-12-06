@@ -17,7 +17,7 @@ CHECK = os.environ["KIAN_MTX_CHECK_URL"]
 def request(url, method="GET", data=None):
     req = urllib.request.Request(url, data=data, method=method,
         headers={"Content-Type": "application/json"})
-    with OPENER.open(req, timeout=3) as response:
+    with OPENER.open(req, timeout=2) as response:
         return response.status, response.read(1024 * 1024 + 1)
 
 def authorized(path, connection):
@@ -35,7 +35,13 @@ def sweep():
     page = json.loads(raw)
     if page.get("pageCount", 0) > 1:
         raise RuntimeError("control inventory exceeds pilot capacity")
-    for item in page["items"]:
+    items = page["items"] or []
+    if len(items) > 16:
+        raise RuntimeError("pilot capacity exceeded")
+    deadline = time.monotonic() + 8
+    for item in items:
+        if time.monotonic() >= deadline:
+            raise RuntimeError("watchdog sweep deadline exceeded")
         source = item.get("source")
         if not source:
             continue

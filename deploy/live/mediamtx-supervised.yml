@@ -1,0 +1,21 @@
+logLevel: warn
+authMethod: http
+authHTTPExclude:
+  - action: api
+    path:
+api: true
+apiAddress: 127.0.0.1:9997
+metrics: false
+pprof: false
+playback: false
+rtsp: false
+rtmp: true
+srt: true
+hls: false
+webrtc: false
+moq: false
+pathDefaults:
+  source: publisher
+  overridePublisher: false
+paths:
+  "~^live/[0-9a-f]{32}/[0-9a-f]{32}/[0-9a-f]{32}$":
