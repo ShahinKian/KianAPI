@@ -38,6 +38,7 @@ public static class HlsColdRestoreEndpoints
         if(copy is null) return Results.NotFound();
         if(copy.ObjectCount is <1 or >10000 || copy.SizeBytes<=0 || !router.Contains(copy.DestinationCode) ||
             !config.GetValue<bool>($"Storage:Locations:{copy.DestinationCode}:ColdRestoreEnabled") ||
+            !await StorageRegionPolicy.AllowsAsync(db,tenant,copy.DestinationCode,ct) ||
             !await db.StorageLocations.AnyAsync(x=>x.Code==copy.DestinationCode && x.IsArchive && x.Enabled,ct) ||
             !await db.Variants.AnyAsync(x=>x.TenantId==tenant && x.Id==copy.VariantId && x.AssetId==copy.AssetId && x.SizeBytes==copy.SizeBytes,ct) ||
             await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==tenant && x.Kind=="HLS" && x.ReplicaId==replica && x.Status=="Held",ct))

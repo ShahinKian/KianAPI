@@ -68,7 +68,9 @@ public static class MediaRelocationEndpoints
         else if(input.Purpose=="Restore" ? !source.IsArchive || destination.IsArchive : source.IsArchive || destination.IsArchive)
             return Results.Conflict("Invalid storage class transition.");
         if(!await quota.CanReserveAsync(db,tenant,row.SizeBytes,limit,ct) ||
+            !await StorageRegionPolicy.AllowsAsync(db,tenant,input.DestinationCode,ct) ||
             !await StorageAdmission.FitsAsync(db,input.DestinationCode,row.SizeBytes,ct)) return Results.Conflict("Insufficient capacity.");
+        if(!await StorageRegionPolicy.AllowsAsync(db,tenant,row.StorageLocationCode,ct))return Results.Conflict("Storage country not permitted.");
         var move=new MediaRelocation { TenantId=tenant,AssetId=asset,SourceCode=row.StorageLocationCode,
             DestinationCode=input.DestinationCode,Sha256=row.Sha256!,SizeBytes=row.SizeBytes,
             CreatedBy=actor,CreatedUtc=DateTimeOffset.UtcNow,AutoCopy=input.AutoCopy,Purpose=input.Purpose };
@@ -100,6 +102,7 @@ public static class MediaRelocationEndpoints
             await library.PlaybackSessions.AnyAsync(x=>x.TenantId==tenant && x.AssetId==row.Id && x.EndedUtc==null && x.ExpiresUtc>DateTimeOffset.UtcNow,ct))
             return Results.Conflict("Recovery requires an archived asset, verified active replica and no active jobs or sessions.");
         if(!await quota.CanReserveAsync(db,tenant,row.SizeBytes,limit,ct) ||
+            !await StorageRegionPolicy.AllowsAsync(db,tenant,copy.DestinationCode,ct) ||
             !await StorageAdmission.FitsAsync(db,copy.DestinationCode,row.SizeBytes,ct)) return Results.Conflict("Insufficient capacity.");
         var move=new MediaRelocation { TenantId=tenant,AssetId=row.Id,SourceCode=row.StorageLocationCode,
             DestinationCode=copy.DestinationCode,Sha256=copy.Sha256,SizeBytes=copy.SizeBytes,RecoveryReplicaId=copy.Id,
@@ -187,6 +190,7 @@ public static class MediaRelocationEndpoints
         var key=MultipartMediaStore.Key(tenant,move.AssetId);
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromMinutes(10));
+        if(!await StorageRegionPolicy.AllowsAsync(db,tenant,move.DestinationCode,ct))return Results.Conflict("Storage country not permitted.");
         if(!move.AutoCopy && !await VerifyAsync(router.Resolve(move.DestinationCode),key,move.SizeBytes,move.Sha256,deadline.Token))
             return Results.Conflict("Destination checksum mismatch or missing object.");
         // The maintenance deployment must exclude all external writes to both canonical keys.
@@ -197,7 +201,7 @@ public static class MediaRelocationEndpoints
             row.Sha256!=move.Sha256 || row.SizeBytes!=move.SizeBytes || current.Status!="PendingVerification" || current.CopyLeaseId!=null || (current.AutoCopy && current.DestinationVerifiedUtc==null) ||
             !current.RowVersion.SequenceEqual(input.RowVersion) ||
             await db.Replicas.AnyAsync(x=>x.TenantId==tenant && x.AssetId==row.Id && x.Status!="Verified",ct) ||
-            !await db.StorageLocations.AnyAsync(x=>x.Code==move.DestinationCode && x.Enabled,ct)) return Results.Conflict();
+            !await StorageRegionPolicy.AllowsAsync(db,tenant,move.DestinationCode,ct) || !await db.StorageLocations.AnyAsync(x=>x.Code==move.DestinationCode && x.Enabled,ct)) return Results.Conflict();
         if(move.RecoveryReplicaId!=null && (!config.GetValue<bool>("MediaMaintenance:ReplicaRecoveryEnabled") ||
             !await db.Replicas.AnyAsync(x=>x.TenantId==tenant && x.Id==move.RecoveryReplicaId && x.AssetId==row.Id && x.Status=="Verified" && x.DestinationCode==move.DestinationCode && x.Sha256==move.Sha256 && x.SizeBytes==move.SizeBytes,ct) ||
             !await db.StorageLocations.AnyAsync(x=>x.Code==move.DestinationCode && x.Enabled && !x.IsArchive,ct))) return Results.Conflict();

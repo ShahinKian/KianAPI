@@ -62,6 +62,8 @@ public sealed class MediaRelocationWorker(IServiceScopeFactory scopes,MediaStora
             !x.ReprocessRequested && x.ProcessingLeaseId==null,ct);
         if(asset is null || asset.StorageKey!=key || move.SourceCode==move.DestinationCode || move.SizeBytes<=0 ||
             move.SizeBytes>20L*1024*1024*1024) throw new InvalidDataException("Relocation source changed.");
+        if(!await StorageRegionPolicy.AllowsAsync(db,move.TenantId,move.SourceCode,ct) || !await StorageRegionPolicy.AllowsAsync(db,move.TenantId,move.DestinationCode,ct))
+            throw new InvalidOperationException("Storage country not permitted.");
         var source=router.Resolve(move.SourceCode);
         var target=router.Resolve(move.DestinationCode);
         var sourceKey=key;

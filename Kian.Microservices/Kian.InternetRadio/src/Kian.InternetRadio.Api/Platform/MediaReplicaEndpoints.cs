@@ -42,8 +42,10 @@ public static class MediaReplicaEndpoints
             x.DestinationCode==input.DestinationCode,ct);
         if(existing is not null) return Results.Ok(existing);
         if(!await quota.CanReserveAsync(db,tenant,row.SizeBytes,limit,ct) ||
+            !await StorageRegionPolicy.AllowsAsync(db,tenant,input.DestinationCode,ct) ||
             !await StorageAdmission.FitsAsync(db,input.DestinationCode,row.SizeBytes,ct))
             return Results.Conflict("Insufficient destination capacity or tenant quota.");
+        if(!await StorageRegionPolicy.AllowsAsync(db,tenant,row.StorageLocationCode,ct))return Results.Conflict("Storage country not permitted.");
         var copy=new MediaReplica { TenantId=tenant,AssetId=asset,SourceCode=row.StorageLocationCode,
             DestinationCode=input.DestinationCode,Sha256=row.Sha256,SizeBytes=row.SizeBytes,CreatedBy=actor,CreatedUtc=DateTimeOffset.UtcNow };
         db.Replicas.Add(copy); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
@@ -71,6 +73,7 @@ public static class MediaReplicaEndpoints
         if(asset.ContentType.StartsWith("video/",StringComparison.Ordinal) &&
             await db.WatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled,ct))
             return Results.Conflict("Original download blocked by watermark policy.");
+        if(!await StorageRegionPolicy.AllowsAsync(db,tenant,copy.DestinationCode,ct))return Results.NotFound();
         var target=router.Resolve(copy.DestinationCode);
         var key=MediaReplicaWorker.Key(copy);
         try

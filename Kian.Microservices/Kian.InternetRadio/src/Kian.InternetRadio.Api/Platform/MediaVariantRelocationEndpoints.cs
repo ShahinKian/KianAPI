@@ -61,7 +61,9 @@ public static class MediaVariantRelocationEndpoints
             await db.VariantRelocations.AnyAsync(x=>x.TenantId==tenant && x.VariantId==row.Id && x.Status!="Released",ct))
             return Results.Conflict();
         if(!await quota.CanReserveAsync(db,tenant,row.SizeBytes,limit,ct) ||
+            !await StorageRegionPolicy.AllowsAsync(db,tenant,copy.DestinationCode,ct) ||
             !await StorageAdmission.FitsAsync(db,copy.DestinationCode,row.SizeBytes,ct)) return Results.Conflict("Insufficient capacity.");
+        if(!await StorageRegionPolicy.AllowsAsync(db,tenant,row.StorageLocationCode,ct))return Results.Conflict("Storage country not permitted.");
         var move=new MediaVariantRelocation{TenantId=tenant,AssetId=row.AssetId,VariantId=row.Id,ReplicaId=copy.Id,
             SourceCode=row.StorageLocationCode,DestinationCode=copy.DestinationCode,ObjectPrefix=row.ObjectPrefix,
             SizeBytes=row.SizeBytes,CreatedBy=actor,CreatedUtc=DateTimeOffset.UtcNow,AutoCopy=autoCopy};
@@ -134,6 +136,7 @@ public static class MediaVariantRelocationEndpoints
         if(copy is null) return Results.Conflict();
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromMinutes(10));
+        if(!await StorageRegionPolicy.AllowsAsync(db,tenant,move.DestinationCode,ct))return Results.Conflict("Storage country not permitted.");
         var target=router.Resolve(move.DestinationCode);
         // Operator stages the canonical prefix from the verified replica in exclusive maintenance.
         if(!move.AutoCopy && !await EqualPrefixes(target,HlsReplicaWorker.Prefix(copy),move.ObjectPrefix,move.SizeBytes,copy.ObjectCount,deadline.Token))
@@ -143,7 +146,7 @@ public static class MediaVariantRelocationEndpoints
         var row=await db.Variants.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==move.VariantId && x.AssetId==move.AssetId,ct);
         if(row is null || current.Status!="Pending" || current.CopyLeaseId!=null || (current.AutoCopy && current.DestinationVerifiedUtc==null) || !current.RowVersion.SequenceEqual(input.RowVersion) ||
             row.StorageLocationCode!=move.SourceCode || row.ObjectPrefix!=move.ObjectPrefix || row.SizeBytes!=move.SizeBytes ||
-            !await Eligible(db,library,row,ct) || !await db.StorageLocations.AnyAsync(x=>x.Code==move.DestinationCode && x.Enabled,ct) ||
+            !await Eligible(db,library,row,ct) || !await StorageRegionPolicy.AllowsAsync(db,tenant,move.DestinationCode,ct) || !await db.StorageLocations.AnyAsync(x=>x.Code==move.DestinationCode && x.Enabled,ct) ||
             !await db.VariantReplicas.AnyAsync(x=>x.TenantId==tenant && x.Id==copy.Id && x.Status=="Verified" && x.RowVersion==copy.RowVersion,ct))
             return Results.Conflict();
         row.StorageLocationCode=move.DestinationCode; current.Status="Promoted"; current.PromotedUtc=DateTimeOffset.UtcNow;

@@ -65,10 +65,12 @@ public static class MediaVariantReplicaEndpoints
             if(await db.ColdTransitions.AnyAsync(x=>x.TenantId==tenant && x.Kind=="HLS" && x.ReplicaId==archive.Id && (x.Status=="Queued" || x.Status=="Tagging"),ct)) return Results.Conflict("Cold transition pending.");
             sourceCode=archive.DestinationCode;
         }
+        if(!await StorageRegionPolicy.AllowsAsync(db,tenant,sourceCode,ct))return Results.Conflict("Storage country not permitted.");
         if(sourceCode==input.DestinationCode) return Results.Conflict();
         var existing=await db.VariantReplicas.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.VariantId==variant && x.DestinationCode==input.DestinationCode,ct);
         if(existing is not null) return existing.Purpose==input.Purpose && existing.ArchiveSourceReplicaId==input.ArchiveSourceReplicaId ? Results.Ok(existing) : Results.Conflict("Destination already reserved.");
         if(!await quota.CanReserveAsync(db,tenant,row.SizeBytes,limit,ct) ||
+            !await StorageRegionPolicy.AllowsAsync(db,tenant,input.DestinationCode,ct) ||
             !await StorageAdmission.FitsAsync(db,input.DestinationCode,row.SizeBytes,ct)) return Results.Conflict("Insufficient capacity.");
         var copy=new MediaVariantReplica { TenantId=tenant,AssetId=row.AssetId,VariantId=row.Id,
             SourceCode=sourceCode,DestinationCode=input.DestinationCode,Purpose=input.Purpose,ArchiveSourceReplicaId=input.ArchiveSourceReplicaId,SizeBytes=row.SizeBytes,CreatedUtc=DateTimeOffset.UtcNow };

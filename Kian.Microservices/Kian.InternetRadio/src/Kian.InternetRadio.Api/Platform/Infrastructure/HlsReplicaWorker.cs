@@ -87,6 +87,8 @@ public sealed class HlsReplicaWorker(IServiceScopeFactory scopes,MediaStorageRou
                 throw new InvalidDataException("Cold archive restore window insufficient.");
             prefix=Prefix(archive);
         }
+        if(!await StorageRegionPolicy.AllowsAsync(db,row.TenantId,row.SourceCode,ct) || !await StorageRegionPolicy.AllowsAsync(db,row.TenantId,row.DestinationCode,ct))
+            throw new InvalidOperationException("Storage country not permitted.");
         var source=router.Resolve(row.SourceCode);
         var target=router.Resolve(row.DestinationCode);
         var objects=await InventoryAsync(source,prefix,row.SizeBytes,ct);

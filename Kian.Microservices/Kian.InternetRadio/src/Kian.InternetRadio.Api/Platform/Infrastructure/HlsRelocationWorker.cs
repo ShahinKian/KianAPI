@@ -73,6 +73,8 @@ public sealed class HlsRelocationWorker(IServiceScopeFactory scopes,MediaStorage
             x.SizeBytes==move.SizeBytes && x.ObjectCount>0,ct);
         if(copy is null || await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==move.TenantId && x.Kind=="HLS" &&
             x.ReplicaId==copy.Id && x.Status=="Held",ct)) throw new InvalidDataException("Replica unavailable.");
+        if(!await StorageRegionPolicy.AllowsAsync(db,move.TenantId,move.SourceCode,ct) || !await StorageRegionPolicy.AllowsAsync(db,move.TenantId,move.DestinationCode,ct))
+            throw new InvalidOperationException("Storage country not permitted.");
         var target=router.Resolve(move.DestinationCode);
         var prefix=HlsReplicaWorker.Prefix(copy);
         var objects=await MediaVariantRelocationEndpoints.Inventory(target,prefix,move.SizeBytes,copy.ObjectCount,ct);

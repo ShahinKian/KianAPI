@@ -67,6 +67,8 @@ public sealed class MediaColdRestoreWorker(IServiceScopeFactory scopes,MediaStor
             !await db.Assets.AnyAsync(x=>x.TenantId==job.TenantId && x.Id==job.AssetId && x.Status=="Ready" &&
                 x.SizeBytes==job.SizeBytes && x.Sha256==job.Sha256,ct))
             throw new InvalidDataException("Archive identity changed.");
+        if(!await StorageRegionPolicy.AllowsAsync(db,job.TenantId,job.LocationCode,ct))
+            throw new InvalidOperationException("Storage country not permitted.");
         var target=router.Resolve(job.LocationCode);
         var metadata=await target.Client.GetObjectMetadataAsync(new GetObjectMetadataRequest
             { BucketName=target.Options.Bucket,Key=job.ObjectKey },ct);

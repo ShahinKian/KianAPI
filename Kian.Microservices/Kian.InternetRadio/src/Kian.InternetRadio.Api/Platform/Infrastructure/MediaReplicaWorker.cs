@@ -91,6 +91,8 @@ public sealed class MediaReplicaWorker(IServiceScopeFactory scopes,MediaStorageR
                 throw new InvalidDataException("Restore source or target changed.");
             key=job.ObjectKey;
         }
+        if(!await StorageRegionPolicy.AllowsAsync(db,row.TenantId,row.SourceCode,ct) || !await StorageRegionPolicy.AllowsAsync(db,row.TenantId,row.DestinationCode,ct))
+            throw new InvalidOperationException("Storage country not permitted.");
         var source=router.Resolve(row.SourceCode);
         var destination=router.Resolve(row.DestinationCode);
         if(row.ColdRestoreId!=null)

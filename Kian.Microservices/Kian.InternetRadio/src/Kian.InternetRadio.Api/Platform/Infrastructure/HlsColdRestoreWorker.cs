@@ -68,6 +68,8 @@ public sealed class HlsColdRestoreWorker(IServiceScopeFactory scopes,MediaStorag
         var variant=await db.Variants.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==job.TenantId &&
             x.Id==job.VariantId && x.AssetId==job.AssetId && x.SizeBytes==job.SizeBytes && x.Format=="HLS",ct);
         if(variant is null) throw new InvalidDataException("Variant unavailable.");
+        if(!await StorageRegionPolicy.AllowsAsync(db,job.TenantId,job.LocationCode,ct))
+            throw new InvalidOperationException("Storage country not permitted.");
         var target=router.Resolve(job.LocationCode);
         var objects=await MediaVariantRelocationEndpoints.Inventory(target,job.ObjectPrefix,job.SizeBytes,job.ObjectCount,ct);
         if(objects is null || !objects.ContainsKey(variant.ManifestName)) throw new InvalidDataException("Archive inventory mismatch.");

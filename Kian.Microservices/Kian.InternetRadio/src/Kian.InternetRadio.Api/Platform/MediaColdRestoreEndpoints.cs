@@ -55,7 +55,9 @@ public static class MediaColdRestoreEndpoints
             x.AssetId==job.AssetId && x.DestinationCode==input.DestinationCode,ct);
         if(existing is not null) return existing.ColdRestoreId==id?Results.Ok(existing):Results.Conflict("Destination already reserved.");
         if(!await quota.CanReserveAsync(db,tenant,job.SizeBytes,limit,ct) ||
+            !await StorageRegionPolicy.AllowsAsync(db,tenant,input.DestinationCode,ct) ||
             !await StorageAdmission.FitsAsync(db,input.DestinationCode,job.SizeBytes,ct)) return Results.Conflict("Insufficient capacity.");
+        if(!await StorageRegionPolicy.AllowsAsync(db,tenant,job.LocationCode,ct))return Results.Conflict("Storage country not permitted.");
         var recovered=new MediaReplica{TenantId=tenant,AssetId=job.AssetId,SourceCode=job.LocationCode,
             DestinationCode=input.DestinationCode,ColdRestoreId=id,Sha256=job.Sha256,SizeBytes=job.SizeBytes,
             CreatedBy=actor,CreatedUtc=DateTimeOffset.UtcNow};
@@ -74,6 +76,7 @@ public static class MediaColdRestoreEndpoints
         var copy=await db.Replicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==replica && x.Status=="Verified",ct);
         if(copy is null) return Results.NotFound();
         if(!router.Contains(copy.DestinationCode) || !config.GetValue<bool>($"Storage:Locations:{copy.DestinationCode}:ColdRestoreEnabled") ||
+            !await StorageRegionPolicy.AllowsAsync(db,tenant,copy.DestinationCode,ct) ||
             !await db.StorageLocations.AnyAsync(x=>x.Code==copy.DestinationCode && x.IsArchive && x.Enabled,ct) ||
             !await db.Assets.AnyAsync(x=>x.TenantId==tenant && x.Id==copy.AssetId && x.Status=="Ready" &&
                 x.SizeBytes==copy.SizeBytes && x.Sha256==copy.Sha256,ct) ||
