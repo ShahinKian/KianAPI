@@ -29,10 +29,12 @@ public static class PlaybackEndpoints
         var uid = Uid(user);
         if (uid <= 0 || !await access.Centers(user, tenant).AnyAsync(x => x.PublicId == center, ct)) return Results.NotFound();
         var now = DateTimeOffset.UtcNow;
+        var configuration=http.RequestServices.GetRequiredService<IConfiguration>();
+        var country=PlaybackAccess.Region(http,configuration);
         var item = await db.Contents.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant &&
             x.Id == content && x.Status == "Published", ct);
         if (item is null ||
-            item.MediaKind is not ("Audio" or "Video") || !await Published(db, tenant, center, content, now, ct)) return Results.NotFound();
+            item.MediaKind is not ("Audio" or "Video") || !await PlaybackAccess.IsPublishedAsync(db,tenant,center,content,now,ct,country)) return Results.NotFound();
         var media = http.RequestServices.GetService<MediaAssetDbContext>();
         if (media is null) return Results.StatusCode(503);
         var mime = item.MediaKind == "Audio" ? "audio/" : "video/";
@@ -48,6 +50,8 @@ public static class PlaybackEndpoints
         var variant=await media.Variants.AsNoTracking().SingleOrDefaultAsync(v=>v.TenantId==tenant && v.AssetId==selected.Id && v.Format=="HLS" && v.IsActive,ct);
         if(variant is null) return Results.Conflict("No active HLS variant.");
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+        var restricted=await db.RegionalRights.AnyAsync(x=>x.TenantId==tenant && x.ContentId==content,ct);
+        if(!await PlaybackAccess.IsPublishedAsync(db,tenant,center,content,DateTimeOffset.UtcNow,ct,country))return Results.NotFound();
         if(await DrmProtection.IsRequiredAsync(db,tenant,ct)) return Results.Conflict("DRM delivery is not available yet.");
         if (await db.PlaybackSessions.CountAsync(x => x.TenantId == tenant && x.UserId == uid && x.EndedUtc == null && x.ExpiresUtc > now, ct) >= 3)
             return Results.Conflict("Concurrent session limit reached.");
@@ -57,7 +61,7 @@ public static class PlaybackEndpoints
         var policy=await db.PlaybackWatermarkPolicies.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant,ct);
         PlaybackWatermark.Assign(row,policy);
         row.HlsVariantId=variant.Id;
-        var configuration=http.RequestServices.GetRequiredService<IConfiguration>();
+        row.RegionalCountry=restricted?country:null;
         row.EmbeddedWatermarkRequired=row.WatermarkCode!=null && configuration.GetValue<bool>("MediaProtection:EmbeddedSessionWatermarkEnabled");
         if((row.EmbeddedWatermarkRequired || HlsSessionEncryption.Enabled(configuration)) &&
             !configuration.GetValue<bool>("Storage:HlsSegmentProxyEnabled")) return Results.StatusCode(503);
@@ -79,7 +83,8 @@ public static class PlaybackEndpoints
         var row = await db.PlaybackSessions.SingleOrDefaultAsync(x => x.TenantId == tenant && x.Id == session &&
             x.UserId == uid && x.EndedUtc == null && x.ExpiresUtc > now, ct);
         if (uid <= 0 || row is null || !await access.Centers(user, tenant).AnyAsync(x => x.PublicId == row.CenterId, ct) ||
-            !await Published(db, tenant, row.CenterId, row.ContentId, now, ct) ||
+            !(row.DrmPackageId is not null ? await Published(db,tenant,row.CenterId,row.ContentId,now,ct) :
+                await PlaybackAccess.HlsAuthorizedAsync(db,row,http,configuration,now,ct)) ||
             !await db.Contents.AnyAsync(x => x.TenantId == tenant && x.Id == row.ContentId && x.Status == "Published", ct)) return Results.NotFound();
         if(row.DrmPackageId is not null)
         {

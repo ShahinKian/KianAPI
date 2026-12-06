@@ -19,6 +19,7 @@ public sealed class PlaybackSession
     public Guid? DrmPolicyRevision { get; set; }
     public string? DrmSystem { get; set; }
     public string? HlsKeyVersion { get; set; }
+    public string? RegionalCountry { get; set; }
     public Guid? HlsVariantId { get; set; }
     public bool EmbeddedWatermarkRequired { get; set; }
     public string? WatermarkCode { get; set; }

@@ -244,6 +244,7 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
         {
             e.ToTable("PlaybackSession"); e.HasKey(x => x.Id);
             e.Property(x=>x.DrmSystem).HasMaxLength(20).IsUnicode(false);
+            e.Property(x=>x.RegionalCountry).HasMaxLength(2).IsUnicode(false);
             e.HasOne<DrmPackage>().WithMany().HasForeignKey(x=>new {x.TenantId,x.DrmPackageId}).HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
             e.HasIndex(x=>new {x.TenantId,x.DrmPackageId,x.ExpiresUtc});
             e.Property(x=>x.HlsKeyVersion).HasMaxLength(32).IsUnicode(false);

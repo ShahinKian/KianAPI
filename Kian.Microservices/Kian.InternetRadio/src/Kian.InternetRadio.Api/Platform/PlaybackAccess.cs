@@ -1,4 +1,6 @@
+#nullable enable
 using Kian.InternetRadio.DataAccess.Platform;
+using Kian.InternetRadio.Api.Platform.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 
 namespace Kian.InternetRadio.Api.Platform;
@@ -6,11 +8,25 @@ namespace Kian.InternetRadio.Api.Platform;
 public static class PlaybackAccess
 {
     public static Task<bool> IsPublishedAsync(LibraryDbContext db, Guid tenant, Guid center,
-        Guid content, DateTimeOffset now, CancellationToken ct) =>
+        Guid content, DateTimeOffset now, CancellationToken ct, string? trustedCountry=null) =>
         db.Contents.AnyAsync(x => x.TenantId == tenant && x.Id == content && x.Status == "Published" &&
-            !db.RegionalRights.Any(g=>g.TenantId==tenant && g.ContentId==content) &&
+            (!db.RegionalRights.Any(g=>g.TenantId==tenant && g.ContentId==content) ||
+                (trustedCountry!=null && db.RegionalRights.Any(g=>g.TenantId==tenant && g.ContentId==content && g.Country==trustedCountry))) &&
             db.Publications.Any(p => p.TenantId == tenant && p.CenterId == center && p.ContentId == content &&
                 p.Enabled && p.StartUtc <= now && (p.EndUtc == null || p.EndUtc > now)) &&
             db.Rights.Any(r => r.TenantId == tenant && r.ContentId == content && r.AllowOnDemand &&
                 r.ValidFromUtc <= now && (r.ValidUntilUtc == null || r.ValidUntilUtc > now)), ct);
+    internal static string? Region(HttpContext http,IConfiguration config)=>
+        config.GetValue<bool>("RegionalAccess:HlsEnabled") && config.GetValue<bool>("RegionalAccess:TrustedEdge:Enabled") &&
+        config.GetValue<bool>("Storage:HlsSegmentProxyEnabled")
+            ?http.Items[TrustedRegionMiddleware.ItemKey] as string:null;
+
+    internal static async Task<bool> HlsAuthorizedAsync(LibraryDbContext db,PlaybackSession session,HttpContext http,
+        IConfiguration config,DateTimeOffset now,CancellationToken ct)
+    {
+        if(session.DrmPackageId is not null)return false;
+        var country=Region(http,config);
+        if(session.RegionalCountry is not null && !string.Equals(session.RegionalCountry,country,StringComparison.Ordinal))return false;
+        return await IsPublishedAsync(db,session.TenantId,session.CenterId,session.ContentId,now,ct,session.RegionalCountry);
+    }
 }

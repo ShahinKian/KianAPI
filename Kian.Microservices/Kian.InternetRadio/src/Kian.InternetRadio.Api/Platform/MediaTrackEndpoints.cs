@@ -24,7 +24,7 @@ public static class MediaTrackEndpoints
             x.Id==sessionId && x.UserId==actor && x.AssetId==asset && x.EndedUtc==null && x.ExpiresUtc>now,ct);
         if(session is null || session.DrmPackageId is not null || session.HlsVariantId is not Guid version ||
             !await access.Centers(user,tenant).AnyAsync(x=>x.PublicId==session.CenterId,ct) ||
-            !await PlaybackAccess.IsPublishedAsync(library,tenant,session.CenterId,session.ContentId,now,ct)) return Results.NotFound();
+            !await PlaybackAccess.HlsAuthorizedAsync(library,session,http,config,now,ct)) return Results.NotFound();
         if(await DrmProtection.IsRequiredAsync(library,tenant,ct) ||
             !await PlaybackWatermark.IsCurrentAsync(library,session,ct) ||
             (HlsSessionEncryption.Enabled(config) && session.HlsKeyVersion is null) ||

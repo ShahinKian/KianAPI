@@ -47,7 +47,7 @@ public static class OnDemandCatalogEndpoints
             .Select(x=>x.Country).ToArrayAsync(ct);
         http.Response.Headers.CacheControl="private, no-store";
         if(regions.Length>0 && !Kian.Core.Globalization.TrustedRegion.Allows(regions,country))return Results.NotFound();
-        return Results.Ok(new {regionMatched=regions.Length>0,restricted=regions.Length>0,deliveryRegionGateOpen=regions.Length==0});
+        return Results.Ok(new {regionMatched=regions.Length>0,restricted=regions.Length>0,deliveryRegionGateOpen=regions.Length==0 || PlaybackAccess.Region(http,http.RequestServices.GetRequiredService<IConfiguration>()) is not null});
     }
 
     private static async Task<IResult> Browse(Guid tenant,Guid center,LibraryDbContext db,TenantAccess access,
