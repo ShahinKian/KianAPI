@@ -895,6 +895,9 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                         Check(!await LiveRenditionSnapshot.PublishAsync(output,target,false,ct),"snapshot cannot overwrite generation");
                         Check(await LiveRenditionSnapshot.ReadAsync(target,"a0_seg000000.ts",ct) is {Length:3},"private segment read");
                         Check(await LiveRenditionSnapshot.ReadAsync(target,"../master.m3u8",ct) is null,"snapshot traversal rejected");
+                        var provisioned=LiveRenditionSnapshot.Provision(snapshotRoot,tenant,liveChannelId,pilotLease.Value,Guid.NewGuid());
+                        Check(provisioned is not null,"private generation parent provisioned");
+                        Check(await LiveRenditionSnapshot.PublishAsync(output,provisioned!,false,ct),"provisioned publication");
                         Check(LiveRenditionSnapshot.DirectoryFor("relative",tenant,liveChannelId,pilotLease.Value,Guid.NewGuid()) is null,"relative snapshot root rejected");
                     }
                     finally{if(Directory.Exists(snapshotRoot))Directory.Delete(snapshotRoot,true);}

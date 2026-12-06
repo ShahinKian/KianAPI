@@ -48,7 +48,7 @@ internal sealed class LiveTranscodingAdmission(StreamingDbContext db)
         var ready=await LiveRuntimeEndpoints.ReadyLeases(db,tenant,now)
             .SingleOrDefaultAsync(x=>x.Id==publisher && x.ChannelId==channel && x.SourceId==source,ct);
         if(ready is null)return null;
-        var expires=now.AddSeconds(10);
+        var expires=now.AddSeconds(windowSeconds);
         if(expires>ready.ExpiresUtc)expires=ready.ExpiresUtc;
         if(expires<=now)return null;
         var changed=await db.LiveTranscodingLeases.Where(x=>x.Id==lease && x.TenantId==tenant &&

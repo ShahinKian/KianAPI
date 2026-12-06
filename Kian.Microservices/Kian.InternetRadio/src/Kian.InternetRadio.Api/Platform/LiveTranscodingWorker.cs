@@ -79,7 +79,7 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
     // Run only under an existing short-lived distributed reservation, and stop on loss of readiness.
     // Probe output is discarded; a future publisher must implement destination fencing separately.
     internal async Task RunReservedProbeAsync(LiveTranscodingAdmission admission,Guid tenant,Guid channel,Guid publisher,
-        Guid lease,Guid worker,Guid source,LiveTranscodingProfiles.Profile profile,string directory,CancellationToken ct,string? relaySecret=null,bool outputProbe=false,bool rollingProbe=false)
+        Guid lease,Guid worker,Guid source,LiveTranscodingProfiles.Profile profile,string directory,CancellationToken ct,string? relaySecret=null,bool outputProbe=false,bool rollingProbe=false,string? snapshotRoot=null)
     {
         var reason="Failed";
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -95,7 +95,7 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
             if(initialRemaining<=TimeSpan.FromSeconds(1)){reason="LeaseLost";return;}
             watchdog.CancelAfter(initialRemaining<TimeSpan.FromSeconds(6)?initialRemaining-TimeSpan.FromMilliseconds(500):TimeSpan.FromSeconds(6));
             task=outputProbe
-                ? OutputProbeAsync(tenant,channel,source,lease,worker,relaySecret!,watchdog.Token,rollingProbe)
+                ? OutputProbeAsync(tenant,channel,source,lease,worker,relaySecret!,watchdog.Token,rollingProbe,snapshotRoot,publisher)
                 : ProbeAsync(tenant,channel,source,profile,directory,watchdog.Token,relaySecret,lease,worker);
             var timer=Stopwatch.StartNew();
             while(!task.IsCompleted)
@@ -115,7 +115,8 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
                     timer.Restart();
                 }
             }
-            if(task.IsCompletedSuccessfully)reason=await task?"Completed":"Failed";
+            if(task.IsCompletedSuccessfully)
+                reason=await task && await admission.IsCurrentAsync(tenant,channel,publisher,lease,worker,stop.Token,source)?"Completed":"Failed";
             else if(task.IsFaulted)await task;
             else if(task.IsCanceled)reason="Cancelled";
         }
@@ -133,7 +134,7 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
         }
     }
 
-    private async Task<bool> OutputProbeAsync(Guid tenant,Guid channel,Guid source,Guid lease,Guid worker,string secret,CancellationToken ct,bool rolling)
+    private async Task<bool> OutputProbeAsync(Guid tenant,Guid channel,Guid source,Guid lease,Guid worker,string secret,CancellationToken ct,bool rolling,string? snapshotRoot,Guid publisher)
     {
         var args=LiveRenditionOutput.Arguments(tenant,channel,source,lease,worker,secret,rolling);
         using var reservation=TryReserve(tenant,2);
@@ -150,7 +151,10 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
                 stop.Token.ThrowIfCancellationRequested();
             }
             await task;
-            return output.Validate(rolling);
+            if(!output.Validate(rolling))return false;
+            if(snapshotRoot is null)return true;
+            var target=LiveRenditionSnapshot.Provision(snapshotRoot,tenant,channel,publisher,lease);
+            return target is not null && await LiveRenditionSnapshot.PublishAsync(output,target,rolling,stop.Token);
         }
         finally
         {

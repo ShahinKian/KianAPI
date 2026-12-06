@@ -10,8 +10,42 @@ namespace Kian.InternetRadio.Api.Platform;
 // Opt-in diagnostic delivery of immutable snapshots. Not a continuous live origin.
 internal static class LiveRenditionDelivery
 {
-    internal static void Map(RouteGroupBuilder group)=>
+    internal static void Map(RouteGroupBuilder group)
+    {
         group.MapGet("/channels/{channel:guid}/audience/sessions/{session:guid}/renditions/{generation:guid}/{resource}",Read);
+        group.MapGet("/channels/{channel:guid}/audience/sessions/{session:guid}/renditions",Discover);
+    }
+
+    private static async Task<IResult> Discover(Guid tenant,Guid channel,Guid session,StreamingDbContext db,
+        TenantAccess access,ClaimsPrincipal user,HttpContext http,IConfiguration config,CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl="private, no-store";
+        if(!config.GetValue<bool>("LiveStreaming:Transcoding:SnapshotDeliveryEnabled"))return Results.NotFound();
+        var grant=await LiveAudienceEndpoints.AuthorizeAsync(tenant,channel,session,db,access,user,http,ct);
+        if(grant is null)return Results.NotFound();
+        var now=DateTimeOffset.UtcNow;
+        var recent=await db.LiveTranscodingLeases.AsNoTracking().Where(x=>x.TenantId==tenant && x.ChannelId==channel &&
+            x.PublisherLeaseId==grant.PublisherId && x.EndReason=="Completed" && x.EndedUtc>=now.AddSeconds(-20) && x.EndedUtc<=now)
+            .OrderByDescending(x=>x.EndedUtc).Select(x=>x.Id).Take(4).ToListAsync(ct);
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(3));
+        try
+        {
+            foreach(var generation in recent)
+            {
+                var path=LiveRenditionSnapshot.DirectoryFor(config["LiveStreaming:Transcoding:SnapshotRoot"],tenant,channel,grant.PublisherId,generation);
+                if(path is null)return Results.StatusCode(503);
+                var bytes=await LiveRenditionSnapshot.ReadAsync(path,"master.m3u8",timeout.Token);
+                if(bytes is null || LiveHlsEndpoints.Rewrite(new UTF8Encoding(false,true).GetString(bytes)) is null)continue;
+                var final=await LiveAudienceEndpoints.AuthorizeAsync(tenant,channel,session,db,access,user,http,ct);
+                if(final is null || final.PublisherId!=grant.PublisherId || !await Eligible(db,tenant,channel,grant.PublisherId,generation,ct))return Results.NotFound();
+                return Results.Ok(new {generation,masterPlaylist=$"/api/v1/tenants/{tenant:D}/streaming/channels/{channel:D}/audience/sessions/{session:D}/renditions/{generation:D}/master.m3u8",diagnostic=true});
+            }
+            return Results.NotFound();
+        }
+        catch(Exception ex) when(!ct.IsCancellationRequested && ex is IOException or UnauthorizedAccessException or DecoderFallbackException or OperationCanceledException)
+        {return Results.StatusCode(503);}
+    }
 
     private static async Task<IResult> Read(Guid tenant,Guid channel,Guid session,Guid generation,string resource,
         StreamingDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,IConfiguration config,CancellationToken ct)

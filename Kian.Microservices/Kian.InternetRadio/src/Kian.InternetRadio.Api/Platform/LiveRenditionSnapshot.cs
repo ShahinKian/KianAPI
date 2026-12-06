@@ -15,10 +15,38 @@ internal static class LiveRenditionSnapshot
     internal static bool ValidResource(string resource)=>resource=="master.m3u8" || LiveRenditionOutput.ValidResource(resource);
 
     // Every existing component of the trusted volume path must be a real directory, not a link.
-    private static bool SafeDirectory(string path)
+    internal static bool SafeDirectory(string path)
     {
         for(DirectoryInfo? directory=new(path);directory is not null;directory=directory.Parent)
             if(!directory.Exists || (directory.Attributes&FileAttributes.ReparsePoint)!=0)return false;
+        return true;
+    }
+
+    internal static string? Provision(string? root,Guid tenant,Guid channel,Guid publisher,Guid generation)
+    {
+        var target=DirectoryFor(root,tenant,channel,publisher,generation);
+        if(target is null || !SafeDirectory(Path.GetFullPath(root!)))return null;
+        var current=Path.GetFullPath(root!);
+        foreach(var id in new[]{tenant,channel,publisher})
+        {
+            current=Path.Combine(current,id.ToString("N"));
+            Directory.CreateDirectory(current);
+            if(!SafeDirectory(current))return null;
+        }
+        return target;
+    }
+
+    // Only delete a known generation, never recursively walk arbitrary operator paths.
+    internal static bool DeleteGeneration(string? root,Guid tenant,Guid channel,Guid publisher,Guid generation)
+    {
+        var path=DirectoryFor(root,tenant,channel,publisher,generation);
+        if(path is null || !SafeDirectory(Path.GetFullPath(root!)))return false;
+        if(!Directory.Exists(path))return true;
+        if(!SafeDirectory(path))return false;
+        var entries=new DirectoryInfo(path).EnumerateFileSystemInfos().Take(41).ToArray();
+        if(entries.Length>40 || entries.Any(x=>x is not FileInfo || (x.Attributes&FileAttributes.ReparsePoint)!=0 || !ValidResource(x.Name)))return false;
+        foreach(var entry in entries)entry.Delete();
+        Directory.Delete(path,false);
         return true;
     }
 

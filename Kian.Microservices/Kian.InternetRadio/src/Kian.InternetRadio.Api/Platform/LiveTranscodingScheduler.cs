@@ -29,6 +29,21 @@ internal sealed class LiveTranscodingScheduler(IServiceScopeFactory scopes,LiveT
         var db=scope.ServiceProvider.GetRequiredService<StreamingDbContext>();
         var now=DateTimeOffset.UtcNow;
         var fresh=now.AddSeconds(-12);
+        var snapshotRoot=config.GetValue<bool>("LiveStreaming:Transcoding:SnapshotPublishingEnabled")
+            ? config["LiveStreaming:Transcoding:SnapshotRoot"]:null;
+        if(config.GetValue<bool>("LiveStreaming:Transcoding:SnapshotPublishingEnabled") &&
+            (string.IsNullOrWhiteSpace(snapshotRoot) || !Path.IsPathFullyQualified(snapshotRoot) ||
+             !LiveRenditionSnapshot.SafeDirectory(snapshotRoot)))return;
+        if(snapshotRoot is not null)
+        {
+            // Bounded cleanup, driven by expired SQL generations. No traversal of unknown directories.
+            var cutoff=now.AddMinutes(-2);
+            var old=await db.LiveTranscodingLeases.AsNoTracking().Where(x=>x.EndedUtc<cutoff)
+                .OrderByDescending(x=>x.EndedUtc).Select(x=>new{x.TenantId,x.ChannelId,x.PublisherLeaseId,x.Id})
+                .Take(64).ToListAsync(ct);
+            foreach(var item in old)
+                LiveRenditionSnapshot.DeleteGeneration(snapshotRoot,item.TenantId,item.ChannelId,item.PublisherLeaseId,item.Id);
+        }
         var rolling=config.GetValue<bool>("LiveStreaming:Transcoding:RollingProbeEnabled") && config.GetValue<bool>("LiveStreaming:Transcoding:OutputProbeEnabled");
         var requiredUntil=now.AddSeconds(rolling?28:12);
         // Only audio channels with observed publishers; per-publisher cooldown prevents tight retry loops.
@@ -51,6 +66,6 @@ internal sealed class LiveTranscodingScheduler(IServiceScopeFactory scopes,LiveT
         var claim=await admission.ClaimAsync(candidate.TenantId,candidate.ChannelId,candidate.Id,workerId,units,global,tenant,ct,rolling?25:10);
         if(claim is null)return;
         await worker.RunReservedProbeAsync(admission,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value,
-            workerId,candidate.SourceId,profile,Path.GetTempPath(),ct,relaySecret,outputProbe,rolling);
+            workerId,candidate.SourceId,profile,Path.GetTempPath(),ct,relaySecret,outputProbe,rolling,snapshotRoot);
     }
 }
