@@ -1056,6 +1056,10 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 using(var response=await Send(HttpMethod.Get,classroomPath+"/attendance",1))Check(response.StatusCode==HttpStatusCode.OK,"owner classroom roster");
                 using(var response=await Send(HttpMethod.Put,classroomPath+"/attendance/2",1,new{present=true,rowVersion=(byte[]?)null}))
                     Check(response.StatusCode==HttpStatusCode.NotFound,"attendance before session denied");
+                // Actor 2 is also assigned as an instructor in earlier LMS fixtures.
+                // Remove that role for the student-only scenario, then restore it for analytics.
+                using(var response=await Send(HttpMethod.Delete,coursePath+"/instructors/2",1))
+                    Check(response.StatusCode==HttpStatusCode.NoContent,"remove instructor role for student admission fixture");
                 var interactive=classroomPath+"/interactive";
                 using(var response=await Send(HttpMethod.Put,interactive+"/policy",2,new{enabled=true,studentPublish=false,rowVersion=(byte[]?)null}))
                     Check(response.StatusCode==HttpStatusCode.NotFound,"student cannot configure interactive room");
@@ -1094,6 +1098,14 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     Check(response.StatusCode==HttpStatusCode.NoContent,"student requests speaking");
                 using(var response=await Send(HttpMethod.Get,interactive+"/participants",1))
                     Check(response.StatusCode==HttpStatusCode.OK,"reviewer reads grant evidence");
+                using(var response=await Send(HttpMethod.Put,coursePath+"/instructors/2",1,new{role="Instructor",displayName="Fixture instructor"}))
+                    Check(response.StatusCode==HttpStatusCode.OK,"restore scoped instructor role");
+                using(var response=await Send(HttpMethod.Post,interactive+"/join",2))
+                {
+                    Check(response.StatusCode==HttpStatusCode.OK,"assigned instructor interactive grant");
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                    Check(json.RootElement.GetProperty("role").GetString()=="Host" && json.RootElement.GetProperty("canPublish").GetBoolean(),"assigned instructor host permissions");
+                }
                 using(var response=await Send(HttpMethod.Get,classroomPath+"/live",2))
                     Check(response.StatusCode==HttpStatusCode.OK,"active private classroom join");
                 using(var response=await Send(HttpMethod.Put,classroomPath+"/attendance/2",1,new{present=true,rowVersion=(byte[]?)null}))
