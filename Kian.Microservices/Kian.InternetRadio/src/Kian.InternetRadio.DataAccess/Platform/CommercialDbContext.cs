@@ -4,6 +4,7 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 
 public sealed class CommercialDbContext(DbContextOptions<CommercialDbContext> options) : DbContext(options)
 {
+    public DbSet<PaymentIntent> PaymentIntents => Set<PaymentIntent>();
     public DbSet<TenantMarket> Markets => Set<TenantMarket>();
     public DbSet<PromotionCoupon> Coupons => Set<PromotionCoupon>();
     public DbSet<CouponRedemption> CouponRedemptions => Set<CouponRedemption>();
@@ -19,6 +20,18 @@ public sealed class CommercialDbContext(DbContextOptions<CommercialDbContext> op
 
     protected override void OnModelCreating(ModelBuilder model)
     {
+        model.Entity<PaymentIntent>(e=>
+        {
+            e.ToTable("PaymentIntent"); e.HasKey(x=>new {x.TenantId,x.Id});
+            e.Property(x=>x.Provider).HasMaxLength(40).IsUnicode(false);
+            e.Property(x=>x.Currency).HasMaxLength(3).IsUnicode(false);
+            e.Property(x=>x.Status).HasMaxLength(20).IsUnicode(false);
+            e.Property(x=>x.Amount).HasPrecision(19,4);
+            e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasIndex(x=>new {x.TenantId,x.InvoiceId}).IsUnique().HasFilter("[Status]='Pending'");
+            e.HasOne<TenantInvoice>().WithMany().HasForeignKey(x=>new {x.TenantId,x.InvoiceId})
+                .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
+        });
         model.Entity<TenantMarket>(e=>
         {
             e.ToTable("TenantMarket"); e.HasKey(x=>new {x.TenantId,x.Country,x.Currency});

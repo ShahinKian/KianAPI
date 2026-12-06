@@ -75,3 +75,20 @@ BEGIN CATCH
  IF ERROR_NUMBER() NOT IN (2601,2627) THROW;
 END CATCH;
 PRINT 'Tenant market constraints passed';
+
+DECLARE @intent uniqueidentifier=NEWID();
+INSERT dbo.PaymentIntent(TenantId,Id,InvoiceId,Provider,Currency,Amount,Status,CreatedUtc,ExpiresUtc,ActorId)
+VALUES(@tenant,@intent,@invoice,'Unassigned','EUR',20,'Pending',@now,DATEADD(minute,30,@now),1);
+BEGIN TRY
+ INSERT dbo.PaymentIntent(TenantId,Id,InvoiceId,Provider,Currency,Amount,Status,CreatedUtc,ExpiresUtc,ActorId)
+ VALUES(@tenant,NEWID(),@invoice,'Unassigned','EUR',20,'Pending',@now,DATEADD(minute,30,@now),1);
+ THROW 51007,'Duplicate pending intent accepted',1;
+END TRY
+BEGIN CATCH
+ IF ERROR_NUMBER() NOT IN (2601,2627) THROW;
+END CATCH;
+UPDATE dbo.PaymentIntent SET Status='Cancelled',CancelledUtc=@now,CancelledBy=1 WHERE TenantId=@tenant AND Id=@intent;
+INSERT dbo.PaymentIntent(TenantId,Id,InvoiceId,Provider,Currency,Amount,Status,CreatedUtc,ExpiresUtc,ActorId)
+VALUES(@tenant,NEWID(),@invoice,'Unassigned','EUR',20,'Pending',@now,DATEADD(minute,30,@now),1);
+IF EXISTS(SELECT 1 FROM dbo.TenantInvoice WHERE Id=@invoice AND Status<>'Issued') THROW 51008,'Unexpected settlement',1;
+PRINT 'Payment intent constraints passed';

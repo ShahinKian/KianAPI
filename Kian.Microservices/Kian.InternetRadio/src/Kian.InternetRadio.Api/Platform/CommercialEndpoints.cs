@@ -17,6 +17,7 @@ public static class CommercialEndpoints
         ChargeEndpoints.Map(g);
         CouponEndpoints.Map(g);
         MarketEndpoints.Map(g);
+        PaymentIntentEndpoints.Map(g);
         g.MapPost("/plans", CreatePlan).RequireAuthorization("PlatformAdmin");
         g.MapGet("/plans", ListPlans);
         g.MapPost("/subscriptions", Subscribe).RequireAuthorization("PlatformAdmin");
@@ -155,6 +156,7 @@ public static class CommercialEndpoints
         var old = await db.Payments.AsNoTracking().SingleOrDefaultAsync(x => x.Reference == input.Reference, ct);
         if (old is not null) return old.TenantId == tenant && old.InvoiceId == invoice && old.Amount == input.Amount ? Results.NoContent() : Results.Conflict();
         if (row.Status != "Issued") return Results.Conflict();
+        if(await db.PaymentIntents.AnyAsync(x=>x.TenantId==tenant && x.InvoiceId==invoice && x.Status=="Pending",ct)) return Results.Conflict("Payment intent pending.");
         var paid = await db.Payments.Where(x => x.TenantId == tenant && x.InvoiceId == invoice).SumAsync(x => x.Amount, ct);
         if (input.Amount > row.Amount - paid) return Results.BadRequest("Payment exceeds balance.");
         db.Payments.Add(new InvoicePayment { InvoiceId = invoice, TenantId = tenant, Amount = input.Amount,
