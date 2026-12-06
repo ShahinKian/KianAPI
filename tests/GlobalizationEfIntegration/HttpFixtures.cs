@@ -822,6 +822,17 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     using var runtimeJson=JsonDocument.Parse(await runtimeResponse.Content.ReadAsStringAsync(ct));
                     Check(runtimeJson.RootElement.GetProperty("status").GetString()=="Online" && !runtimeJson.RootElement.GetProperty("deliveryAvailable").GetBoolean(),"runtime not delivery authorization");
                 }
+                var encoderAdmission=new LiveTranscodingAdmission(db);
+                var encoderWorker=Guid.NewGuid();
+                var encoderLease=await encoderAdmission.ClaimAsync(tenant,liveChannelId,pilotLease.Value,encoderWorker,3,4,3,ct);
+                Check(encoderLease.HasValue,"distributed encoder admission");
+                Check(await encoderAdmission.ClaimAsync(tenant,liveChannelId,pilotLease.Value,Guid.NewGuid(),1,4,3,ct) is null,"duplicate publisher encoder denied");
+                Check(await encoderAdmission.IsCurrentAsync(tenant,liveChannelId,pilotLease.Value,encoderLease.Value,encoderWorker,ct,sourceId),"encoder lease current");
+                Check(!await encoderAdmission.IsCurrentAsync(other,liveChannelId,pilotLease.Value,encoderLease.Value,encoderWorker,ct),"foreign encoder lease denied");
+                Check(!await encoderAdmission.IsCurrentAsync(tenant,liveChannelId,pilotLease.Value,encoderLease.Value,encoderWorker,ct,Guid.NewGuid()),"foreign source denied");
+                Check(!await encoderAdmission.ReleaseAsync(tenant,encoderLease.Value,Guid.NewGuid(),ct),"foreign worker release denied");
+                Check(await encoderAdmission.ReleaseAsync(tenant,encoderLease.Value,encoderWorker,ct),"encoder lease released");
+                Check(!await encoderAdmission.IsCurrentAsync(tenant,liveChannelId,pilotLease.Value,encoderLease.Value,encoderWorker,ct),"released encoder lease invalid");
                 var audioProfiles=LiveTranscodingProfiles.Select("Audio",null,null,720,3);
                 var worker=new LiveTranscodingWorker(4,3);
                 using(var reservation=worker.TryReserve(tenant,3))

@@ -4,6 +4,7 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 
 public sealed class StreamingDbContext(DbContextOptions<StreamingDbContext> options) : DbContext(options)
 {
+    public DbSet<LiveTranscodingLease> LiveTranscodingLeases => Set<LiveTranscodingLease>();
     public DbSet<BroadcastPlan> BroadcastPlans => Set<BroadcastPlan>();
     public DbSet<BroadcastSlot> BroadcastSlots => Set<BroadcastSlot>();
     public DbSet<BroadcastExecution> BroadcastExecutions => Set<BroadcastExecution>();
@@ -20,6 +21,15 @@ public sealed class StreamingDbContext(DbContextOptions<StreamingDbContext> opti
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.Entity<LiveTranscodingLease>(e=>
+        {
+            e.ToTable("LiveTranscodingLease");e.HasKey(x=>x.Id);
+            e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasOne<LivePublisherLease>().WithMany().HasForeignKey(x=>new{x.TenantId,x.ChannelId,x.PublisherLeaseId})
+                .HasPrincipalKey(x=>new{x.TenantId,x.ChannelId,x.Id}).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x=>x.PublisherLeaseId).IsUnique().HasFilter("[EndedUtc] IS NULL");
+            e.HasIndex(x=>new{x.TenantId,x.ExpiresUtc}).HasFilter("[EndedUtc] IS NULL");
+        });
         modelBuilder.Entity<BroadcastPlan>(e =>
         {
             e.ToTable("BroadcastPlan"); e.HasKey(x => x.Id);

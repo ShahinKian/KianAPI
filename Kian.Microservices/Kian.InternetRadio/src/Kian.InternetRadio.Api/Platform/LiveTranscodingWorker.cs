@@ -75,6 +75,38 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
         return args;
     }
 
+    // Run only under an existing short-lived distributed reservation, and stop on loss of readiness.
+    // Probe output is discarded; a future publisher must implement destination fencing separately.
+    internal async Task RunReservedProbeAsync(LiveTranscodingAdmission admission,Guid tenant,Guid channel,Guid publisher,
+        Guid lease,Guid worker,Guid source,LiveTranscodingProfiles.Profile profile,string directory,CancellationToken ct)
+    {
+        if(!await admission.IsCurrentAsync(tenant,channel,publisher,lease,worker,ct,source))
+            throw new InvalidOperationException("Live encoder reservation is not current.");
+        using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        stop.CancelAfter(TimeSpan.FromSeconds(8));
+        var task=ProbeAsync(tenant,channel,source,profile,directory,stop.Token);
+        try
+        {
+            while(!task.IsCompleted)
+            {
+                await Task.WhenAny(task,Task.Delay(500,stop.Token));
+                if(task.IsCompleted)break;
+                if(stop.IsCancellationRequested || !await admission.IsCurrentAsync(tenant,channel,publisher,lease,worker,stop.Token,source))
+                    break;
+            }
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            try{await task;}catch(OperationCanceledException) when(stop.IsCancellationRequested){}
+            finally
+            {
+                using var cleanup=new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                await admission.ReleaseAsync(tenant,lease,worker,cleanup.Token);
+            }
+        }
+    }
+
     // Bounded encoder probe only: discards output. Caller must supply a lease-linked cancellation token.
     internal async Task<bool> ProbeAsync(Guid tenant,Guid channel,Guid source,
         LiveTranscodingProfiles.Profile profile,string workingDirectory,CancellationToken ct)

@@ -32,7 +32,7 @@ internal static class LiveTranscodingProfiles
         var candidates=ladder.Where(x=>x.Height<=ceiling).ToList();
         if(candidates.Count==0)candidates.Add((ceiling/2*2,400));
         return candidates.Select(x=>{
-            var scale=Math.Min((double)x.Height/height.Value,1920d/width.Value);
+            var scale=Math.Min(1d,Math.Min((double)x.Height/height.Value,1920d/width.Value));
             var w=(int)(width.Value*scale)/2*2;
             var h=(int)(height.Value*scale)/2*2;
             return new Profile($"v{h}",w,h,30,x.Rate,128);
