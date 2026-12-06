@@ -852,6 +852,14 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 Check(await encoderAdmission.RelayDeadlineAsync(other,liveChannelId,sourceId,encoderLease.Value,encoderWorker,ct) is null,"foreign relay tenant denied");
                 Check(await encoderAdmission.RelayDeadlineAsync(tenant,liveChannelId,Guid.NewGuid(),encoderLease.Value,encoderWorker,ct) is null,"foreign relay source denied");
                 Check(await encoderAdmission.ReleaseAsync(tenant,encoderLease.Value,encoderWorker,ct),"encoder lease released");
+                var staleWorker=Guid.NewGuid();
+                var staleClaim=await encoderAdmission.ClaimAsync(tenant,liveChannelId,pilotLease.Value,staleWorker,1,4,3,ct);
+                Check(staleClaim.HasValue,"stale completion fixture claim");
+                await db.LiveTranscodingLeases.Where(x=>x.Id==staleClaim.Value).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.StartedUtc,DateTimeOffset.UtcNow.AddSeconds(-20))
+                    .SetProperty(x=>x.ExpiresUtc,DateTimeOffset.UtcNow.AddSeconds(-1)),ct);
+                Check(!await encoderAdmission.ReleaseAsync(tenant,staleClaim.Value,staleWorker,ct,"Completed"),"expired worker cannot complete");
+                Check(await db.LiveTranscodingLeases.AsNoTracking().AnyAsync(x=>x.Id==staleClaim.Value && x.EndReason=="LeaseLost",ct),"expired completion recorded as lease lost");
+
                 Check(await encoderAdmission.RelayDeadlineAsync(tenant,liveChannelId,sourceId,encoderLease.Value,encoderWorker,ct) is null,"released relay denied");
                 Check(!await encoderAdmission.IsCurrentAsync(tenant,liveChannelId,pilotLease.Value,encoderLease.Value,encoderWorker,ct),"released encoder lease invalid");
                 Check(await encoderAdmission.RenewAsync(tenant,liveChannelId,pilotLease.Value,encoderLease.Value,encoderWorker,sourceId,ct) is null,"released encoder cannot renew");

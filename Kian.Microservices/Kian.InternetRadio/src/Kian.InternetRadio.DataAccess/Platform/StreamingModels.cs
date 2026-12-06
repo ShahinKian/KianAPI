@@ -76,6 +76,7 @@ public sealed class LiveRecording
     public DateTimeOffset? RetainUntilUtc {get;set;}
     public long SizeBytes {get;set;}
     public Guid? ExportContentId {get;set;}
+    public DateTimeOffset? CleanupRetryUtc {get;set;}
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid ChannelId { get; set; }
     public DateTimeOffset StartedUtc { get; set; }

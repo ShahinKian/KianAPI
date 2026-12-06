@@ -38,17 +38,23 @@ internal static class LiveRecordingArchive
     internal static async Task SweepAsync(StreamingDbContext db,string root,DateTimeOffset now,CancellationToken ct)
     {
         var rows=await db.LiveRecordingRows.AsNoTracking().Where(x=>x.GenerationId!=null && x.TenantId!=null && x.PublisherLeaseId!=null &&
-            x.RetainUntilUtc<=now && x.Status=="Archived").OrderBy(x=>x.RetainUntilUtc).ThenBy(x=>x.Id).Take(64).ToListAsync(ct);
+            x.RetainUntilUtc<=now && x.Status=="Archived" && (x.CleanupRetryUtc==null || x.CleanupRetryUtc<=now)).OrderBy(x=>x.RetainUntilUtc).ThenBy(x=>x.Id).Take(64).ToListAsync(ct);
         foreach(var row in rows)
         {
             ct.ThrowIfCancellationRequested();
             try
             {
-                if(!LiveRenditionSnapshot.DeleteGeneration(root,row.TenantId!.Value,row.ChannelId,row.PublisherLeaseId!.Value,row.GenerationId!.Value))continue;
+                if(!LiveRenditionSnapshot.DeleteGeneration(root,row.TenantId!.Value,row.ChannelId,row.PublisherLeaseId!.Value,row.GenerationId!.Value))throw new IOException("Archive cleanup refused.");
                 await db.LiveRecordingRows.Where(x=>x.Id==row.Id && x.Status=="Archived" && x.RetainUntilUtc<=now)
-                    .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,"Deleted"),ct);
+                    .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,"Deleted").SetProperty(x=>x.CleanupRetryUtc,(DateTimeOffset?)null),ct);
+                LivePlatformMetrics.Cleanup("archive","deleted");
             }
-            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){}
+            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException)
+            {
+                await db.LiveRecordingRows.Where(x=>x.Id==row.Id && x.Status=="Archived")
+                    .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.CleanupRetryUtc,(DateTimeOffset?)now.AddMinutes(5)),ct);
+                LivePlatformMetrics.Cleanup("archive","retry");
+            }
         }
     }
 }

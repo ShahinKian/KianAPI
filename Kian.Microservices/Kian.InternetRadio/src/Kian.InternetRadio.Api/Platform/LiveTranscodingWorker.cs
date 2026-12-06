@@ -82,6 +82,7 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
         Guid lease,Guid worker,Guid source,LiveTranscodingProfiles.Profile profile,string directory,CancellationToken ct,string? relaySecret=null,bool outputProbe=false,bool rollingProbe=false,string? snapshotRoot=null,bool videoProbe=false)
     {
         var reason="Failed";
+        var elapsed=Stopwatch.StartNew();
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
         // Keep this pilot bounded even when reservations can renew.
         stop.CancelAfter(TimeSpan.FromSeconds(20));
@@ -129,7 +130,8 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
             finally
             {
                 using var cleanup=new CancellationTokenSource(TimeSpan.FromSeconds(3));
-                await admission.ReleaseAsync(tenant,lease,worker,cleanup.Token,reason);
+                var released=await admission.ReleaseAsync(tenant,lease,worker,cleanup.Token,reason);
+                LivePlatformMetrics.ProbeEnded(released?reason:"Unconfirmed",elapsed.Elapsed.TotalMilliseconds);
             }
         }
     }

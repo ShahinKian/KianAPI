@@ -28,6 +28,7 @@ internal static class LiveRenditionCleanup
             catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){deleted=false;}
             var rows=db.LiveTranscodingLeases.Where(x=>x.Id==item.Id && x.TenantId==item.TenantId &&
                 x.EndedUtc<cutoff && x.SnapshotCleanedUtc==null);
+            LivePlatformMetrics.Cleanup("snapshot",deleted?"deleted":"retry");
             if(deleted)
                 cleaned+=await rows.ExecuteUpdateAsync(s=>s.SetProperty(x=>x.SnapshotCleanedUtc,(DateTimeOffset?)now)
                     .SetProperty(x=>x.SnapshotCleanupRetryUtc,(DateTimeOffset?)null),ct);

@@ -13,9 +13,9 @@ internal sealed class LiveTranscodingScheduler(IServiceScopeFactory scopes,LiveT
     {
         while(!stoppingToken.IsCancellationRequested)
         {
-            try{await TickAsync(stoppingToken);}
+            try{await TickAsync(stoppingToken);LivePlatformMetrics.Iteration("completed");}
             catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
-            catch(Exception){logger.LogWarning("Live encoder probe iteration failed; will retry.");}
+            catch(Exception){LivePlatformMetrics.Iteration("failed");logger.LogWarning("Live encoder probe iteration failed; will retry.");}
             await Task.Delay(TimeSpan.FromSeconds(5),stoppingToken);
         }
     }
