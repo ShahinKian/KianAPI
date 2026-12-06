@@ -823,6 +823,20 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     Check(runtimeJson.RootElement.GetProperty("status").GetString()=="Online" && !runtimeJson.RootElement.GetProperty("deliveryAvailable").GetBoolean(),"runtime not delivery authorization");
                 }
                 var audioProfiles=LiveTranscodingProfiles.Select("Audio",null,null,720,3);
+                var worker=new LiveTranscodingWorker(4,3);
+                using(var reservation=worker.TryReserve(tenant,3))
+                {
+                    Check(reservation is not null,"live worker admission");
+                    Check(worker.TryReserve(tenant,1) is null,"tenant encoder budget");
+                    using var otherReservation=worker.TryReserve(other,1);
+                    Check(otherReservation is not null && worker.TryReserve(other,1) is null,"aggregate encoder budget");
+                }
+                using(var recovered=worker.TryReserve(tenant,3))
+                    Check(recovered is not null,"encoder capacity released");
+                var encoderArgs=LiveTranscodingWorker.Arguments(tenant,liveChannelId,sourceId,audioProfiles[0]);
+                Check(encoderArgs.Contains("-vn") && encoderArgs.Contains("64k") &&
+                    encoderArgs.Contains($"rtmp://127.0.0.1:1935/live/{tenant:N}/{liveChannelId:N}/{sourceId:N}"),"scoped audio encoder arguments");
+
                 Check(audioProfiles.Count==3 && audioProfiles.All(x=>x.VideoKbps==0 && x.Width is null),"audio-only live ladder");
                 var videoProfiles=LiveTranscodingProfiles.Select("Video",1920,1080,720,3);
                 Check(videoProfiles.Count==3 && videoProfiles.All(x=>x.Height<=720 && x.Width<=1920),"bounded video ladder");
