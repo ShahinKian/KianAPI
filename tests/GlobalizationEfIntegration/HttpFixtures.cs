@@ -822,6 +822,21 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     using var runtimeJson=JsonDocument.Parse(await runtimeResponse.Content.ReadAsStringAsync(ct));
                     Check(runtimeJson.RootElement.GetProperty("status").GetString()=="Online" && !runtimeJson.RootElement.GetProperty("deliveryAvailable").GetBoolean(),"runtime not delivery authorization");
                 }
+                var audioProfiles=LiveTranscodingProfiles.Select("Audio",null,null,720,3);
+                Check(audioProfiles.Count==3 && audioProfiles.All(x=>x.VideoKbps==0 && x.Width is null),"audio-only live ladder");
+                var videoProfiles=LiveTranscodingProfiles.Select("Video",1920,1080,720,3);
+                Check(videoProfiles.Count==3 && videoProfiles.All(x=>x.Height<=720 && x.Width<=1920),"bounded video ladder");
+                var smallProfiles=LiveTranscodingProfiles.Select("Video",320,240,720,3);
+                Check(smallProfiles.Count==1 && smallProfiles[0].Width<=320 && smallProfiles[0].Height<=240,"no live upscale");
+                var profilePath=streaming+$"/channels/{liveChannelId:D}/transcoding/profiles";
+                using(var profileResponse=await Send(HttpMethod.Get,profilePath,1))
+                {
+                    Check(profileResponse.StatusCode==HttpStatusCode.OK,"owner live profile preview");
+                    using var profileJson=JsonDocument.Parse(await profileResponse.Content.ReadAsStringAsync(ct));
+                    Check(!profileJson.RootElement.GetProperty("executionAvailable").GetBoolean(),"no live encoder execution claim");
+                }
+                using(var profileResponse=await Send(HttpMethod.Get,profilePath,3))
+                    Check(profileResponse.StatusCode==HttpStatusCode.NotFound,"foreign live profile preview denied");
                 var audiencePath=streaming+$"/channels/{liveChannelId:D}/audience";
                 using(var audienceResponse=await Send(HttpMethod.Post,audiencePath+"/sessions",3))
                     Check(audienceResponse.StatusCode==HttpStatusCode.NotFound,"foreign audience admission denied");

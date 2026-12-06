@@ -1,0 +1,5 @@
+# Live transcoding: bounded profile planning
+
+Owner-only GET /api/v1/tenants/{tenant}/streaming/channels/{channel}/transcoding/profiles previews a server-defined ladder. Audio channels have AAC bitrate candidates 64/128/192 kbps; video channels require source width/height and offer bounded H.264/AAC candidates up to 1080p (default 720p), no upscale, even dimensions, at most four profiles (default three). Values are planning targets, not measured output. Configuration is operator-controlled; no user-controlled FFmpeg command, URL or executable. Tenant and center ownership required, no-store, no database mutation. Response explicitly reports executionAvailable=false.
+
+Next implement lease-scoped worker scheduling, aggregate CPU/memory admission, trusted input transport, aligned GOP encoding and verified rendition routing. Existing single-origin HLS remains unchanged. No FFmpeg process, master playlist, ABR switching or capacity benchmark is implemented in this commit. No migration. CI pending.
