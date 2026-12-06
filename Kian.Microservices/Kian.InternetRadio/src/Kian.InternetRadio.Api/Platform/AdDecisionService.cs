@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Kian.InternetRadio.Api.Platform;
 
-public sealed record AdRequest(Guid SessionId, string BreakKey, string Placement, Guid? ContentId, string MediaKind, int ContentDurationSeconds = 0);
+public sealed record AdRequest(Guid SessionId, string BreakKey, string Placement, Guid? ContentId, string MediaKind, int ContentDurationSeconds = 0, int MaximumAdSeconds = 300);
 public sealed record AdChoice(Guid DeliveryId, Guid CreativeId, int DurationSeconds, DateTimeOffset ExpiresUtc);
 
 public sealed class AdDecisionService(AdvertisingDbContext db)
@@ -12,16 +12,16 @@ public sealed class AdDecisionService(AdvertisingDbContext db)
     {
         var now = DateTimeOffset.UtcNow;
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+        var policy = await db.AdvertisingPolicyRows.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant && x.CenterId == center, ct);
+        if (policy is null || !policy.Enabled || policy.Mode == "AdFree" || request.MaximumAdSeconds is <1 or >600) return null;
         var existing = await db.AdDeliveryRows.AsNoTracking().SingleOrDefaultAsync(x =>
             x.TenantId == tenant && x.UserId == userId && x.SessionId == request.SessionId && x.BreakKey == request.BreakKey, ct);
         if (existing is not null)
         {
             if (existing.CenterId != center || existing.Placement != request.Placement || existing.ExpiresUtc <= now) return null;
             var old = await db.AdCreativeRows.AsNoTracking().SingleOrDefaultAsync(x => x.Id == existing.CreativeId, ct);
-            return old is null ? null : new(existing.Id, old.Id, old.DurationSeconds, existing.ExpiresUtc);
+            return old is null || !old.Active || !old.Approved || old.DurationSeconds>Math.Min(policy.MaxAdSeconds,request.MaximumAdSeconds) ? null : new(existing.Id, old.Id, old.DurationSeconds, existing.ExpiresUtc);
         }
-        var policy = await db.AdvertisingPolicyRows.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant && x.CenterId == center, ct);
-        if (policy is null || !policy.Enabled || policy.Mode == "AdFree") return null;
         if (request.Placement == "Mid" && (request.ContentDurationSeconds < policy.MinContentSeconds ||
             !request.BreakKey.StartsWith("mid-", StringComparison.Ordinal) ||
             !int.TryParse(request.BreakKey.AsSpan(4), out var offset) || offset <= 0 ||
@@ -29,7 +29,7 @@ public sealed class AdDecisionService(AdvertisingDbContext db)
         if (request.Placement == "Pre" && !policy.PreRoll || request.Placement == "Mid" && policy.MidRollSeconds <= 0 ||
             request.Placement == "Post" && !policy.PostRoll) return null;
         var categories = await db.ContextCategoryRows.Where(x => x.TenantId == tenant && x.CenterId == center &&
-            (x.ContentId == null || x.ContentId == request.ContentId)).Select(x => x.CategoryId).Distinct().ToListAsync(ct);
+            (x.ContentId == null || x.ContentId == request.ContentId) && db.AdCategoryRows.Any(c=>c.Id==x.CategoryId && c.Active)).Select(x => x.CategoryId).Distinct().ToListAsync(ct);
         // Expand mapped child categories to their active ancestors.
         var seen = categories.ToHashSet();
         for (var depth = 0; depth < 32; depth++)
@@ -53,7 +53,7 @@ public sealed class AdDecisionService(AdvertisingDbContext db)
                 && (campaign.OwnerTenantId == null || campaign.OwnerTenantId == tenant)
                 && campaign.StartUtc <= now && campaign.EndUtc > now
                 && (exclusive.Count == 0 || exclusive.Contains(campaign.AdvertiserId))
-                && creative.MediaKind == request.MediaKind && creative.DurationSeconds <= policy.MaxAdSeconds
+                && creative.MediaKind == request.MediaKind && creative.DurationSeconds <= policy.MaxAdSeconds && creative.DurationSeconds <= request.MaximumAdSeconds
                 && db.AdTargetRows.Any(t => t.CampaignId == campaign.Id && t.TenantId == tenant && !t.Excluded
                     && (t.CenterId == null || t.CenterId == center) && (t.CategoryId == null || categories.Contains(t.CategoryId.Value))
                     && (t.Placement == "Any" || t.Placement == request.Placement))

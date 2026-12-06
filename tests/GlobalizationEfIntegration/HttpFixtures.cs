@@ -947,6 +947,16 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 using(var profileResponse=await Send(HttpMethod.Get,profilePath,3))
                     Check(profileResponse.StatusCode==HttpStatusCode.NotFound,"foreign live profile preview denied");
                 var audiencePath=streaming+$"/channels/{liveChannelId:D}/audience";
+                var adStart=DateTimeOffset.UtcNow.AddMinutes(-5);
+                Check(LiveAdvertisingEndpoints.BreakKey(adStart,adStart.AddSeconds(120),60)=="live-period-2","server calculated live interval");
+                Check(LiveAdvertisingEndpoints.BreakKey(adStart,adStart.AddSeconds(135),60) is null,"outside live cue window");
+                Check(LiveAdvertisingEndpoints.BreakKey(adStart,adStart.AddSeconds(10),60) is null,"no premature live ad");
+                Check(LiveAdvertisingEndpoints.BreakKey(adStart,adStart.AddSeconds(120),10) is null,"invalid live frequency");
+                using(var adResponse=await Send(HttpMethod.Post,audiencePath+$"/sessions/{Guid.NewGuid():D}/advertising/decision",2,new {cueId=(Guid?)null}))
+                    Check(adResponse.StatusCode==HttpStatusCode.NotFound,"live ads disabled by default");
+                using(var adResponse=await Send(HttpMethod.Get,streaming+$"/channels/{liveChannelId:D}/advertising/breaks",3))
+                    Check(adResponse.StatusCode==HttpStatusCode.NotFound,"foreign live break catalog denied");
+
                 using(var audienceResponse=await Send(HttpMethod.Post,audiencePath+"/sessions",3))
                     Check(audienceResponse.StatusCode==HttpStatusCode.NotFound,"foreign audience admission denied");
                 Guid audienceId;

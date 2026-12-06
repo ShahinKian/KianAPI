@@ -24,6 +24,7 @@ public static class StreamingEndpoints
         LiveRecordingEndpoints.Map(group);
         LiveRecordingPlayback.Map(group);
         LiveRecordingConversion.Map(group);
+        LiveAdvertisingEndpoints.Map(group);
         MediaMtxAuthEndpoints.Map(app);
         group.MapPost("/centers/{center:guid}/channels", Create);
         group.MapPost("/channels/{channel:guid}/sources", AddSource).RequireAuthorization("PlatformAdmin");
@@ -112,8 +113,15 @@ public static class StreamingEndpoints
     {
         if (await Find(tenant, channel, db, access, user, true, ct) is not { AllowAds: true }) return Results.NotFound();
         if (input.DurationSeconds is < 1 or > 600 || string.IsNullOrWhiteSpace(input.CueId) || input.CueId.Length > 100) return Results.BadRequest();
-        input.Id = Guid.NewGuid(); input.ChannelId = channel; input.Status = "Scheduled"; db.LiveAdBreakRows.Add(input);
-        await db.SaveChangesAsync(ct); return Results.Ok(new { input.Id });
+        var now=DateTimeOffset.UtcNow;
+        if(input.StartUtc<now || input.StartUtc>now.AddDays(7))return Results.BadRequest();
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+        if(!await LiveFailover.LockAsync(db,tenant,channel,ct))return Results.Conflict();
+        var end=input.StartUtc.AddSeconds(input.DurationSeconds);
+        if(await db.LiveAdBreakRows.AnyAsync(x=>x.ChannelId==channel && (x.CueId==input.CueId ||
+            x.Status=="Scheduled" && x.StartUtc<end && x.StartUtc.AddSeconds(x.DurationSeconds)>input.StartUtc),ct))return Results.Conflict();
+        input.Id=Guid.NewGuid();input.ChannelId=channel;input.Status="Scheduled";db.LiveAdBreakRows.Add(input);
+        await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);return Results.Ok(new{input.Id});
     }
 
     private static async Task<IResult> AddHealth(Guid tenant, Guid channel, LiveHealth input, StreamingDbContext db,

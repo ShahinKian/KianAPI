@@ -99,7 +99,7 @@ public static class AdvertisingEndpoints
             !int.TryParse(request.BreakKey.AsSpan(4), out var offset) || offset > session.PositionSeconds ||
             session.PositionSeconds - offset > 15)) return Results.BadRequest();
         if (request.Placement is not ("Pre" or "Mid" or "Post")) return Results.BadRequest("Unsupported session placement.");
-        request = request with { ContentDurationSeconds = session.DurationSeconds };
+        request = request with { ContentDurationSeconds = session.DurationSeconds, MaximumAdSeconds = 300 };
         var result = await decision.SelectAsync(tenant, center, UserId(user), request, ct);
         return result is null ? Results.NoContent() : Results.Ok(result);
     }
