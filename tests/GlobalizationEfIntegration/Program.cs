@@ -57,3 +57,4 @@ await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE dbo.ContentRights SET All
 Check((await Visible("DE")).SequenceEqual([unrestricted]),"rights revocation");
 await tx.RollbackAsync(ct);
 Console.WriteLine("Globalization EF SQL fixtures passed.");
+await HttpFixtures.RunAsync(connection);
