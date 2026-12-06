@@ -93,6 +93,7 @@ internal static class HttpFixtures
         PlaybackEndpoints.Map(app);
         StreamingEndpoints.Map(app);
         LearningEndpoints.Map(app);
+        ClassroomPresenceEndpoints.MapWebhook(app);
         MediaTrackEndpoints.Map(app);
         var asset=Guid.NewGuid();var variant=Guid.NewGuid();
         byte[] version;
@@ -1095,6 +1096,41 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
                     Check(json.RootElement.GetProperty("canShareScreen").GetBoolean(),"host screen permission");
                 }
+                app.Configuration["Learning:Interactive:WebhookEnabled"]="true";
+                const string webhookPath="/api/v1/integrations/livekit/classroom/webhook";
+                var eventTime=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                var providerEvent=new{id="fixture-join",@event="participant_joined",createdAt=eventTime,room=new{name=$"kian-{tenant:N}-{courseId:N}-{classroomId:N}"},participant=new{identity="2",sid="PA_fixture"}};
+                var eventBody=JsonSerializer.SerializeToUtf8Bytes(providerEvent);
+                async Task<HttpStatusCode> Webhook(byte[] payload,bool valid)
+                {
+                    var digest=Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(valid?payload:new byte[]{1}));
+                    var token=new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor{
+                        Issuer="fixture-key",Expires=DateTime.UtcNow.AddMinutes(1),NotBefore=DateTime.UtcNow.AddSeconds(-5),
+                        Claims=new Dictionary<string,object>{{"sha256",digest}},
+                        SigningCredentials=new SigningCredentials(new SymmetricSecurityKey(System.Text.Encoding.UTF8.GetBytes("fixture-secret-32-bytes-minimum-123456")),SecurityAlgorithms.HmacSha256)});
+                    using var request=new HttpRequestMessage(HttpMethod.Post,webhookPath);
+                    request.Headers.Authorization=new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer",token);
+                    request.Content=new ByteArrayContent(payload);request.Content.Headers.ContentType=new System.Net.Http.Headers.MediaTypeHeaderValue("application/webhook+json");
+                    using var response=await client.SendAsync(request,ct);
+                    return response.StatusCode;
+                }
+                Check(await Webhook(eventBody,false)==HttpStatusCode.Unauthorized,"webhook body tampering denied");
+                Check(await Webhook(eventBody,true)==HttpStatusCode.NoContent,"signed provider join");
+                Check(await Webhook(eventBody,true)==HttpStatusCode.NoContent,"webhook replay idempotent");
+                using(var response=await Send(HttpMethod.Get,interactive+"/presence/2",1))
+                {
+                    Check(response.StatusCode==HttpStatusCode.OK,"owner reads provider presence");
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                    Check(json.RootElement.GetProperty("eventCount").GetInt32()==1 && json.RootElement.GetProperty("pairedPresenceSeconds").GetInt64()==0,"unpaired event not attendance");
+                }
+                var sampleStart=DateTimeOffset.FromUnixTimeSeconds(eventTime);
+                Check(ClassroomPresenceEndpoints.Duration(new[]{
+                    new ClassroomPresenceEvent{ParticipantSid="a",Kind="Joined",OccurredUtc=sampleStart},
+                    new ClassroomPresenceEvent{ParticipantSid="a",Kind="Left",OccurredUtc=sampleStart.AddSeconds(30)},
+                    new ClassroomPresenceEvent{ParticipantSid="b",Kind="Joined",OccurredUtc=sampleStart.AddSeconds(10)},
+                    new ClassroomPresenceEvent{ParticipantSid="b",Kind="Left",OccurredUtc=sampleStart.AddSeconds(40)}
+                },sampleStart,sampleStart.AddSeconds(35))==35,"presence merges overlap and clips schedule");
+                app.Configuration["Learning:Interactive:WebhookEnabled"]="false";
                 using(var response=await Send(HttpMethod.Put,interactive+"/hand",2,new{raised=true}))
                     Check(response.StatusCode==HttpStatusCode.NoContent,"student requests speaking");
                 using(var response=await Send(HttpMethod.Get,interactive+"/participants",1))

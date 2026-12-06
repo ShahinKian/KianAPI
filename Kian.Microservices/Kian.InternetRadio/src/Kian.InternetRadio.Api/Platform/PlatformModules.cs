@@ -100,7 +100,10 @@ public static class PlatformModules
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Advertising")))
             AdvertisingEndpoints.Map(app);
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Learning")) && !string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Library")))
+        {
             LearningEndpoints.Map(app);
+            ClassroomPresenceEndpoints.MapWebhook(app);
+        }
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Streaming")))
         {
             StreamingEndpoints.Map(app);
