@@ -59,7 +59,7 @@ internal static class HttpFixtures
         });
         builder.Services.AddAuthorization();
         builder.Services.AddRateLimiter(o=>o.AddFixedWindowLimiter("tenant-api",l=>
-        {l.PermitLimit=200;l.Window=TimeSpan.FromMinutes(1);}));
+        {l.PermitLimit=300;l.Window=TimeSpan.FromMinutes(1);}));
         await using var app=builder.Build();
         app.UseRouting();app.UseAuthentication();app.UseAuthorization();app.UseRateLimiter();
         app.UseMiddleware<TrustedRegionMiddleware>();
@@ -574,6 +574,41 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
             }
             using(var r=await Send(HttpMethod.Delete,Session(seekSession),2))
                 Check(r.StatusCode==HttpStatusCode.NoContent,"close seek session");
+            var qualitySession=await Start();
+            var qualityPath=Session(qualitySession)+"/quality";
+            var startupId=Guid.NewGuid();
+            var sample=new {events=new[]{new {eventId=startupId,kind="Startup",durationMilliseconds=850}}};
+            using(var r=await Send(HttpMethod.Post,qualityPath,1,sample))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"foreign session quality rejected");
+            using(var r=await Send(HttpMethod.Post,qualityPath,2,sample))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK,"quality sample accepted");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                Check(json.RootElement.GetProperty("accepted").GetInt32()==1,"quality event stored");
+            }
+            using(var r=await Send(HttpMethod.Post,qualityPath,2,sample))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK,"quality retry accepted");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                Check(json.RootElement.GetProperty("duplicates").GetInt32()==1 && json.RootElement.GetProperty("accepted").GetInt32()==0,"quality retry deduplicated");
+            }
+            using(var r=await Send(HttpMethod.Post,qualityPath,2,new {events=new[]{new {eventId=startupId,kind="Startup",durationMilliseconds=900}}}))
+                Check(r.StatusCode==HttpStatusCode.Conflict,"quality conflicting replay rejected");
+            using(var r=await Send(HttpMethod.Post,qualityPath,2,new {events=new[]{new {eventId=Guid.NewGuid(),kind="Buffering",durationMilliseconds=-1}}}))
+                Check(r.StatusCode==HttpStatusCode.BadRequest,"negative buffering rejected");
+            var summaryPath=playback+$"/centers/{center:D}/quality/summary";
+            using(var r=await Send(HttpMethod.Get,summaryPath,2))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"viewer quality summary denied");
+            using(var r=await Send(HttpMethod.Get,summaryPath,1))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK && r.Headers.CacheControl?.NoStore==true,"owner quality summary");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                Check(json.RootElement.GetProperty("items")[0].GetProperty("count").GetInt64()==1,"quality summary excludes duplicates");
+            }
+            using(var r=await Send(HttpMethod.Delete,Session(qualitySession),2))
+                Check(r.StatusCode==HttpStatusCode.NoContent,"quality session ended");
+            using(var r=await Send(HttpMethod.Post,qualityPath,2,sample))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"ended session quality rejected");
             // Newly restricted content invalidates an unpinned existing session.
             var regionalSession=await Start();
             await using(var scope=app.Services.CreateAsyncScope())

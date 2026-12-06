@@ -17,6 +17,7 @@ public static class PlaybackEndpoints
         g.MapPut("/sessions/{session:guid}/heartbeat", Heartbeat);
         g.MapDelete("/sessions/{session:guid}", End);
         PlaybackHistoryEndpoints.Map(g);
+        PlaybackQualityEndpoints.Map(g);
     }
 
     private static long Uid(ClaimsPrincipal user) =>

@@ -33,6 +33,7 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
     public DbSet<ContentKeyword> Keywords => Set<ContentKeyword>();
     public DbSet<PlaybackWatermarkPolicy> PlaybackWatermarkPolicies => Set<PlaybackWatermarkPolicy>();
     public DbSet<PlaybackWatermarkAudit> PlaybackWatermarkAudits => Set<PlaybackWatermarkAudit>();
+    public DbSet<PlaybackQualityEvent> PlaybackQualityEvents => Set<PlaybackQualityEvent>();
     public DbSet<PlaybackSession> PlaybackSessions => Set<PlaybackSession>();
     public DbSet<Brand> Brands => Set<Brand>();
     public DbSet<BrandCenter> BrandCenters => Set<BrandCenter>();
@@ -295,6 +296,15 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
         {
             e.ToTable("PlaybackWatermarkAudit"); e.HasKey(x=>x.Id);
             e.HasIndex(x=>new { x.TenantId,x.SessionId,x.CreatedUtc });
+        });
+        model.Entity<PlaybackQualityEvent>(e =>
+        {
+            e.ToTable("PlaybackQualityEvent");e.HasKey(x=>new {x.TenantId,x.SessionId,x.EventId});
+            e.Property(x=>x.Kind).HasMaxLength(20).IsUnicode(false);
+            e.Property(x=>x.ErrorCode).HasMaxLength(20).IsUnicode(false);
+            e.HasOne<PlaybackSession>().WithMany().HasForeignKey(x=>new {x.TenantId,x.SessionId})
+                .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x=>new {x.TenantId,x.ReceivedUtc});
         });
         model.Entity<PlaybackSession>(e =>
         {
