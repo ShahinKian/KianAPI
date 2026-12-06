@@ -58,6 +58,7 @@ public sealed class LearningDbContext(DbContextOptions<LearningDbContext> option
         });
         b.Entity<LearningCompletion>(e=>{
             e.ToTable("LearningCompletion");e.HasKey(x=>new{x.TenantId,x.CourseId,x.UserId});
+            e.Property(x=>x.RevocationReason).HasMaxLength(500);
             e.HasOne<LearningEnrollment>().WithMany().HasForeignKey(x=>new{x.TenantId,x.CourseId,x.UserId}).OnDelete(DeleteBehavior.Restrict);
         });
         b.Entity<LearningInstructor>(e=>{

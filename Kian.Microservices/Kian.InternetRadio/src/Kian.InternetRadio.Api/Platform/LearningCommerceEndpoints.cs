@@ -49,7 +49,7 @@ internal static class LearningCommerceEndpoints
     private static async Task<bool> Eligible(LearningDbContext db,Guid tenant,Guid course,long actor,CancellationToken ct)=>
         await db.Courses.AnyAsync(x=>x.TenantId==tenant && x.Id==course && x.Status=="Published",ct) &&
         !await db.Prerequisites.AnyAsync(x=>x.TenantId==tenant && x.CourseId==course &&
-            !db.Completions.Any(v=>v.TenantId==tenant && v.CourseId==x.RequiredCourseId && v.UserId==actor),ct);
+            !db.Completions.Any(v=>v.TenantId==tenant && v.CourseId==x.RequiredCourseId && v.UserId==actor && v.RevokedUtc==null),ct);
     private static async Task<bool> Fulfill(LearningDbContext db,LearningOrder row,DateTimeOffset now,CancellationToken ct)
     {
         if(!await Eligible(db,row.TenantId,row.CourseId,row.UserId,ct))return false;

@@ -128,16 +128,16 @@ VALUES({variant},{tenant},{asset},N'HLS',N'fixture',N'master.m3u8',100,{now})",c
         {
             var address=app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
             using var client=new HttpClient{BaseAddress=new Uri(address)};
-            string Token(long actor)=>new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+            string Token(long actor,bool platformAdmin=false)=>new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
             {
                 Issuer=issuer,Audience=issuer,Expires=DateTime.UtcNow.AddMinutes(5),
-                Subject=new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier,actor.ToString(System.Globalization.CultureInfo.InvariantCulture))]),
+                Subject=new ClaimsIdentity(new[]{new Claim(ClaimTypes.NameIdentifier,actor.ToString(System.Globalization.CultureInfo.InvariantCulture))}.Concat(platformAdmin?new[]{new Claim(ClaimTypes.Role,"Admin")}:Array.Empty<Claim>())),
                 SigningCredentials=new SigningCredentials(key,SecurityAlgorithms.HmacSha256)
             });
-            async Task<HttpResponseMessage> Send(HttpMethod method,string path,long? actor=null,object? body=null,bool spoof=false)
+            async Task<HttpResponseMessage> Send(HttpMethod method,string path,long? actor=null,object? body=null,bool spoof=false,bool platformAdmin=false)
             {
                 using var request=new HttpRequestMessage(method,path);
-                if(actor.HasValue)request.Headers.Authorization=new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer",Token(actor.Value));
+                if(actor.HasValue)request.Headers.Authorization=new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer",Token(actor.Value,platformAdmin));
                 if(body is not null)request.Content=JsonContent.Create(body);
                 if(spoof)request.Headers.Add("X-Kian-Edge-Country","DE");
                 return await client.SendAsync(request,ct);
@@ -1084,6 +1084,27 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     Check(response.StatusCode==HttpStatusCode.OK,"revoked certificate remains visible");
                     using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));Check(!json.RootElement.GetProperty("valid").GetBoolean(),"revoked certificate invalid");
                 }
+                using(var response=await Send(HttpMethod.Post,coursePath+"/completions/2/revoke",2,new{reason="fixture"}))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"student cannot revoke completion");
+                using(var response=await Send(HttpMethod.Post,coursePath+"/completions/2/revoke",1,new{reason="fixture"}))
+                    Check(response.StatusCode==HttpStatusCode.NoContent,"owner revokes completion");
+                using(var response=await Send(HttpMethod.Post,coursePath+"/completions/2",1))
+                    Check(response.StatusCode==HttpStatusCode.Conflict,"revoked review cannot silently reissue");
+                app.Configuration["Learning:Commerce:ManualConfirmationEnabled"]="true";
+                var paidOrder=Guid.NewGuid();
+                using(var response=await Send(HttpMethod.Put,coursePath+$"/orders/{paidOrder:D}",2,new{currency="EUR",expectedAmount=25m,expectedAccessDays=30}))
+                    Check(response.StatusCode==HttpStatusCode.OK,"paid order for confirmation");
+                var confirmPath=learning+$"/orders/{paidOrder:D}/confirm";
+                var payment=new{amount=25m,currency="EUR",reference="fixture-"+paidOrder.ToString("N")};
+                using(var response=await Send(HttpMethod.Put,confirmPath,2,payment,platformAdmin:true))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"admin cannot confirm own payment");
+                using(var response=await Send(HttpMethod.Put,confirmPath,1,payment,platformAdmin:true))
+                {
+                    Check(response.StatusCode==HttpStatusCode.OK,"admin confirmed reconciled payment");
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));Check(json.RootElement.GetProperty("status").GetString()=="Fulfilled","paid order fulfilled");
+                }
+                using(var response=await Send(HttpMethod.Put,confirmPath,1,payment,platformAdmin:true))
+                    Check(response.StatusCode==HttpStatusCode.OK,"paid confirmation retry");
                 using(var response=await Send(HttpMethod.Delete,coursePath+"/enrollments/2",1))Check(response.StatusCode==HttpStatusCode.NoContent,"revoke enrollment");
                 using(var response=await Send(HttpMethod.Put,progressPath,2,new{percent=100}))Check(response.StatusCode==HttpStatusCode.NotFound,"revoked progress denied");
                 var audiencePath=streaming+$"/channels/{liveChannelId:D}/audience";

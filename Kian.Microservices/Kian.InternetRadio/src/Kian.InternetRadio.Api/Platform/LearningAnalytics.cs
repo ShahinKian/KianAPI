@@ -23,7 +23,7 @@ internal static class LearningAnalytics
         var activeCount=await active.LongCountAsync(ct);
         var lessonCount=await lessons.LongCountAsync(ct);
         var sum=await progress.SumAsync(x=>(long?)x.Percent,ct)??0;
-        var reviewed=await active.LongCountAsync(e=>db.Completions.Any(v=>v.TenantId==tenant && v.CourseId==course && v.UserId==e.UserId),ct);
+        var reviewed=await active.LongCountAsync(e=>db.Completions.Any(v=>v.TenantId==tenant && v.CourseId==course && v.UserId==e.UserId && v.RevokedUtc==null),ct);
         return Results.Ok(new{activeStudents=activeCount,lessonCount,reviewedActiveStudents=reviewed,
             selfReportedAverage=activeCount==0 || lessonCount==0?0:Math.Round(sum/((decimal)activeCount*lessonCount),2),
             selfReported=true,assessmentVerified=false});

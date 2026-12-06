@@ -31,7 +31,7 @@ internal static class LearningCertificates
         var row=await db.Courses.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==course && (x.Status=="Published" || x.Status=="Archived"),ct);
         if(row is null)return Results.NotFound();
         var completed=await db.Completions.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.CourseId==course && x.UserId==actor,ct);
-        if(completed is null)return Results.Conflict("Reviewed completion required.");
+        if(completed is null || completed.RevokedUtc is not null)return Results.Conflict("Reviewed completion required.");
         var existing=await db.Certificates.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.CourseId==course && x.UserId==actor,ct);
         if(existing is not null)return existing.RevokedUtc==null && existing.Culture==culture?Results.Ok(View(existing)):Results.Conflict();
         var translation=await db.Translations.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.CourseId==course && x.Culture==culture,ct);

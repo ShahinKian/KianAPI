@@ -18,6 +18,7 @@ internal static class LearningPaths
         g.MapPut("/courses/{course:guid}/lessons/{lesson:guid}/release",Release);
         g.MapPost("/courses/{course:guid}/completions/{actor:long}",Verify);
         g.MapGet("/courses/{course:guid}/students",Students);
+        g.MapPost("/courses/{course:guid}/completions/{actor:long}/revoke",RevokeCompletion);
     }
     public sealed record PathInput(string Title,string Culture);
     private static async Task<IResult> Create(Guid tenant,Guid center,PathInput input,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,CancellationToken ct)
@@ -54,8 +55,10 @@ internal static class LearningPaths
             join course in db.Courses on new{link.TenantId,Id=link.CourseId} equals new{course.TenantId,course.Id}
             where course.CenterId==row.CenterId && (owner||course.Status=="Published")
             orderby link.Position select new{course.Id,course.Title,link.Position,
-            completed=db.Completions.Any(x=>x.TenantId==tenant && x.CourseId==course.Id && x.UserId==actor)}).Take(100).ToListAsync(ct);
-        return Results.Ok(new{row.Id,row.Title,row.Culture,row.Published,row.RowVersion,courses});
+            completed=db.Completions.Any(x=>x.TenantId==tenant && x.CourseId==course.Id && x.UserId==actor && x.RevokedUtc==null)}).Take(100).ToListAsync(ct);
+        var total=await db.PathCourses.CountAsync(x=>x.TenantId==tenant && x.PathId==path,ct);
+        return Results.Ok(new{row.Id,row.Title,row.Culture,row.Published,row.RowVersion,courses,
+            pathCompleted=row.Published && total>0 && courses.Count==total && courses.All(x=>x.completed)});
     }
     public sealed record PositionInput(int Position);
     private static async Task<IResult> Add(Guid tenant,Guid path,Guid course,PositionInput input,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,CancellationToken ct)
@@ -115,12 +118,29 @@ internal static class LearningPaths
         if(!await Reviewer(tenant,course,db,access,user,true,ct))return Results.NotFound();
         var now=DateTimeOffset.UtcNow;
         if(!await db.Enrollments.AnyAsync(x=>x.TenantId==tenant && x.CourseId==course && x.UserId==actor && x.RevokedUtc==null && x.StartsUtc<=now && x.EndsUtc>now,ct))return Results.NotFound();
-        if(await db.Completions.AnyAsync(x=>x.TenantId==tenant && x.CourseId==course && x.UserId==actor,ct))return Results.NoContent();
+        var previous=await db.Completions.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.CourseId==course && x.UserId==actor,ct);
+        if(previous is not null)return previous.RevokedUtc is null?Results.NoContent():Results.Conflict("Completion revoked.");
         var lessons=db.Lessons.Where(x=>x.TenantId==tenant && x.CourseId==course);
         if(!await lessons.AnyAsync(ct) || await lessons.AnyAsync(l=>!db.Progress.Any(p=>p.TenantId==tenant && p.CourseId==course && p.LessonId==l.Id && p.UserId==actor && p.Percent==100),ct))return Results.Conflict();
         db.Completions.Add(new(){TenantId=tenant,CourseId=course,UserId=actor,VerifiedBy=reviewer,VerifiedUtc=now});
         try{await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);}catch(DbUpdateException){return Results.Conflict();}
         return Results.NoContent();
+    }
+    public sealed record RevokeCompletionInput(string Reason);
+    private static async Task<IResult> RevokeCompletion(Guid tenant,Guid course,long actor,RevokeCompletionInput input,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,CancellationToken ct)
+    {
+        var issuer=AudienceEntitlement.Actor(user);
+        if(issuer<=0 || issuer==actor || await LearningEndpoints.Allowed(db,access,user,tenant,course,true,ct) is null)return Results.NotFound();
+        if(string.IsNullOrWhiteSpace(input.Reason) || input.Reason.Length>500)return Results.BadRequest();
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+        var now=DateTimeOffset.UtcNow;
+        var reason=input.Reason.Trim();
+        var changed=await db.Completions.Where(x=>x.TenantId==tenant && x.CourseId==course && x.UserId==actor && x.RevokedUtc==null)
+            .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.RevokedUtc,(DateTimeOffset?)now).SetProperty(x=>x.RevokedBy,(long?)issuer).SetProperty(x=>x.RevocationReason,reason),ct);
+        if(changed!=1)return Results.Conflict();
+        await db.Certificates.Where(x=>x.TenantId==tenant && x.CourseId==course && x.UserId==actor && x.RevokedUtc==null)
+            .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.RevokedUtc,(DateTimeOffset?)now).SetProperty(x=>x.RevokedBy,(long?)issuer).SetProperty(x=>x.RevocationReason,reason),ct);
+        await tx.CommitAsync(ct);return Results.NoContent();
     }
     private static async Task<IResult> Students(Guid tenant,Guid course,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct,int page=1,int size=25)
     {
@@ -129,6 +149,6 @@ internal static class LearningPaths
         if(page is <1 or >1000 || size is <1 or >100)return Results.BadRequest();
         return Results.Ok(await db.Enrollments.AsNoTracking().Where(x=>x.TenantId==tenant && x.CourseId==course)
             .OrderBy(x=>x.UserId).Skip((page-1)*size).Take(size).Select(x=>new{x.UserId,x.StartsUtc,x.EndsUtc,x.RevokedUtc,
-            completed=db.Completions.Any(v=>v.TenantId==tenant && v.CourseId==course && v.UserId==x.UserId)}).ToListAsync(ct));
+            completed=db.Completions.Any(v=>v.TenantId==tenant && v.CourseId==course && v.UserId==x.UserId && v.RevokedUtc==null)}).ToListAsync(ct));
     }
 }

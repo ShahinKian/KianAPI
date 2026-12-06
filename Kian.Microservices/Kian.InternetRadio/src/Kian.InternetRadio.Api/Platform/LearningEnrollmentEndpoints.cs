@@ -22,7 +22,7 @@ internal static class LearningEnrollmentEndpoints
         if(!await radio.CompanyUsers.AnyAsync(x=>x.UserId==actor && x.Company.PublicId==tenant && x.Company.IsActive && !x.Company.IsDeleted,ct))return Results.NotFound();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         if(!await db.Courses.AnyAsync(x=>x.TenantId==tenant && x.Id==course && x.Status=="Published",ct))return Results.NotFound();
-        if(await db.Prerequisites.AnyAsync(x=>x.TenantId==tenant && x.CourseId==course && !db.Completions.Any(v=>v.TenantId==tenant && v.CourseId==x.RequiredCourseId && v.UserId==actor),ct))return Results.Conflict("Prerequisite completion required.");
+        if(await db.Prerequisites.AnyAsync(x=>x.TenantId==tenant && x.CourseId==course && !db.Completions.Any(v=>v.TenantId==tenant && v.CourseId==x.RequiredCourseId && v.UserId==actor && v.RevokedUtc==null),ct))return Results.Conflict("Prerequisite completion required.");
         var row=await db.Enrollments.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.CourseId==course && x.UserId==actor,ct);
         if(row is null)
         {

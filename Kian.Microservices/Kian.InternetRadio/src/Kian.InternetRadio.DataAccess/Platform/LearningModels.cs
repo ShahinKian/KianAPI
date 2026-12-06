@@ -124,4 +124,7 @@ public sealed class LearningCompletion
     public long UserId {get;set;}
     public long VerifiedBy {get;set;}
     public DateTimeOffset VerifiedUtc {get;set;}
+    public DateTimeOffset? RevokedUtc {get;set;}
+    public long? RevokedBy {get;set;}
+    public string? RevocationReason {get;set;}
 }
