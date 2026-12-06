@@ -5,7 +5,8 @@ case "$variant" in
   fmp4|lowLatency) ;;
   *) echo "Unsupported HLS variant: $variant" >&2; exit 2 ;;
 esac
-name="kian-hls-smoke-$"
+name="kian-hls-smoke-${variant}-${BASHPID}"
+[[ "$name" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || { echo "Invalid generated container name" >&2; exit 2; }
 tmp="$(mktemp -d)"
 cleanup(){
   local rc=$?
