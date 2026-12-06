@@ -847,42 +847,8 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     Check(mediaResponse.StatusCode==HttpStatusCode.ServiceUnavailable,"missing private origin fails closed");
                 using(var mediaResponse=await Send(HttpMethod.Get,hlsPath+"?external=1",2))
                     Check(mediaResponse.StatusCode==HttpStatusCode.BadRequest,"unexpected HLS query denied");
-                app.Configuration["LiveStreaming:Hls:Origin"]="https://fixture.invalid/";
-                app.Configuration["LiveStreaming:Hls:OriginSecret"]=new string('a',64);
-                liveOrigin.ExpectedPath=$"/live/{tenant:N}/{liveChannelId:N}/{sourceId:N}/";
-                // Refresh observation before delivery tests; no production clock bypass.
-                await db.LivePublisherLeases.Where(x=>x.Id==pilotLease.Value).ExecuteUpdateAsync(x=>x.SetProperty(y=>y.LastReadyUtc,(DateTimeOffset?)DateTimeOffset.UtcNow),ct);
-                using(var mediaResponse=await Send(HttpMethod.Get,hlsPath,2))
-                {
-                    Check(mediaResponse.StatusCode==HttpStatusCode.OK && mediaResponse.Headers.CacheControl?.NoStore==true,"authorized live manifest");
-                    Check((await mediaResponse.Content.ReadAsStringAsync(ct)).Contains("seg1.mp4"),"manifest relative segment");
-                }
-                var segmentPath=hlsPath.Replace("index.m3u8","seg1.mp4");
-                using(var mediaResponse=await Send(HttpMethod.Get,segmentPath,2))
-                    Check(mediaResponse.StatusCode==HttpStatusCode.OK && (await mediaResponse.Content.ReadAsByteArrayAsync(ct)).SequenceEqual(new byte[]{1,2,3,4}),"authorized live segment");
-                var budget=app.Services.GetRequiredService<LiveHlsBudget>();
-                for(var slot=0;slot<LiveHlsBudget.Maximum;slot++)Check(budget.TryEnter(),"budget slot available");
-                try
-                {
-                    using var mediaResponse=await Send(HttpMethod.Get,hlsPath,2);
-                    Check(mediaResponse.StatusCode==HttpStatusCode.TooManyRequests,"live delivery overload rejected");
-                }
-                finally{for(var slot=0;slot<LiveHlsBudget.Maximum;slot++)budget.Exit();}
-                liveOrigin.Oversize=true;
-                using(var mediaResponse=await Send(HttpMethod.Get,segmentPath,2))
-                    Check(mediaResponse.StatusCode==HttpStatusCode.BadGateway,"oversized origin response rejected");
-                liveOrigin.Oversize=false;
-                liveOrigin.BeforeResponse=async ()=>
-                {
-                    await using var revokedScope=app.Services.CreateAsyncScope();
-                    var revokedDb=revokedScope.ServiceProvider.GetRequiredService<StreamingDbContext>();
-                    await revokedDb.LivePublisherLeases.Where(x=>x.Id==pilotLease.Value)
-                        .ExecuteUpdateAsync(x=>x.SetProperty(y=>y.LastReadyUtc,(DateTimeOffset?)null),ct);
-                };
-                using(var mediaResponse=await Send(HttpMethod.Get,segmentPath,2))
-                    Check(mediaResponse.StatusCode==HttpStatusCode.NotFound,"readiness withdrawn during origin fetch denies delivery");
-                liveOrigin.BeforeResponse=null;
-                await db.LivePublisherLeases.Where(x=>x.Id==pilotLease.Value).ExecuteUpdateAsync(x=>x.SetProperty(y=>y.LastReadyUtc,(DateTimeOffset?)DateTimeOffset.UtcNow),ct);
+                await CheckLiveDeliveryAsync(app,db,liveOrigin,tenant,liveChannelId,sourceId,pilotLease.Value,hlsPath,
+                    (method,path,actor)=>Send(method,path,actor),ct);
                 app.Configuration["LiveStreaming:Hls:Enabled"]="false";
                 Check(LiveHlsEndpoints.Rewrite("#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:2,\nseg1.mp4\n") is not null,"relative manifest accepted");
                 Check(LiveHlsEndpoints.Rewrite("#EXTM3U\nhttps://evil.invalid/seg.ts\n") is null,"external manifest URI rejected");
@@ -948,6 +914,51 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
         }
         finally{await app.StopAsync(CancellationToken.None);}
     }
+    private static async Task CheckLiveDeliveryAsync(WebApplication app,StreamingDbContext db,FixtureLiveOrigin liveOrigin,
+        Guid tenant,Guid channelId,Guid sourceId,Guid publisherId,string hlsPath,
+        Func<HttpMethod,string,long,Task<HttpResponseMessage>> send,CancellationToken ct)
+    {
+        static void Check(bool success,string name)
+        {if(!success)throw new InvalidOperationException("HTTP fixture failed: "+name);Console.WriteLine("Passed HTTP: "+name);}
+        app.Configuration["LiveStreaming:Hls:Origin"]="https://fixture.invalid/";
+        app.Configuration["LiveStreaming:Hls:OriginSecret"]=new string('a',64);
+        liveOrigin.ExpectedPath=$"/live/{tenant:N}/{channelId:N}/{sourceId:N}/";
+        // Refresh observation before delivery tests; no production clock bypass.
+        await db.LivePublisherLeases.Where(x=>x.Id==publisherId).ExecuteUpdateAsync(x=>x.SetProperty(y=>y.LastReadyUtc,(DateTimeOffset?)DateTimeOffset.UtcNow),ct);
+        using(var mediaResponse=await send(HttpMethod.Get,hlsPath,2))
+        {
+            Check(mediaResponse.StatusCode==HttpStatusCode.OK && mediaResponse.Headers.CacheControl?.NoStore==true,"authorized live manifest");
+            Check((await mediaResponse.Content.ReadAsStringAsync(ct)).Contains("seg1.mp4"),"manifest relative segment");
+        }
+        var segmentPath=hlsPath.Replace("index.m3u8","seg1.mp4");
+        using(var mediaResponse=await send(HttpMethod.Get,segmentPath,2))
+            Check(mediaResponse.StatusCode==HttpStatusCode.OK && (await mediaResponse.Content.ReadAsByteArrayAsync(ct)).SequenceEqual(new byte[]{1,2,3,4}),"authorized live segment");
+        var budget=app.Services.GetRequiredService<LiveHlsBudget>();
+        for(var slot=0;slot<LiveHlsBudget.Maximum;slot++)Check(budget.TryEnter(),"budget slot available");
+        try
+        {
+            using var mediaResponse=await send(HttpMethod.Get,hlsPath,2);
+            Check(mediaResponse.StatusCode==HttpStatusCode.TooManyRequests,"live delivery overload rejected");
+        }
+        finally{for(var slot=0;slot<LiveHlsBudget.Maximum;slot++)budget.Exit();}
+        liveOrigin.Oversize=true;
+        using(var mediaResponse=await send(HttpMethod.Get,segmentPath,2))
+            Check(mediaResponse.StatusCode==HttpStatusCode.BadGateway,"oversized origin response rejected");
+        liveOrigin.Oversize=false;
+        liveOrigin.BeforeResponse=async ()=>
+        {
+            await using var revokedScope=app.Services.CreateAsyncScope();
+            var revokedDb=revokedScope.ServiceProvider.GetRequiredService<StreamingDbContext>();
+            await revokedDb.LivePublisherLeases.Where(x=>x.Id==publisherId)
+                .ExecuteUpdateAsync(x=>x.SetProperty(y=>y.LastReadyUtc,(DateTimeOffset?)null),ct);
+        };
+        using(var mediaResponse=await send(HttpMethod.Get,segmentPath,2))
+            Check(mediaResponse.StatusCode==HttpStatusCode.NotFound,"readiness withdrawn during origin fetch denies delivery");
+        liveOrigin.BeforeResponse=null;
+        await db.LivePublisherLeases.Where(x=>x.Id==publisherId).ExecuteUpdateAsync(x=>x.SetProperty(y=>y.LastReadyUtc,(DateTimeOffset?)DateTimeOffset.UtcNow),ct);
+
+    }
+
 }
 
 internal sealed class FixtureLiveOrigin:HttpMessageHandler
