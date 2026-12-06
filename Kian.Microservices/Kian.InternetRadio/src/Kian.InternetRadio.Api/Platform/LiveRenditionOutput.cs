@@ -22,6 +22,20 @@ internal sealed partial class LiveRenditionOutput : IDisposable
     [GeneratedRegex(@"^a[01]_(?:index\.m3u8|seg[0-9]{6}\.ts)$",RegexOptions.CultureInvariant)]
     private static partial Regex Resource();
 
+    internal static bool ValidResource(string name)=>Resource().IsMatch(name);
+
+    internal IEnumerable<string> ReferencedResources()
+    {
+        yield return "master.m3u8";
+        for(var i=0;i<2;i++)
+        {
+            var name=$"a{i}_index.m3u8";
+            yield return name;
+            foreach(var segment in File.ReadAllLines(Path.Combine(DirectoryPath,name)).Select(x=>x.Trim()).Where(x=>x.Length>0 && !x.StartsWith('#')))
+                yield return segment;
+        }
+    }
+
     internal static IReadOnlyList<string> Arguments(Guid tenant,Guid channel,Guid source,Guid lease,Guid worker,string secret,bool rolling=false)
     {
         if(tenant==Guid.Empty || channel==Guid.Empty || source==Guid.Empty || lease==Guid.Empty || worker==Guid.Empty ||

@@ -886,6 +886,19 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                         File.WriteAllText(Path.Combine(outputPath,$"a{rendition}_index.m3u8"),manifest+"#EXT-X-ENDLIST\n");
                     }
                     Check(output.Validate(),"private output manifest graph validated");
+                    var snapshotRoot=Path.Combine(Path.GetTempPath(),"kian-snapshot-fixture-"+Guid.NewGuid().ToString("N"));
+                    try
+                    {
+                        var target=LiveRenditionSnapshot.DirectoryFor(snapshotRoot,tenant,liveChannelId,pilotLease.Value,Guid.NewGuid())!;
+                        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                        Check(await LiveRenditionSnapshot.PublishAsync(output,target,false,ct),"atomic private snapshot publication");
+                        Check(!await LiveRenditionSnapshot.PublishAsync(output,target,false,ct),"snapshot cannot overwrite generation");
+                        Check(await LiveRenditionSnapshot.ReadAsync(target,"a0_seg000000.ts",ct) is {Length:3},"private segment read");
+                        Check(await LiveRenditionSnapshot.ReadAsync(target,"../master.m3u8",ct) is null,"snapshot traversal rejected");
+                        Check(LiveRenditionSnapshot.DirectoryFor("relative",tenant,liveChannelId,pilotLease.Value,Guid.NewGuid()) is null,"relative snapshot root rejected");
+                    }
+                    finally{if(Directory.Exists(snapshotRoot))Directory.Delete(snapshotRoot,true);}
+
                     Check(output.Validate(true),"rolling window with three segments accepted");
                     File.WriteAllBytes(Path.Combine(outputPath,"a0_seg000003.ts"),[1,2,3]);
                     Check(!output.Validate(true),"unreferenced future segment rejected");
