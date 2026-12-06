@@ -22,18 +22,26 @@ internal sealed partial class LiveRenditionOutput : IDisposable
     [GeneratedRegex(@"^a[01]_(?:index\.m3u8|seg[0-9]{6}\.ts)$",RegexOptions.CultureInvariant)]
     private static partial Regex Resource();
 
-    internal static IReadOnlyList<string> Arguments(Guid tenant,Guid channel,Guid source,Guid lease,Guid worker,string secret)
+    internal static IReadOnlyList<string> Arguments(Guid tenant,Guid channel,Guid source,Guid lease,Guid worker,string secret,bool rolling=false)
     {
         if(tenant==Guid.Empty || channel==Guid.Empty || source==Guid.Empty || lease==Guid.Empty || worker==Guid.Empty ||
             secret is not {Length:64} || !secret.All(char.IsAsciiHexDigit))
             throw new ArgumentException("Invalid encoder scope.");
-        return ["-nostdin","-v","error","-protocol_whitelist","rtmp,tcp","-rw_timeout","5000000",
+        var args=new List<string>{"-nostdin","-v","error","-protocol_whitelist","rtmp,tcp","-rw_timeout","5000000",
             "-i",$"rtmp://127.0.0.1:1935/live/{tenant:N}/{channel:N}/{source:N}?user=kian-transcoder-{lease:N}-{worker:N}&pass={secret}",
             "-map_metadata","-1","-map_chapters","-1","-vn","-map","0:a:0","-map","0:a:0",
             "-c:a","aac","-b:a:0","64k","-b:a:1","128k","-threads:a","1","-t","5",
             "-f","hls","-hls_time","1","-hls_list_size","6","-hls_flags","temp_file+independent_segments",
             "-master_pl_name","master.m3u8","-var_stream_map","a:0 a:1",
-            "-hls_segment_filename","a%v_seg%06d.ts","a%v_index.m3u8"];
+            "-hls_segment_filename","a%v_seg%06d.ts","a%v_index.m3u8"};
+        if(rolling)
+        {
+            args[args.IndexOf("-t")+1]="12";
+            args[args.IndexOf("-hls_list_size")+1]="3";
+            args[args.IndexOf("-hls_flags")+1]="temp_file+independent_segments+delete_segments";
+            args.InsertRange(args.IndexOf("-master_pl_name"),["-hls_delete_threshold","1"]);
+        }
+        return args;
     }
 
     internal bool WithinBudget()
@@ -49,7 +57,7 @@ internal sealed partial class LiveRenditionOutput : IDisposable
         return true;
     }
 
-    internal bool Validate()
+    internal bool Validate(bool rolling=false)
     {
         if(!WithinBudget())return false;
         var files=new DirectoryInfo(DirectoryPath).GetFiles();
@@ -69,7 +77,7 @@ internal sealed partial class LiveRenditionOutput : IDisposable
             var text=File.ReadAllText(path);
             if(LiveHlsEndpoints.Rewrite(text) is null || !text.Contains("#EXT-X-ENDLIST",StringComparison.Ordinal))return false;
             var segments=text.Split('\n').Select(x=>x.Trim()).Where(x=>x.Length>0 && !x.StartsWith('#')).ToArray();
-            if(segments.Length is <3 or >6)return false;
+            if(segments.Length is <3 or >6 || rolling && segments.Length!=3)return false;
             foreach(var segment in segments)
             {
                 if(!Resource().IsMatch(segment) || !segment.StartsWith($"a{i}_seg",StringComparison.Ordinal) ||
@@ -78,7 +86,17 @@ internal sealed partial class LiveRenditionOutput : IDisposable
                 if(!file.Exists || file.Length==0)return false;
             }
         }
-        return expected.SetEquals(files.Select(x=>x.Name));
+        if(!rolling)return expected.SetEquals(files.Select(x=>x.Name));
+        // Only one retired segment per rendition may remain after the rolling window closes.
+        for(var i=0;i<2;i++)
+        {
+            var prefix=$"a{i}_seg";
+            var retired=files.Where(x=>!expected.Contains(x.Name) && x.Name.StartsWith(prefix,StringComparison.Ordinal)).ToArray();
+            if(retired.Length>1)return false;
+            var first=expected.Where(x=>x.StartsWith(prefix,StringComparison.Ordinal)).OrderBy(x=>x,StringComparer.Ordinal).First();
+            if(retired.Any(x=>string.CompareOrdinal(x.Name,first)>=0))return false;
+        }
+        return true;
     }
 
     public void Dispose()=>Directory.Delete(DirectoryPath,true);

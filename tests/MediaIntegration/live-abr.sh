@@ -63,3 +63,24 @@ for i in range(2):
 assert sum(x.stat().st_size for x in Path('.').iterdir())<=8*1024*1024
 print('Audio multi-rendition HLS diagnostic output verified')
 PY
+
+# Exercise actual rolling retention independently of the fixed RTMP authorization deadline.
+mkdir -p rolling
+cd rolling
+timeout 30s ffmpeg -hide_banner -loglevel error -nostdin -f lavfi -i sine=frequency=440:sample_rate=44100 \
+ -map 0:a:0 -map 0:a:0 -c:a aac -b:a:0 64k -b:a:1 128k -threads:a 1 -t 12 \
+ -f hls -hls_time 1 -hls_list_size 3 -hls_flags temp_file+independent_segments+delete_segments \
+ -hls_delete_threshold 1 -master_pl_name master.m3u8 -var_stream_map 'a:0 a:1' -hls_segment_filename 'a%v_seg%06d.ts' 'a%v_index.m3u8'
+python3 - <<'PY'
+from pathlib import Path
+for i in range(2):
+    lines=Path(f'a{i}_index.m3u8').read_text().splitlines()
+    sequence=int(next(x.split(':')[1] for x in lines if x.startswith('#EXT-X-MEDIA-SEQUENCE:')))
+    assert sequence>0
+    segments=[x for x in lines if x and not x.startswith('#')]
+    assert len(segments)==3
+    assert all(Path(x).stat().st_size>0 for x in segments)
+    retired=set(x.name for x in Path('.').glob(f'a{i}_seg*.ts'))-set(segments)
+    assert len(retired)<=1 and all(x<segments[0] for x in retired)
+print('Rolling audio HLS retention verified')
+PY

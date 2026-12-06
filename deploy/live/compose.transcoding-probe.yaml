@@ -1,4 +1,4 @@
-# Linux-only diagnostic deployment, intentionally opt-in. Host network is needed for loopback RTMP.
+# Linux-only diagnostic deployment, intentionally opt-in. Rolling output remains offline-test-only. Host network is needed for loopback RTMP.
 services:
   live-transcoding-probe:
     profiles: [diagnostic]

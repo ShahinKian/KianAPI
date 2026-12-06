@@ -878,6 +878,12 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                         File.WriteAllText(Path.Combine(outputPath,$"a{rendition}_index.m3u8"),manifest+"#EXT-X-ENDLIST\n");
                     }
                     Check(output.Validate(),"private output manifest graph validated");
+                    Check(output.Validate(true),"rolling window with three segments accepted");
+                    File.WriteAllBytes(Path.Combine(outputPath,"a0_seg000003.ts"),[1,2,3]);
+                    Check(!output.Validate(true),"unreferenced future segment rejected");
+                    File.Delete(Path.Combine(outputPath,"a0_seg000003.ts"));
+                    var rollingArgs=LiveRenditionOutput.Arguments(tenant,liveChannelId,sourceId,Guid.NewGuid(),encoderWorker,new string('a',64),true);
+                    Check(rollingArgs.Contains("temp_file+independent_segments+delete_segments") && rollingArgs.Contains("-hls_delete_threshold"),"rolling segment retention arguments");
                     File.WriteAllText(Path.Combine(outputPath,"unexpected.txt"),"invalid");
                     Check(!output.Validate(),"unexpected output rejected");
                 }

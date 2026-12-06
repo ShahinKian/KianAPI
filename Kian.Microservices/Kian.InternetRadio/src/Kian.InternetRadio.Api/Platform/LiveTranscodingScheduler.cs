@@ -42,6 +42,7 @@ internal sealed class LiveTranscodingScheduler(IServiceScopeFactory scopes,LiveT
         var admission=new LiveTranscodingAdmission(db);
         var profile=LiveTranscodingProfiles.Select("Audio",null,null,720,1)[0];
         var outputProbe=config.GetValue<bool>("LiveStreaming:Transcoding:OutputProbeEnabled");
+        // Relay authorization has a fixed ten-second deadline. Rolling mode must not run here until transport renewal is proven.
         var units=outputProbe?2:LiveTranscodingWorker.Cost([profile]);
         var global=config.GetValue("LiveStreaming:Transcoding:GlobalUnits",4);
         var tenant=config.GetValue("LiveStreaming:Transcoding:TenantUnits",2);
