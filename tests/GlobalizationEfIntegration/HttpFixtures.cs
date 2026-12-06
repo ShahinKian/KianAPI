@@ -1130,6 +1130,32 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     new ClassroomPresenceEvent{ParticipantSid="b",Kind="Joined",OccurredUtc=sampleStart.AddSeconds(10)},
                     new ClassroomPresenceEvent{ParticipantSid="b",Kind="Left",OccurredUtc=sampleStart.AddSeconds(40)}
                 },sampleStart,sampleStart.AddSeconds(35))==35,"presence merges overlap and clips schedule");
+                app.Configuration["Learning:Interactive:CaptureEvidenceEnabled"]="true";
+                var captureFixtureId=Guid.NewGuid();
+                await using(var captureScope=app.Services.CreateAsyncScope())
+                {
+                    var captureDb=captureScope.ServiceProvider.GetRequiredService<LearningDbContext>();
+                    captureDb.ClassroomCaptures.Add(new ClassroomCapture{TenantId=tenant,CourseId=courseId,SessionId=classroomId,Id=captureFixtureId,RequestedBy=1,
+                        RequestedUtc=DateTimeOffset.UtcNow,UpdatedUtc=DateTimeOffset.UtcNow,State="Accepted",ProviderId="EG_fixture"});
+                    await captureDb.SaveChangesAsync(ct);
+                }
+                byte[] CaptureEvent(string provider,string filename,long bytes)=>JsonSerializer.SerializeToUtf8Bytes(new{@event="egress_ended",
+                    egressInfo=new{egressId=provider,roomName=$"kian-{tenant:N}-{courseId:N}-{classroomId:N}",status="EGRESS_COMPLETE",fileResults=new[]{new{filename,size=bytes.ToString(System.Globalization.CultureInfo.InvariantCulture)}}}});
+                var canonicalCapture=ClassroomCaptureEndpoints.OutputPath(tenant,courseId,classroomId,captureFixtureId);
+                Check(await Webhook(CaptureEvent("EG_fixture","wrong.mp4",100),true)==HttpStatusCode.BadRequest,"capture output path mismatch");
+                Check(await Webhook(CaptureEvent("EG_other",canonicalCapture,100),true)==HttpStatusCode.NoContent,"foreign provider id ignored");
+                var captureEvent=CaptureEvent("EG_fixture",canonicalCapture,100);
+                Check(await Webhook(captureEvent,false)==HttpStatusCode.Unauthorized,"capture webhook tampering denied");
+                Check(await Webhook(captureEvent,true)==HttpStatusCode.NoContent,"signed terminal evidence accepted");
+                Check(await Webhook(captureEvent,true)==HttpStatusCode.NoContent,"terminal evidence replay idempotent");
+                Check(await Webhook(CaptureEvent("EG_fixture",canonicalCapture,200),true)==HttpStatusCode.Conflict,"conflicting terminal evidence denied");
+                using(var response=await Send(HttpMethod.Get,interactive+"/capture",1))
+                {
+                    Check(response.StatusCode==HttpStatusCode.OK,"owner reads terminal evidence");
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                    Check(json.RootElement.GetProperty("providerCompletionReported").GetBoolean() && !json.RootElement.GetProperty("importReady").GetBoolean(),"provider completion is not import readiness");
+                }
+                app.Configuration["Learning:Interactive:CaptureEvidenceEnabled"]="false";
                 app.Configuration["Learning:Interactive:WebhookEnabled"]="false";
                 using(var response=await Send(HttpMethod.Put,interactive+"/hand",2,new{raised=true}))
                     Check(response.StatusCode==HttpStatusCode.NoContent,"student requests speaking");

@@ -1,0 +1,46 @@
+#nullable enable
+using System.Text.Json;
+using Kian.InternetRadio.DataAccess.Platform;
+using Microsoft.EntityFrameworkCore;
+namespace Kian.InternetRadio.Api.Platform;
+// Called only after the existing webhook receiver verifies the JWT and raw body.
+internal static class ClassroomCaptureEvidence
+{
+    private static bool Field(JsonElement obj,string camel,string snake,out JsonElement v){v=default;return obj.ValueKind==JsonValueKind.Object&&(obj.TryGetProperty(camel,out v)||obj.TryGetProperty(snake,out v));}
+    private static string? Text(JsonElement obj,string camel,string snake)=>Field(obj,camel,snake,out var v)&&v.ValueKind==JsonValueKind.String?v.GetString():null;
+    private static long? Number(JsonElement v)=>v.ValueKind==JsonValueKind.Number&&v.TryGetInt64(out var n)?n:
+        v.ValueKind==JsonValueKind.String&&long.TryParse(v.GetString(),System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out var m)?m:null;
+    internal static async Task<IResult> Receive(JsonElement root,LearningDbContext db,CancellationToken ct)
+    {
+        if(!Field(root,"egressInfo","egress_info",out var info)||info.ValueKind!=JsonValueKind.Object)return Results.BadRequest();
+        var room=Text(info,"roomName","room_name");var parts=room?.Split('-');
+        if(parts is not {Length:4} || parts[0]!="kian" || !Guid.TryParseExact(parts[1],"N",out var tenant) ||
+            !Guid.TryParseExact(parts[2],"N",out var course) || !Guid.TryParseExact(parts[3],"N",out var session) || room!=$"kian-{tenant:N}-{course:N}-{session:N}")return Results.NoContent();
+        var id=Text(info,"egressId","egress_id");
+        if(id is not {Length:>0 and <=100} || !id.All(ch=>char.IsAsciiLetterOrDigit(ch)||ch=='_'||ch=='-'))return Results.BadRequest();
+        if(!info.TryGetProperty("status",out var state))return Results.BadRequest();
+        var status=state.ValueKind==JsonValueKind.String?state.GetString() switch{
+            "EGRESS_COMPLETE"=>3,"EGRESS_FAILED"=>4,"EGRESS_ABORTED"=>5,"EGRESS_LIMIT_REACHED"=>6,_=>0}:
+            state.ValueKind==JsonValueKind.Number&&state.TryGetInt32(out var s)?s:0;
+        if(status is <3 or >6)return Results.NoContent();
+        var query=db.ClassroomCaptures.Where(x=>x.TenantId==tenant && x.CourseId==course && x.SessionId==session);
+        var row=await query.AsNoTracking().SingleOrDefaultAsync(ct);
+        if(row is null)return Results.NoContent();
+        // Unknown start IDs are never inferred from room alone.
+        if(row.ProviderId is null)return Results.StatusCode(409);
+        if(!string.Equals(row.ProviderId,id,StringComparison.Ordinal))return Results.NoContent();
+        long? size=null;
+        if(status==3)
+        {
+            if(!Field(info,"fileResults","file_results",out var files)||files.ValueKind!=JsonValueKind.Array||files.GetArrayLength()!=1)return Results.BadRequest();
+            var file=files[0];
+            if(Text(file,"filename","filename")!=ClassroomCaptureEndpoints.OutputPath(tenant,course,session,row.Id) ||
+                !Field(file,"size","size",out var bytes) || (size=Number(bytes)) is null or <=0)return Results.BadRequest();
+        }
+        if(row.TerminalEvidenceUtc!=null)return row.TerminalStatus==status && row.ReportedBytes==size?Results.NoContent():Results.Conflict();
+        var now=DateTimeOffset.UtcNow;
+        var changed=await query.Where(x=>x.ProviderId==id && x.TerminalEvidenceUtc==null)
+            .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.TerminalEvidenceUtc,(DateTimeOffset?)now).SetProperty(x=>x.TerminalStatus,(int?)status).SetProperty(x=>x.ReportedBytes,size),ct);
+        return changed==1?Results.NoContent():Results.Conflict();
+    }
+}

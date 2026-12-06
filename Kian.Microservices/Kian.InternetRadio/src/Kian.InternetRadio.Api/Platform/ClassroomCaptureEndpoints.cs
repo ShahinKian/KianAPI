@@ -98,8 +98,9 @@ internal static class ClassroomCaptureEndpoints
         var query=Rows(db,tenant,course,session);
         var row=await query.AsNoTracking().SingleOrDefaultAsync(ct);
         if(row?.ProviderId is null)return Results.NotFound();
+        if(row.TerminalEvidenceUtc!=null)return Results.NoContent();
         if(row.State=="StopAccepted")return Results.NoContent();
-        if(await query.Where(x=>x.State=="Accepted" || x.State=="StopUncertain").ExecuteUpdateAsync(s=>s.SetProperty(x=>x.State,"Stopping").SetProperty(x=>x.UpdatedUtc,DateTimeOffset.UtcNow),ct)!=1)return Results.Conflict();
+        if(await query.Where(x=>x.TerminalEvidenceUtc==null && (x.State=="Accepted" || x.State=="StopUncertain")).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.State,"Stopping").SetProperty(x=>x.UpdatedUtc,DateTimeOffset.UtcNow),ct)!=1)return Results.Conflict();
         var id=await Call(p,"StopEgress",new{egress_id=row.ProviderId},$"kian-{tenant:N}-{course:N}-{session:N}",row.ProviderId,ct);
         await query.Where(x=>x.State=="Stopping").ExecuteUpdateAsync(s=>s.SetProperty(x=>x.State,id==null?"StopUncertain":"StopAccepted").SetProperty(x=>x.UpdatedUtc,DateTimeOffset.UtcNow),ct);
         return id is null?Results.StatusCode(502):Results.NoContent();
@@ -109,6 +110,6 @@ internal static class ClassroomCaptureEndpoints
         http.Response.Headers.CacheControl="private, no-store";
         if(await LearningEndpoints.Allowed(db,access,user,tenant,course,true,ct) is null)return Results.NotFound();
         var row=await Rows(db,tenant,course,session).AsNoTracking().SingleOrDefaultAsync(ct);
-        return row is null?Results.NotFound():Results.Ok(new{row.Id,row.State,row.RequestedUtc,row.UpdatedUtc,captureVerified=false,importReady=false});
+        return row is null?Results.NotFound():Results.Ok(new{row.Id,row.State,row.RequestedUtc,row.UpdatedUtc,row.TerminalEvidenceUtc,row.TerminalStatus,row.ReportedBytes,providerCompletionReported=row.TerminalStatus==3,captureVerified=false,importReady=false});
     }
 }

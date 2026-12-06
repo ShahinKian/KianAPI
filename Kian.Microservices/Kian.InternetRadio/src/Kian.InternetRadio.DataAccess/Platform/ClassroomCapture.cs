@@ -10,5 +10,8 @@ public sealed class ClassroomCapture
     public DateTimeOffset RequestedUtc {get;set;}
     public string State {get;set;}="Starting";
     public string? ProviderId {get;set;}
+    public DateTimeOffset? TerminalEvidenceUtc {get;set;}
+    public int? TerminalStatus {get;set;}
+    public long? ReportedBytes {get;set;}
     public DateTimeOffset UpdatedUtc {get;set;}
 }
