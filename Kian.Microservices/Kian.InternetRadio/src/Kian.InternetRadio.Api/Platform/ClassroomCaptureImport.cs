@@ -100,7 +100,17 @@ internal static class ClassroomCaptureImport
                 await tx.CommitAsync(ct);
             }
             if(!await library.Contents.AnyAsync(x=>x.TenantId==tenant&&x.Id==row.ContentId&&x.ClassroomPrivate&&x.Status=="Draft",ct))return Results.Conflict();
-            return await MediaAssetEndpoints.UploadStream(tenant,row.ContentId,capture.Id,"classroom-recording.mp4","video/mp4",length,stream,assets,library,router,quota,config,permissions,user,transfer,streaming?StreamingLimit:Limit,digest,streaming && length>Limit && config.GetValue<bool>("Learning:Interactive:CaptureMultipartEnabled"));
+            async Task<bool> StillAllowed(CancellationToken token)
+            {
+                var current=DateTimeOffset.UtcNow;
+                return await LearningEndpoints.Allowed(db,access,user,tenant,course,true,token) is {Status:"Published"} &&
+                    await permissions.AllowsAsync(user,tenant,TenantPermissions.MediaUpload,null,token) &&
+                    await db.ClassroomSessions.AnyAsync(x=>x.TenantId==tenant && x.CourseId==course && x.Id==session && x.Status!="Cancelled" && x.EndsUtc<=current,token) &&
+                    await recordings.AnyAsync(x=>x.RetainUntilUtc>current,token) &&
+                    await captures.AnyAsync(x=>x.Id==capture.Id && x.ImportRecordingId==recording && x.TerminalStatus==3,token) &&
+                    await library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==row.ContentId && x.ClassroomPrivate && x.Status=="Draft",token);
+            }
+            return await MediaAssetEndpoints.UploadStream(tenant,row.ContentId,capture.Id,"classroom-recording.mp4","video/mp4",length,stream,assets,library,router,quota,config,permissions,user,transfer,streaming?StreamingLimit:Limit,digest,streaming && length>Limit && config.GetValue<bool>("Learning:Interactive:CaptureMultipartEnabled"),StillAllowed);
         }
         finally{Slots.Release();}
     }

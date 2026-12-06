@@ -35,13 +35,14 @@ public static class MediaAssetEndpoints
 
     internal static async Task<IResult> UploadStream(Guid tenant,Guid content,Guid assetId,string name,string mediaType,long length,Stream stream,
         MediaAssetDbContext db,LibraryDbContext library,MediaStorageRouter router,MediaStorageQuota quota,IConfiguration configuration,
-        TenantPermissionService permissions,ClaimsPrincipal user,CancellationToken ct,long maxLength=20*1024*1024,string? sourceSha256=null,bool serverMultipart=false)
+        TenantPermissionService permissions,ClaimsPrincipal user,CancellationToken ct,long maxLength=20*1024*1024,string? sourceSha256=null,bool serverMultipart=false,Func<CancellationToken,Task<bool>>? stillAllowed=null)
     {
         if(!await permissions.AllowsAsync(user,tenant,TenantPermissions.MediaUpload,null,ct) ||
             !await library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==content && x.Status=="Draft",ct))return Results.NotFound();
         if(length<=0 || length>maxLength || maxLength>ClassroomCaptureImport.StreamingLimit || !AllowedTypes.Contains(mediaType) || string.IsNullOrWhiteSpace(name) || name.Length>255)return Results.BadRequest();
         if(serverMultipart && configuration.GetValue<bool>("Learning:Interactive:CaptureDurableMultipartEnabled") && sourceSha256 is not null)
-            return await DurableCaptureMultipart.Transfer(tenant,content,assetId,name,mediaType,length,stream,sourceSha256,db,library,router,quota,configuration,ct);
+            return await DurableCaptureMultipart.Transfer(tenant,content,assetId,name,mediaType,length,stream,sourceSha256,db,library,router,quota,configuration,ct,stillAllowed:stillAllowed);
+        if(stillAllowed is not null && !await stillAllowed(ct))return Results.NotFound();
         var row = new MediaAsset { Id=assetId,TenantId = tenant, ContentId = content, Name = name,
             SizeBytes = length, ContentType = mediaType, CreatedUtc = DateTimeOffset.UtcNow };
         var limit=await quota.LimitAsync(tenant,ct);
@@ -70,6 +71,7 @@ public static class MediaAssetEndpoints
             if(!await storage.VerifyAsync(tenant,row.Id,length,sourceSha256,ct))
                 return Results.Conflict("Stored capture hash mismatch; reconciliation required.");
         }
+        if(stillAllowed is not null && !await stillAllowed(ct))return Results.Conflict("Capture authorization changed; reconciliation required.");
         // Upload is not publication. A trusted media processor must validate and mark Ready.
         row.Status = "Uploaded";
         var now = DateTimeOffset.UtcNow;

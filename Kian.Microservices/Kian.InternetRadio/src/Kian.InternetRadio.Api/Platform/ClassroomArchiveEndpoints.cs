@@ -41,6 +41,8 @@ internal static class ClassroomArchiveEndpoints
             if(await Licensed(library,tenant,row.ContentId,now,ct))items.Add(new{row.Id,row.RetainUntilUtc,mediaPath=$"archive/{row.Id:D}/media"});
         return Results.Ok(new{items});
     }
+    internal static int ArchiveLifetime(DateTimeOffset deadline,DateTimeOffset now)=>
+        (int)Math.Clamp(Math.Floor((deadline-now).TotalSeconds)-1,0,15);
     private static async Task<IResult> Media(Guid tenant,Guid course,Guid session,Guid recording,LearningDbContext db,LibraryDbContext library,TenantAccess access,ClaimsPrincipal user,HttpContext http,IConfiguration config,CancellationToken ct)
     {
         http.Response.Headers.CacheControl="private, no-store";
@@ -65,7 +67,16 @@ internal static class ClassroomArchiveEndpoints
             .Select(x=>x.ValidUntilUtc).ToListAsync(ct);
         if(rightsEnd.Count==0)return Results.NotFound();
         var deadline=new[]{end.Value,row.RetainUntilUtc,rightsEnd.Max(x=>x??DateTimeOffset.MaxValue)}.Min();
-        var seconds=(int)Math.Min(15,Math.Floor((deadline-DateTimeOffset.UtcNow).TotalSeconds)-1);
+        var seconds=ArchiveLifetime(deadline,DateTimeOffset.UtcNow);
+        if(seconds<1)return Results.NotFound();
+        // Recheck mutable protection and asset state immediately before signing.
+        if(await DrmProtection.IsRequiredAsync(library,tenant,ct) || HlsSessionEncryption.Enabled(config) ||
+            await library.PlaybackWatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled,ct) ||
+            await assets.WatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled,ct) ||
+            !await assets.Assets.AnyAsync(x=>x.TenantId==tenant && x.Id==asset.Id && x.ContentId==row.ContentId &&
+                x.Status=="Ready" && x.StorageKey==asset.StorageKey && x.StorageLocationCode==asset.StorageLocationCode,ct) ||
+            !await StorageRegionPolicy.AllowsAsync(assets,tenant,asset.StorageLocationCode,ct))return Results.NotFound();
+        seconds=ArchiveLifetime(deadline,DateTimeOffset.UtcNow);
         if(seconds<1)return Results.NotFound();
         var target=router.Resolve(asset.StorageLocationCode);
         return Results.Ok(new{url=new S3MediaStore(target.Client,target.Options).CreateReadUrl(tenant,asset.Id,TimeSpan.FromSeconds(seconds)),expiresInSeconds=seconds,downloadPossible=true});

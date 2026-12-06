@@ -1319,6 +1319,11 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 app.Configuration["Learning:Interactive:RecordingImportEnabled"]="false";
                 using(var response=await Send(HttpMethod.Get,interactive+"/archive",2))
                     Check(response.StatusCode==HttpStatusCode.NotFound,"archive disabled by default");
+                var archiveClock=DateTimeOffset.UtcNow;
+                Check(ClassroomArchiveEndpoints.ArchiveLifetime(archiveClock.AddHours(1),archiveClock)==15,"archive signed URL capped");
+                Check(ClassroomArchiveEndpoints.ArchiveLifetime(archiveClock.AddSeconds(3),archiveClock)==2,"archive signed URL clipped");
+                Check(ClassroomArchiveEndpoints.ArchiveLifetime(archiveClock.AddSeconds(1),archiveClock)==0,"archive near expiry denied");
+                Check(ClassroomArchiveEndpoints.ArchiveLifetime(archiveClock.AddDays(-1),archiveClock)==0,"archive expired denied");
                 app.Configuration["Learning:Interactive:ArchiveEnabled"]="true";
                 using(var response=await Send(HttpMethod.Get,interactive+"/archive",2))
                     Check(response.StatusCode==HttpStatusCode.NotFound,"active or revoked class cannot expose archive");
