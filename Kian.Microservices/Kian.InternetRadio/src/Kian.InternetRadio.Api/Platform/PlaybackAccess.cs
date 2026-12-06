@@ -20,7 +20,11 @@ public static class PlaybackAccess
         db.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==content && user>0 &&
             (!db.ContentAccessPolicies.Any(p=>p.TenantId==tenant && p.ContentId==content && p.Mode!="Free") ||
              db.ContentAccessGrants.Any(g=>g.TenantId==tenant && g.ContentId==content && g.UserId==user &&
-                 g.StartsUtc<=now && g.EndsUtc>now)),ct);
+                 g.StartsUtc<=now && g.EndsUtc>now) ||
+             db.AudiencePackageContents.Any(link=>link.TenantId==tenant && link.ContentId==content &&
+                 db.AudiencePackages.Any(p=>p.TenantId==tenant && p.Id==link.PackageId && p.Enabled) &&
+                 db.AudiencePackageMemberships.Any(m=>m.TenantId==tenant && m.PackageId==link.PackageId && m.UserId==user &&
+                     !m.Revoked && m.StartsUtc<=now && m.EndsUtc>now))),ct);
     internal static string? Region(HttpContext http,IConfiguration config)=>
         config.GetValue<bool>("RegionalAccess:HlsEnabled") && config.GetValue<bool>("RegionalAccess:TrustedEdge:Enabled") &&
         config.GetValue<bool>("Storage:HlsSegmentProxyEnabled")

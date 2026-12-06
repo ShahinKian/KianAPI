@@ -10,6 +10,7 @@ public static class ContentAccessEndpoints
 {
     public static void Map(RouteGroupBuilder group)
     {
+        AudiencePackageEndpoints.Map(group);
         group.MapGet("/contents/{content:guid}/access",Read);
         group.MapPut("/contents/{content:guid}/access",Save);
         group.MapGet("/contents/{content:guid}/access/grants",List);

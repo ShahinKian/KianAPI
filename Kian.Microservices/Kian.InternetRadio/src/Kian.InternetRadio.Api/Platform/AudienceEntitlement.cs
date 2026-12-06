@@ -30,9 +30,16 @@ internal static class AudienceEntitlement
                 on item.Id equals grant.ContentId into grants
             from grant in grants.DefaultIfEmpty()
             select new {item.Id,Mode=policy==null?"Free":policy.Mode,
-                Starts=grant==null?(DateTimeOffset?)null:grant.StartsUtc,Ends=grant==null?(DateTimeOffset?)null:grant.EndsUtc})
+                Starts=grant==null?(DateTimeOffset?)null:grant.StartsUtc,Ends=grant==null?(DateTimeOffset?)null:grant.EndsUtc,
+                PackageEnds=(from link in db.AudiencePackageContents
+                    join membership in db.AudiencePackageMemberships on new {link.TenantId,link.PackageId} equals new {membership.TenantId,membership.PackageId}
+                    where link.TenantId==tenant && link.ContentId==item.Id && membership.UserId==actor &&
+                        !membership.Revoked && membership.StartsUtc<=now && membership.EndsUtc>now &&
+                        db.AudiencePackages.Any(p=>p.TenantId==tenant && p.Id==link.PackageId && p.Enabled)
+                    select (DateTimeOffset?)membership.EndsUtc).Max()})
             .ToListAsync(ct);
         return rows.ToDictionary(x=>x.Id,x=> x.Mode=="Free"?new Status("Free",true,null,null):
+            x.PackageEnds is not null && !(x.Starts<=now && x.Ends>now)?new Status("Package",true,null,x.PackageEnds):
             x.Starts is null || x.Ends is null?new Status("Locked",false,null,null):
             x.Ends<=now?new Status("Expired",false,x.Starts,x.Ends):
             x.Starts>now?new Status("Scheduled",false,x.Starts,x.Ends):
@@ -62,7 +69,11 @@ internal static class AudienceEntitlement
         if(actor<=0 || !await access.Centers(user,tenant).AnyAsync(x=>x.PublicId==center,ct))return Results.NotFound();
         if(page is <1 or >1000 || size is <1 or >100)return Results.BadRequest();
         var available=OnDemandCatalogEndpoints.Available(db,tenant,center,now,PlaybackAccess.Region(http,http.RequestServices.GetRequiredService<IConfiguration>()));
-        var rows=await LocalizedContent.Project(db,available.Where(x=>db.ContentAccessGrants.Any(g=>g.TenantId==tenant && g.ContentId==x.Id && g.UserId==actor)),http)
+        var rows=await LocalizedContent.Project(db,available.Where(x=>db.ContentAccessGrants.Any(g=>g.TenantId==tenant && g.ContentId==x.Id && g.UserId==actor) ||
+            db.AudiencePackageContents.Any(link=>link.TenantId==tenant && link.ContentId==x.Id &&
+                db.AudiencePackages.Any(p=>p.TenantId==tenant && p.Id==link.PackageId && p.Enabled) &&
+                db.AudiencePackageMemberships.Any(m=>m.TenantId==tenant && m.PackageId==link.PackageId && m.UserId==actor &&
+                    !m.Revoked && m.StartsUtc<=now && m.EndsUtc>now))),http)
             .OrderBy(x=>x.Id).Skip((page-1)*size).Take(size+1).Select(x=>new {x.Id,x.Title,x.MediaKind,x.TranslationCulture}).ToListAsync(ct);
         var visible=rows.Take(size).ToArray();
         var statuses=await ReadAsync(db,tenant,actor,visible.Select(x=>x.Id),now,ct);

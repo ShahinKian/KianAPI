@@ -16,6 +16,9 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
     public DbSet<DrmPolicyAudit> DrmPolicyAudits => Set<DrmPolicyAudit>();
     public DbSet<HlsKeyVersion> HlsKeyVersions => Set<HlsKeyVersion>();
     public DbSet<HlsKeyLifecycleAudit> HlsKeyLifecycleAudits => Set<HlsKeyLifecycleAudit>();
+    public DbSet<AudiencePackage> AudiencePackages => Set<AudiencePackage>();
+    public DbSet<AudiencePackageContent> AudiencePackageContents => Set<AudiencePackageContent>();
+    public DbSet<AudiencePackageMembership> AudiencePackageMemberships => Set<AudiencePackageMembership>();
     public DbSet<ContentAccessAudit> ContentAccessAudits => Set<ContentAccessAudit>();
     public DbSet<ContentAccessPolicy> ContentAccessPolicies => Set<ContentAccessPolicy>();
     public DbSet<ContentAccessGrant> ContentAccessGrants => Set<ContentAccessGrant>();
@@ -207,6 +210,26 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
             e.Property(x=>x.Version).HasMaxLength(32).IsUnicode(false);
             e.Property(x=>x.Action).HasMaxLength(20);
             e.HasIndex(x=>new { x.Version,x.CreatedUtc });
+        });
+        model.Entity<AudiencePackage>(e=>
+        {
+            e.ToTable("AudiencePackage");e.HasKey(x=>new {x.TenantId,x.Id});
+            e.Property(x=>x.Name).HasMaxLength(200);
+            e.Property(x=>x.RowVersion).IsRowVersion();
+        });
+        model.Entity<AudiencePackageContent>(e=>
+        {
+            e.ToTable("AudiencePackageContent");e.HasKey(x=>new {x.TenantId,x.PackageId,x.ContentId});
+            e.HasOne<AudiencePackage>().WithMany().HasForeignKey(x=>new {x.TenantId,x.PackageId}).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<ContentRights>().WithMany().HasForeignKey(x=>new {x.TenantId,x.ContentId}).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x=>new {x.TenantId,x.ContentId,x.PackageId});
+        });
+        model.Entity<AudiencePackageMembership>(e=>
+        {
+            e.ToTable("AudiencePackageMembership");e.HasKey(x=>new {x.TenantId,x.PackageId,x.UserId});
+            e.HasOne<AudiencePackage>().WithMany().HasForeignKey(x=>new {x.TenantId,x.PackageId}).OnDelete(DeleteBehavior.Restrict);
+            e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasIndex(x=>new {x.TenantId,x.UserId,x.PackageId});
         });
         model.Entity<ContentAccessAudit>(e=>
         {
