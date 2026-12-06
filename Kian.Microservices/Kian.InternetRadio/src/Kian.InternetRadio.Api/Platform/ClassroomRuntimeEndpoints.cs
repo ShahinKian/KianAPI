@@ -15,6 +15,7 @@ internal static class ClassroomRuntimeEndpoints
     {
         room.MapPost("/runtime/close",Close);
         room.MapPost("/runtime/participants/{actor:long}/remove",Remove);
+        room.MapPost("/runtime/participants/{actor:long}/revoke",Revoke);
     }
     private static string B64(byte[] bytes)=>Convert.ToBase64String(bytes).TrimEnd('=').Replace('+','-').Replace('/','_');
     internal static string AdminToken(string key,string secret,string room,DateTimeOffset now)
@@ -58,6 +59,15 @@ internal static class ClassroomRuntimeEndpoints
         }
         catch(HttpRequestException){return Results.StatusCode(502);}
         catch(OperationCanceledException) when(!ct.IsCancellationRequested){return Results.StatusCode(504);}
+    }
+    private static async Task<IResult> Revoke(Guid tenant,Guid course,Guid session,long actor,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl="private, no-store";
+        if(actor<=0 || actor==AudienceEntitlement.Actor(user) || await LearningEndpoints.Allowed(db,access,user,tenant,course,true,ct) is null)return Results.NotFound();
+        var now=DateTimeOffset.UtcNow;
+        var count=await db.ClassroomParticipations.Where(x=>x.TenantId==tenant && x.CourseId==course && x.SessionId==session && x.UserId==actor)
+            .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.RevokedUtc,x=>x.RevokedUtc??now).SetProperty(x=>x.RuntimeCheckUtc,(DateTimeOffset?)now).SetProperty(x=>x.HandRaised,false),ct);
+        return count==0?Results.NotFound():Results.NoContent();
     }
     private static Task<IResult> Close(Guid tenant,Guid course,Guid session,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,IConfiguration config,CancellationToken ct)
         =>Invoke(tenant,course,session,null,db,access,user,http,config,ct);

@@ -18,4 +18,8 @@ public sealed class ClassroomParticipation
     public DateTimeOffset FirstGrantUtc {get;set;}
     public DateTimeOffset LastGrantUtc {get;set;}
     public bool HandRaised {get;set;}
+    public DateTimeOffset? RevokedUtc {get;set;}
+    public DateTimeOffset? RuntimeCheckUtc {get;set;}
+    public bool IssuedHost {get;set;}
+    public bool IssuedPublish {get;set;}
 }

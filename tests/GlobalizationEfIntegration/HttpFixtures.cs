@@ -1155,6 +1155,12 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 using(var response=await Send(HttpMethod.Post,interactive+"/runtime/close",1))
                     Check(response.StatusCode==HttpStatusCode.ServiceUnavailable,"runtime requires valid provider configuration");
                 app.Configuration["Learning:Interactive:RuntimeEnabled"]="false";
+                using(var response=await Send(HttpMethod.Post,interactive+"/runtime/participants/2/revoke",2))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"self revoke denied");
+                using(var response=await Send(HttpMethod.Post,interactive+"/runtime/participants/2/revoke",1))
+                    Check(response.StatusCode==HttpStatusCode.NoContent,"owner revokes interactive admission");
+                using(var response=await Send(HttpMethod.Post,interactive+"/join",2))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"revoked instructor cannot rejoin");
                 // Seat release after start must be denied; preserve participation evidence.
                 using(var response=await Send(HttpMethod.Delete,classroomPath+"/seat",2))
                     Check(response.StatusCode==HttpStatusCode.Conflict,"seat release after start denied");

@@ -40,14 +40,15 @@ internal static class ClassroomInteractiveEndpoints
         try{await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);}catch(DbUpdateException){return Results.Conflict();}
         return Results.Ok(new{row.Enabled,row.StudentPublish,row.RowVersion});
     }
-    private sealed record Grant(long Actor,bool Host,bool Publish,DateTimeOffset End);
-    private static async Task<Grant?> Allowed(Guid tenant,Guid course,Guid session,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,DateTimeOffset now,CancellationToken ct)
+    internal sealed record Grant(long Actor,bool Host,bool Publish,DateTimeOffset End);
+    internal static async Task<Grant?> Allowed(Guid tenant,Guid course,Guid session,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,DateTimeOffset now,CancellationToken ct)
     {
         var actor=AudienceEntitlement.Actor(user);
         if(actor<=0 || await LearningEndpoints.Allowed(db,access,user,tenant,course,false,ct) is not {Status:"Published"})return null;
         var policy=await Policies(db,tenant,course,session).AsNoTracking().SingleOrDefaultAsync(x=>x.Enabled,ct);
         var row=await db.ClassroomSessions.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.CourseId==course && x.Id==session && x.Status=="Scheduled" && x.Mode!="Physical" && x.StartsUtc<=now && x.EndsUtc>now,ct);
         if(policy is null || row is null)return null;
+        if(await People(db,tenant,course,session).AnyAsync(x=>x.UserId==actor && x.RevokedUtc!=null,ct))return null;
         var host=await LearningPaths.Reviewer(tenant,course,db,access,user,true,ct);
         if(!host && (!await db.ClassroomSeats.AnyAsync(x=>x.TenantId==tenant && x.CourseId==course && x.SessionId==session && x.UserId==actor,ct) ||
             !await db.Enrollments.AnyAsync(x=>x.TenantId==tenant && x.CourseId==course && x.UserId==actor && x.RevokedUtc==null && x.StartsUtc<=now && x.EndsUtc>=row.EndsUtc,ct)))return null;
@@ -78,7 +79,7 @@ internal static class ClassroomInteractiveEndpoints
         if(end.ToUnixTimeSeconds()<=now.ToUnixTimeSeconds())return Results.NotFound();
         var row=await People(db,tenant,course,session).SingleOrDefaultAsync(x=>x.UserId==grant.Actor,ct);
         if(row is null){row=new(){TenantId=tenant,CourseId=course,SessionId=session,UserId=grant.Actor,FirstGrantUtc=now};db.ClassroomParticipations.Add(row);}
-        row.LastGrantUtc=now;
+        row.LastGrantUtc=now;row.IssuedHost=grant.Host;row.IssuedPublish=grant.Publish;row.RuntimeCheckUtc=now;
         var room=$"kian-{tenant:N}-{course:N}-{session:N}";
         var token=Token(key,secret,room,grant.Actor,grant.Publish,grant.Host,now,end);
         try{await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);}catch(DbUpdateException){return Results.Conflict();}
@@ -102,7 +103,7 @@ internal static class ClassroomInteractiveEndpoints
             !await db.ClassroomSessions.AnyAsync(x=>x.TenantId==tenant && x.CourseId==course && x.Id==session,ct))return Results.NotFound();
         if(page is <1 or >1000 || size is <1 or >100)return Results.BadRequest();
         var rows=await People(db,tenant,course,session).AsNoTracking().OrderBy(x=>x.UserId).Skip((page-1)*size).Take(size)
-            .Select(x=>new{x.UserId,x.FirstGrantUtc,x.LastGrantUtc,x.HandRaised}).ToListAsync(ct);
+            .Select(x=>new{x.UserId,x.FirstGrantUtc,x.LastGrantUtc,x.HandRaised,x.RevokedUtc}).ToListAsync(ct);
         return Results.Ok(new{items=rows,evidence="TokenIssued",connectionVerified=false});
     }
 }

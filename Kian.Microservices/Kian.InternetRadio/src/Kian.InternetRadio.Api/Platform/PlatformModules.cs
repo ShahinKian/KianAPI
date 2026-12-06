@@ -44,7 +44,10 @@ public static class PlatformModules
             services.AddScoped<AdDecisionService>();
         }
         if (configuration.GetConnectionString("Learning") is { Length: > 0 } learning)
+        {
             services.AddDbContext<LearningDbContext>(options => options.UseSqlServer(learning));
+            services.AddHostedService<ClassroomRevocationWorker>();
+        }
         if (configuration.GetConnectionString("Streaming") is { Length: > 0 } streaming)
             services.AddDbContext<StreamingDbContext>(options => options.UseSqlServer(streaming));
     }
