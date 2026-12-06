@@ -138,7 +138,8 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
         var args=Arguments(tenant,channel,source,profile).ToList();
         if(relaySecret is not null)
         {
-            if(relaySecret.Length!=64 || !relaySecret.All(char.IsAsciiHexDigit) || lease is null || worker is null)
+            if(relaySecret.Length!=64 || !relaySecret.All(char.IsAsciiHexDigit) || lease is null || worker is null ||
+                lease==Guid.Empty || worker==Guid.Empty)
                 throw new ArgumentException("Invalid relay credentials.");
             var input=args.IndexOf("-i")+1;
             args[input]+=$"?user=kian-transcoder-{lease.Value:N}-{worker.Value:N}&pass={relaySecret}";

@@ -845,6 +845,8 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     Check(encoderResponse.StatusCode==HttpStatusCode.NotFound,"foreign encoder status denied");
                 Check(!await encoderAdmission.ReleaseAsync(tenant,encoderLease.Value,Guid.NewGuid(),ct),"foreign worker release denied");
                 Check(await encoderAdmission.RelayDeadlineAsync(tenant,liveChannelId,sourceId,encoderLease.Value,encoderWorker,ct) is not null,"relay deadline bound to encoder reservation");
+                Check(await encoderAdmission.RelayDeadlineAsync(tenant,liveChannelId,sourceId,encoderLease.Value,Guid.NewGuid(),ct) is null,"foreign relay worker denied");
+                Check(await encoderAdmission.RelayDeadlineAsync(other,liveChannelId,sourceId,encoderLease.Value,encoderWorker,ct) is null,"foreign relay tenant denied");
                 Check(await encoderAdmission.RelayDeadlineAsync(tenant,liveChannelId,Guid.NewGuid(),encoderLease.Value,encoderWorker,ct) is null,"foreign relay source denied");
                 Check(await encoderAdmission.ReleaseAsync(tenant,encoderLease.Value,encoderWorker,ct),"encoder lease released");
                 Check(await encoderAdmission.RelayDeadlineAsync(tenant,liveChannelId,sourceId,encoderLease.Value,encoderWorker,ct) is null,"released relay denied");

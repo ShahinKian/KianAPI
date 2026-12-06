@@ -1,0 +1,27 @@
+# Linux-only diagnostic deployment, intentionally opt-in. Host network is needed for loopback RTMP.
+services:
+  live-transcoding-probe:
+    profiles: [diagnostic]
+    build:
+      context: ../..
+      dockerfile: deploy/live/Dockerfile.transcoding-worker
+    network_mode: host
+    restart: "no"
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    cpus: 1.0
+    mem_limit: 512m
+    memswap_limit: 512m
+    pids_limit: 64
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    environment:
+      ConnectionStrings__Streaming: "${KIAN_STREAMING_DB:?Set Streaming connection string}"
+      LiveStreaming__Transcoding__ProbeEnabled: "true"
+      LiveStreaming__Transcoding__RelaySecret: "${KIAN_RELAY_SECRET:?Set dedicated relay secret}"
+      LiveStreaming__Transcoding__GlobalUnits: "4"
+      LiveStreaming__Transcoding__TenantUnits: "2"
+    stop_grace_period: 15s

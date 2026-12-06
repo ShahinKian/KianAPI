@@ -23,6 +23,8 @@ internal sealed class LiveTranscodingScheduler(IServiceScopeFactory scopes,LiveT
     private async Task TickAsync(CancellationToken ct)
     {
         if(!config.GetValue<bool>("LiveStreaming:Transcoding:ProbeEnabled"))return;
+        var relaySecret=config["LiveStreaming:Transcoding:RelaySecret"];
+        if(relaySecret is not {Length:64} || !relaySecret.All(char.IsAsciiHexDigit))return;
         await using var scope=scopes.CreateAsyncScope();
         var db=scope.ServiceProvider.GetRequiredService<StreamingDbContext>();
         var now=DateTimeOffset.UtcNow;
@@ -45,6 +47,6 @@ internal sealed class LiveTranscodingScheduler(IServiceScopeFactory scopes,LiveT
         var claim=await admission.ClaimAsync(candidate.TenantId,candidate.ChannelId,candidate.Id,workerId,units,global,tenant,ct);
         if(claim is null)return;
         await worker.RunReservedProbeAsync(admission,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value,
-            workerId,candidate.SourceId,profile,Path.GetTempPath(),ct,config["LiveStreaming:Transcoding:RelaySecret"]);
+            workerId,candidate.SourceId,profile,Path.GetTempPath(),ct,relaySecret);
     }
 }

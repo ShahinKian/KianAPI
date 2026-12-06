@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [feature/multitenant-aod-vod, main]
-    paths: ['deploy/live/**', 'tests/MediaIntegration/live-smoke.sh', 'tests/MediaIntegration/live-supervised.sh', 'tests/MediaIntegration/live-hls.sh', 'tests/MediaIntegration/live-abr.sh', '.github/workflows/live-media.yml']
+    paths: ['deploy/live/**', 'tests/MediaIntegration/live-smoke.sh', 'tests/MediaIntegration/live-supervised.sh', 'tests/MediaIntegration/live-hls.sh', 'tests/MediaIntegration/live-abr.sh', 'tests/MediaIntegration/live-relay.sh', '.github/workflows/live-media.yml']
 permissions:
   contents: read
 jobs:
@@ -20,3 +20,4 @@ jobs:
       - run: bash tests/MediaIntegration/live-hls.sh
       - run: bash tests/MediaIntegration/live-hls.sh lowLatency
       - run: bash tests/MediaIntegration/live-abr.sh
+      - run: bash tests/MediaIntegration/live-relay.sh
