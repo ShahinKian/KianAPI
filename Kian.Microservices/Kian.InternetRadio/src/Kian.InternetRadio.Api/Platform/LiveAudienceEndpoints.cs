@@ -39,6 +39,8 @@ internal static class LiveAudienceEndpoints
             var row=await Channel(db,access,user,tenant,channel,false,ct);
             var now=DateTimeOffset.UtcNow;
             if(row is not {Enabled:true})return Results.NotFound();
+            var classroomEnd=await ClassroomLiveEndpoints.UntilAsync(row,user,http,now,ct);
+            if(classroomEnd is null)return Results.NotFound();
             var publisher=await LiveRuntimeEndpoints.ReadyLeases(db,tenant,now).Where(x=>x.ChannelId==channel)
                 .Select(x=>new {x.Id,x.ExpiresUtc}).SingleOrDefaultAsync(ct);
             if(publisher is null)return Results.NotFound();
@@ -49,6 +51,7 @@ internal static class LiveAudienceEndpoints
                 return Results.Conflict("Audience capacity reached.");
             var session=new LiveAudienceSession{TenantId=tenant,ChannelId=channel,UserId=actor,PublisherLeaseId=publisher.Id,StartedUtc=now,ExpiresUtc=now.AddSeconds(30)};
             if(session.ExpiresUtc>publisher.ExpiresUtc)session.ExpiresUtc=publisher.ExpiresUtc;
+            if(session.ExpiresUtc>classroomEnd.Value)session.ExpiresUtc=classroomEnd.Value;
             db.LiveAudienceSessions.Add(session);await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);
             return Results.Ok(new {session.Id,session.ExpiresUtc,renewWithinSeconds=10,deliveryAvailable=false});
         }
@@ -67,6 +70,8 @@ internal static class LiveAudienceEndpoints
             var parent=await Channel(db,access,user,tenant,channel,false,ct);
             var now=DateTimeOffset.UtcNow;
             if(parent is not {Enabled:true})return Results.NotFound();
+            var classroomEnd=await ClassroomLiveEndpoints.UntilAsync(parent,user,http,now,ct);
+            if(classroomEnd is null)return Results.NotFound();
             var row=await Active(db,tenant,now).SingleOrDefaultAsync(x=>x.ChannelId==channel && x.Id==session && x.UserId==actor,ct);
             if(row is null || row.PublisherLeaseId is null)return Results.NotFound();
             var publisher=await LiveRuntimeEndpoints.ReadyLeases(db,tenant,now).Where(x=>x.ChannelId==channel && x.Id==row.PublisherLeaseId)
@@ -76,6 +81,7 @@ internal static class LiveAudienceEndpoints
             if(await Active(db,tenant,now).CountAsync(x=>x.ChannelId==channel,ct)>(parent.MaxConcurrentViewers??1000))return Results.Conflict();
             row.ExpiresUtc=now.AddSeconds(30);
             if(row.ExpiresUtc>publisher.ExpiresUtc)row.ExpiresUtc=publisher.ExpiresUtc;
+            if(row.ExpiresUtc>classroomEnd.Value)row.ExpiresUtc=classroomEnd.Value;
             await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);return Results.Ok(new {row.Id,row.ExpiresUtc,deliveryAvailable=false});
         }
         catch(DbUpdateConcurrencyException){return Results.Conflict();}
@@ -96,6 +102,8 @@ internal static class LiveAudienceEndpoints
             var parent=await Channel(db,access,user,tenant,channel,false,ct);
             var now=DateTimeOffset.UtcNow;
             if(parent is not {Enabled:true})return Results.NotFound();
+            var classroomEnd=await ClassroomLiveEndpoints.UntilAsync(parent,user,http,now,ct);
+            if(classroomEnd is null)return Results.NotFound();
             var row=await Active(db,tenant,now).SingleOrDefaultAsync(x=>x.ChannelId==channel && x.Id==session && x.UserId==actor,ct);
             if(row is null || row.PublisherLeaseId is null)return Results.NotFound();
             var next=await LiveRuntimeEndpoints.ReadyLeases(db,tenant,now).Where(x=>x.ChannelId==channel)
@@ -106,6 +114,7 @@ internal static class LiveAudienceEndpoints
             row.PublisherLeaseId=next.Id;
             row.ExpiresUtc=now.AddSeconds(30);
             if(row.ExpiresUtc>next.ExpiresUtc)row.ExpiresUtc=next.ExpiresUtc;
+            if(row.ExpiresUtc>classroomEnd.Value)row.ExpiresUtc=classroomEnd.Value;
             await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);
             return Results.Ok(new{row.Id,row.ExpiresUtc,requiresPlaylistReload=true,deliveryAvailable=false});
         }
@@ -128,7 +137,7 @@ internal static class LiveAudienceEndpoints
         if(grant is not null)return Results.Ok(new {reservationAuthorized=true,grant.ExpiresUtc,deliveryAvailable=false});
         var actor=AudienceEntitlement.Actor(user);
         var now=DateTimeOffset.UtcNow;
-        if(actor>0 && await Channel(db,access,user,tenant,channel,false,ct) is {Enabled:true} &&
+        if(actor>0 && await Channel(db,access,user,tenant,channel,false,ct) is {Enabled:true,ClassroomOnly:false} &&
             await Active(db,tenant,now).AnyAsync(x=>x.ChannelId==channel && x.Id==session && x.UserId==actor,ct) &&
             await LiveAudienceQuota.CheckAsync(db,http,tenant,now,false,ct) is IResult denied)return denied;
         return Results.NotFound();
@@ -141,13 +150,16 @@ internal static class LiveAudienceEndpoints
         var parent=await Channel(db,access,user,tenant,channel,false,ct);
         if(parent is not {Enabled:true})return null;
         var now=DateTimeOffset.UtcNow;
+        var classroomEnd=await ClassroomLiveEndpoints.UntilAsync(parent,user,http,now,ct);
+        if(classroomEnd is null)return null;
         var row=await Active(db,tenant,now).AsNoTracking().SingleOrDefaultAsync(x=>x.ChannelId==channel && x.Id==session && x.UserId==actor,ct);
         if(row is null || row.PublisherLeaseId is null)return null;
         var publisher=await LiveRuntimeEndpoints.ReadyLeases(db,tenant,now).Where(x=>x.ChannelId==channel && x.Id==row.PublisherLeaseId)
             .Select(x=>new {x.Id,x.SourceId,x.ExpiresUtc}).SingleOrDefaultAsync(ct);
         if(publisher is null || await LiveAudienceQuota.CheckAsync(db,http,tenant,now,false,ct) is not null ||
             await Active(db,tenant,now).CountAsync(x=>x.ChannelId==channel,ct)>(parent.MaxConcurrentViewers??1000))return null;
-        return new DeliveryGrant(publisher.Id,publisher.SourceId,row.ExpiresUtc<publisher.ExpiresUtc?row.ExpiresUtc:publisher.ExpiresUtc);
+        var expires=row.ExpiresUtc<publisher.ExpiresUtc?row.ExpiresUtc:publisher.ExpiresUtc;
+        return new DeliveryGrant(publisher.Id,publisher.SourceId,expires<classroomEnd.Value?expires:classroomEnd.Value);
     }
     private static async Task<IResult> Summary(Guid tenant,Guid channel,StreamingDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct)
     {

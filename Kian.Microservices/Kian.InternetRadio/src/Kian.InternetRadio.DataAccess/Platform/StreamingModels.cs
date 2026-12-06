@@ -12,6 +12,7 @@ public sealed class LiveChannel
     public string PosterKey { get; set; } = string.Empty;
     public string Status { get; set; } = string.Empty;
     public bool Enabled { get; set; }
+    public bool ClassroomOnly { get; set; }
     public bool AllowAds { get; set; }
     public int DvrSeconds { get; set; }
     public bool RecordingEnabled { get; set; }

@@ -54,7 +54,7 @@ public static class StreamingEndpoints
         var centers = await access.Centers(user, tenant).Select(x => x.PublicId).ToListAsync(ct);
         var now=DateTimeOffset.UtcNow;
         var online=LiveRuntimeEndpoints.ReadyLeases(db,tenant,now);
-        return Results.Ok(await db.LiveChannelRows.AsNoTracking().Where(x => x.TenantId == tenant && centers.Contains(x.CenterId) && x.Enabled)
+        return Results.Ok(await db.LiveChannelRows.AsNoTracking().Where(x => x.TenantId == tenant && centers.Contains(x.CenterId) && x.Enabled && !x.ClassroomOnly)
             .OrderBy(x => x.Id).Skip((page-1)*size).Take(size).Select(x => new { x.Id, x.Title, x.Description, x.MediaKind,
                 Status=online.Any(l=>l.ChannelId==x.Id)?"Online":"Offline", x.AllowAds, x.DvrSeconds, x.CatchupEnabled }).ToListAsync(ct));
     }
@@ -67,7 +67,7 @@ public static class StreamingEndpoints
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         if(await db.LiveChannelRows.CountAsync(x=>x.TenantId==tenant && x.CenterId==center,ct)>=200)
             return Results.Conflict("Channel limit reached.");
-        var row=new LiveChannel{TenantId=tenant,CenterId=center,Status="Offline"};
+        var row=new LiveChannel{TenantId=tenant,CenterId=center,Status="Offline",ClassroomOnly=input.ClassroomOnly};
         LiveChannelManagement.Apply(row,input);
         db.LiveChannelRows.Add(row);
         await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);

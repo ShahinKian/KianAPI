@@ -22,8 +22,14 @@ public sealed class LearningDbContext(DbContextOptions<LearningDbContext> option
     public DbSet<ClassroomSession> ClassroomSessions=>Set<ClassroomSession>();
     public DbSet<ClassroomSeat> ClassroomSeats=>Set<ClassroomSeat>();
     public DbSet<ClassroomAttendance> ClassroomAttendance=>Set<ClassroomAttendance>();
+    public DbSet<ClassroomLiveLink> ClassroomLiveLinks=>Set<ClassroomLiveLink>();
     protected override void OnModelCreating(ModelBuilder b)
     {
+        b.Entity<ClassroomLiveLink>(e=>{
+            e.ToTable("ClassroomLiveLink");e.HasKey(x=>new{x.TenantId,x.CourseId,x.SessionId});
+            e.HasIndex(x=>new{x.TenantId,x.ChannelId}).IsUnique();
+            e.HasOne<ClassroomSession>().WithMany().HasForeignKey(x=>new{x.TenantId,x.CourseId,Id=x.SessionId}).OnDelete(DeleteBehavior.Restrict);
+        });
         b.Entity<ClassroomSession>(e=>{
             e.ToTable("ClassroomSession");e.HasKey(x=>new{x.TenantId,x.CourseId,x.Id});
             e.Property(x=>x.Title).HasMaxLength(300);e.Property(x=>x.Culture).HasMaxLength(32);

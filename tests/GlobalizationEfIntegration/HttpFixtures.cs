@@ -1033,6 +1033,23 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 }
                 using(var response=await Send(HttpMethod.Post,sessionsPath,1,sessionInput))Check(response.StatusCode==HttpStatusCode.Conflict,"overlapping classroom denied");
                 var classroomPath=sessionsPath+$"/{classroomId:D}";
+                Guid privateChannelId;
+                using(var response=await Send(HttpMethod.Post,streaming+$"/centers/{center:D}/channels",1,new{title="Private classroom",description="",mediaKind="Video",timeZoneId="UTC",posterKey="",enabled=true,allowAds=false,dvrSeconds=0,recordingEnabled=false,catchupEnabled=false,maxConcurrentViewers=10,classroomOnly=true,rowVersion=(byte[]?)null}))
+                {
+                    Check(response.StatusCode==HttpStatusCode.OK,"private classroom channel created");
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));privateChannelId=json.RootElement.GetProperty("id").GetGuid();
+                }
+                using(var response=await Send(HttpMethod.Put,classroomPath+$"/live/{liveChannelId:D}",1))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"public channel cannot link private classroom");
+                using(var response=await Send(HttpMethod.Put,classroomPath+$"/live/{privateChannelId:D}",2))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"student cannot link classroom channel");
+                using(var response=await Send(HttpMethod.Put,classroomPath+$"/live/{privateChannelId:D}",1))
+                    Check(response.StatusCode==HttpStatusCode.NoContent,"private classroom channel linked");
+                using(var response=await Send(HttpMethod.Get,classroomPath+"/live",2))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"early classroom join denied");
+                using(var response=await Send(HttpMethod.Post,streaming+$"/channels/{privateChannelId:D}/audience/sessions",2))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"direct audience admission denied before class");
+
                 using(var response=await Send(HttpMethod.Put,classroomPath+"/seat",3))Check(response.StatusCode==HttpStatusCode.NotFound,"foreign classroom reservation denied");
                 using(var response=await Send(HttpMethod.Put,classroomPath+"/seat",2))Check(response.StatusCode==HttpStatusCode.NoContent,"student reserves classroom");
                 using(var response=await Send(HttpMethod.Put,classroomPath+"/seat",2))Check(response.StatusCode==HttpStatusCode.NoContent,"classroom reservation retry");

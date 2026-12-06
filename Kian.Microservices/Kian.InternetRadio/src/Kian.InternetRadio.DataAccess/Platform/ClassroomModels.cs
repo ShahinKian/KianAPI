@@ -34,3 +34,11 @@ public sealed class ClassroomAttendance
     public DateTimeOffset RecordedUtc {get;set;}
     public byte[] RowVersion {get;set;}=[];
 }
+
+public sealed class ClassroomLiveLink
+{
+    public Guid TenantId {get;set;}
+    public Guid CourseId {get;set;}
+    public Guid SessionId {get;set;}
+    public Guid ChannelId {get;set;}
+}

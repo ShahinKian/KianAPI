@@ -16,13 +16,13 @@ internal static class LiveChannelManagement
         group.MapPut("/channels/{channel:guid}/manage",Update);
     }
     public sealed record ChannelRequest(string Title,string Description,string MediaKind,string TimeZoneId,string PosterKey,
-        bool Enabled,bool AllowAds,int DvrSeconds,bool RecordingEnabled,bool CatchupEnabled,int? MaxConcurrentViewers,byte[]? RowVersion);
+        bool Enabled,bool AllowAds,int DvrSeconds,bool RecordingEnabled,bool CatchupEnabled,int? MaxConcurrentViewers,byte[]? RowVersion,bool ClassroomOnly=false);
     internal static bool Valid(ChannelRequest x)
     {
         if(string.IsNullOrWhiteSpace(x.Title) || x.Title.Length>200 || x.Description is null || x.Description.Length>2000 ||
             x.MediaKind is not ("Audio" or "Video") || x.DvrSeconds is <0 or >604800 || x.MaxConcurrentViewers is <=0 or >1000000 ||
             string.IsNullOrWhiteSpace(x.TimeZoneId) || x.TimeZoneId.Length>100 || x.PosterKey is null || x.PosterKey.Length>500 ||
-            (x.CatchupEnabled && !x.RecordingEnabled))return false;
+            (x.CatchupEnabled && !x.RecordingEnabled) || (x.ClassroomOnly && (x.AllowAds || x.RecordingEnabled || x.CatchupEnabled)))return false;
         try{_ = TimeZoneInfo.FindSystemTimeZoneById(x.TimeZoneId);return true;}
         catch(TimeZoneNotFoundException){return false;}
         catch(InvalidTimeZoneException){return false;}
@@ -60,6 +60,7 @@ internal static class LiveChannelManagement
         if(!Valid(input) || input.RowVersion is null || input.RowVersion.Length!=8)return Results.BadRequest();
         if(!row.RowVersion.SequenceEqual(input.RowVersion))return Results.Conflict("Channel configuration changed.");
         // Media kind is immutable; future ingest/output provisioning depends on it.
+        if(input.ClassroomOnly!=row.ClassroomOnly)return Results.Conflict("Channel audience policy is immutable.");
         if(input.MediaKind!=row.MediaKind)return Results.Conflict("Channel media kind is immutable.");
         if(row.Status!="Offline")return Results.Conflict("Stop channel before changing configuration.");
         Apply(row,input);
