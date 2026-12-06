@@ -14,6 +14,7 @@ public static class CommercialEndpoints
         var g = app.MapGroup("/api/v1/tenants/{tenant:guid}/commercial").RequireAuthorization().RequireRateLimiting("tenant-api");
         RegionalPriceEndpoints.Map(g);
         FinancialReferenceEndpoints.Map(g);
+        ChargeEndpoints.Map(g);
         g.MapPost("/plans", CreatePlan).RequireAuthorization("PlatformAdmin");
         g.MapGet("/plans", ListPlans);
         g.MapPost("/subscriptions", Subscribe).RequireAuthorization("PlatformAdmin");
@@ -42,7 +43,7 @@ public static class CommercialEndpoints
         return Results.Ok(await db.Plans.AsNoTracking().Where(x => x.Active).OrderBy(x => x.MonthlyPrice).Take(100).ToListAsync(ct));
     }
 
-    public sealed record SubscriptionRequest(Guid PlanId, DateTimeOffset StartsUtc, int Months, Guid? PriceId=null, decimal? ExpectedAmount=null, string? ExpectedCurrency=null);
+    public sealed record SubscriptionRequest(Guid PlanId, DateTimeOffset StartsUtc, int Months, Guid? PriceId=null, decimal? ExpectedAmount=null, string? ExpectedCurrency=null, Guid? ChargeRuleId=null, decimal? ExpectedFinalAmount=null);
     private static async Task<IResult> Subscribe(Guid tenant, SubscriptionRequest input, CommercialDbContext db,
         TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
     {
@@ -70,6 +71,23 @@ public static class CommercialEndpoints
         }
         var amount=monthly*input.Months;
         if(!MoneyPolicy.Valid(currency,amount)) return Results.BadRequest();
+        var subtotal=amount;
+        ChargeRule? rule=null;
+        ChargeBreakdown breakdown=new(subtotal,0,0,subtotal);
+        if(input.ChargeRuleId is Guid ruleId)
+        {
+            var now=DateTimeOffset.UtcNow;
+            rule=await db.ChargeRules.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==ruleId &&
+                x.PlanId==plan.Id && x.Currency==currency && x.Country==country &&
+                x.StartsUtc<=now && (x.EndsUtc==null || x.EndsUtc>now),ct);
+            if(rule is null) return Results.NotFound();
+            if(!ChargePolicy.TryCalculate(currency,subtotal,rule.DiscountKind,rule.DiscountValue,rule.TaxPercent,out breakdown))
+                return Results.BadRequest();
+            if(input.ExpectedFinalAmount!=breakdown.Total || input.ExpectedCurrency!=currency)
+                return Results.Conflict("Final price changed.");
+        }
+        else if(input.ExpectedFinalAmount is decimal expected && expected!=subtotal) return Results.Conflict("Final price changed.");
+        amount=breakdown.Total;
         if (await db.Subscriptions.AnyAsync(x => x.TenantId == tenant && x.Status == "Active" && x.StartsUtc < end && x.EndsUtc > start, ct))
             return Results.Conflict("Overlapping subscription.");
         var subscription = new TenantSubscription { TenantId = tenant, PlanId = plan.Id, StartsUtc = start,
@@ -79,7 +97,10 @@ public static class CommercialEndpoints
         db.Subscriptions.Add(subscription); db.Invoices.Add(invoice);
         db.PriceSnapshots.Add(new InvoicePriceSnapshot{TenantId=tenant,InvoiceId=invoice.Id,PlanId=plan.Id,
             RegionalPriceId=input.PriceId,Country=country,Currency=currency,MonthlyPrice=monthly,Months=input.Months,
-            Total=amount,RecordedUtc=invoice.IssuedUtc,ActorId=actor});
+            Total=subtotal,RecordedUtc=invoice.IssuedUtc,ActorId=actor});
+        db.InvoiceCharges.Add(new InvoiceCharge{TenantId=tenant,InvoiceId=invoice.Id,RuleId=rule?.Id,Currency=currency,
+            Subtotal=subtotal,Discount=breakdown.Discount,Tax=breakdown.Tax,Total=amount,
+            TaxPercent=rule?.TaxPercent??0,DiscountKind=rule?.DiscountKind??"None",DiscountValue=rule?.DiscountValue??0});
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return Results.Ok(new { subscription.Id, invoiceId = invoice.Id, amount, Currency=currency });
     }

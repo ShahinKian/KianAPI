@@ -31,3 +31,15 @@ BEGIN CATCH
  IF ERROR_NUMBER()<>547 THROW;
 END CATCH;
 PRINT 'Financial snapshot and exchange rate fixtures passed';
+
+DECLARE @rule uniqueidentifier=NEWID();
+INSERT dbo.ChargeRule VALUES(@rule,@tenant,@plan,NULL,'EUR','Percent',10,20,@now,NULL,@now,1);
+INSERT dbo.InvoiceCharge VALUES(@tenant,@invoice,@rule,'EUR',20,2,2,20,20,'Percent',10);
+BEGIN TRY
+ UPDATE dbo.InvoiceCharge SET Total=21 WHERE TenantId=@tenant AND InvoiceId=@invoice;
+ THROW 51003,'Invalid charge total accepted',1;
+END TRY
+BEGIN CATCH
+ IF ERROR_NUMBER()<>547 THROW;
+END CATCH;
+PRINT 'Invoice charge constraints passed';

@@ -4,6 +4,8 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 
 public sealed class CommercialDbContext(DbContextOptions<CommercialDbContext> options) : DbContext(options)
 {
+    public DbSet<ChargeRule> ChargeRules => Set<ChargeRule>();
+    public DbSet<InvoiceCharge> InvoiceCharges => Set<InvoiceCharge>();
     public DbSet<InvoicePriceSnapshot> PriceSnapshots => Set<InvoicePriceSnapshot>();
     public DbSet<ExchangeRate> ExchangeRates => Set<ExchangeRate>();
     public DbSet<RegionalPlanPrice> RegionalPrices => Set<RegionalPlanPrice>();
@@ -14,6 +16,33 @@ public sealed class CommercialDbContext(DbContextOptions<CommercialDbContext> op
 
     protected override void OnModelCreating(ModelBuilder model)
     {
+        model.Entity<ChargeRule>(e=>
+        {
+            e.ToTable("ChargeRule"); e.HasKey(x=>x.Id); e.HasAlternateKey(x=>new {x.TenantId,x.Id});
+            e.Property(x=>x.Country).HasMaxLength(2).IsUnicode(false);
+            e.Property(x=>x.Currency).HasMaxLength(3).IsUnicode(false);
+            e.Property(x=>x.DiscountKind).HasMaxLength(10).IsUnicode(false);
+            e.Property(x=>x.DiscountValue).HasPrecision(19,4);
+            e.Property(x=>x.TaxPercent).HasPrecision(7,4);
+            e.HasIndex(x=>new {x.TenantId,x.PlanId,x.StartsUtc});
+            e.HasOne<ServicePlan>().WithMany().HasForeignKey(x=>x.PlanId).OnDelete(DeleteBehavior.Restrict);
+        });
+        model.Entity<InvoiceCharge>(e=>
+        {
+            e.ToTable("InvoiceCharge"); e.HasKey(x=>new {x.TenantId,x.InvoiceId});
+            e.Property(x=>x.Currency).HasMaxLength(3).IsUnicode(false);
+            e.Property(x=>x.DiscountKind).HasMaxLength(10).IsUnicode(false);
+            e.Property(x=>x.DiscountValue).HasPrecision(19,4);
+            e.Property(x=>x.TaxPercent).HasPrecision(7,4);
+            e.Property(x=>x.Subtotal).HasPrecision(19,4);
+            e.Property(x=>x.Discount).HasPrecision(19,4);
+            e.Property(x=>x.Tax).HasPrecision(19,4);
+            e.Property(x=>x.Total).HasPrecision(19,4);
+            e.HasOne<TenantInvoice>().WithMany().HasForeignKey(x=>new {x.TenantId,x.InvoiceId})
+                .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<ChargeRule>().WithMany().HasForeignKey(x=>new {x.TenantId,x.RuleId})
+                .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
+        });
         model.Entity<InvoicePriceSnapshot>(e=>
         {
             e.ToTable("InvoicePriceSnapshot"); e.HasKey(x=>new {x.TenantId,x.InvoiceId});

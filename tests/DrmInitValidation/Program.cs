@@ -192,6 +192,7 @@ LocaleFixtures.Run();
 ApiMessageFixtures.Run();
 MediaTrackFixtures.Run();
 MoneyFixtures.Run();
+ChargeFixtures.Run();
 
 sealed class FixtureProvider(DrmArtifactInventory inventory,Dictionary<string,byte[]> files):IDrmLicenseProvider
 {
