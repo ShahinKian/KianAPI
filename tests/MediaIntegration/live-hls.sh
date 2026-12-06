@@ -47,23 +47,27 @@ stage=publish
 timeout 65s ffmpeg -hide_banner -loglevel error -re -f lavfi -i testsrc2=size=320x240:rate=25 -f lavfi -i sine=frequency=440:sample_rate=44100 -t 60 -c:v libx264 -preset ultrafast -tune zerolatency -pix_fmt yuv420p -g 25 -keyint_min 25 -sc_threshold 0 -c:a aac -f flv "rtmp://127.0.0.1:1935/$path?user=publisher&pass=fixture" & pub=$!
 base="http://127.0.0.1:8888/$path"
 stage=master
+# MediaMTX HLS uses a cookie-check redirect before serving playlists.
+# Keep authorized and rejected clients isolated so cached authorization cannot mask failures.
+reader_curl(){ curl --location --max-redirs 3 --cookie "$tmp/reader.cookies" --cookie-jar "$tmp/reader.cookies" "$@"; }
+bad_curl(){ curl --location --max-redirs 3 --cookie "$tmp/bad.cookies" --cookie-jar "$tmp/bad.cookies" "$@"; }
 ready=0
 for i in $(seq 1 35); do
   kill -0 "$pub" 2>/dev/null || { echo "Publisher stopped before HLS was ready"; exit 1; }
-  status="$(curl --max-time 4 -sS -u kian-reader:fixture-read -o "$tmp/master" -w '%{http_code}' "$base/index.m3u8" || true)"
+  status="$(reader_curl --max-time 4 -sS -u kian-reader:fixture-read -o "$tmp/master" -w '%{http_code}' "$base/index.m3u8" || true)"
   echo "HLS master attempt $i: HTTP $status"
   if [[ "$status" == 200 ]] && grep -q '^#EXTM3U' "$tmp/master"; then ready=1;break;fi
   sleep .5
 done
 [[ "$ready" == 1 ]]
 stage=bad-credential
-bad_status="$(curl --max-time 5 -sS -o /dev/null -w '%{http_code}' -u kian-reader:wrong "$base/index.m3u8")"
+bad_status="$(bad_curl --max-time 5 -sS -o /dev/null -w '%{http_code}' -u kian-reader:wrong "$base/index.m3u8")"
 [[ "$bad_status" == 401 || "$bad_status" == 403 ]] || { echo "Expected auth rejection, got $bad_status"; exit 1; }
 stage=playlist
 first_uri(){ awk ' { sub(/\r$/, "") } NF && $0 !~ /^#/ && !found { print; found=1 }' "$1"; }
 child="$(first_uri "$tmp/master")"
 if [[ "$child" =~ ^[A-Za-z0-9_-]+\.m3u8$ ]]; then
-  curl --max-time 8 -fsS -u kian-reader:fixture-read "$base/$child" > "$tmp/media"
+  reader_curl --max-time 8 -fsS -u kian-reader:fixture-read "$base/$child" > "$tmp/media"
 else
   cp "$tmp/master" "$tmp/media"
 fi
@@ -71,7 +75,7 @@ grep -q '^#EXTM3U' "$tmp/media"
 stage=segment
 segment="$(first_uri "$tmp/media")"
 [[ "$segment" =~ ^[A-Za-z0-9_-]+\.(mp4|m4s|ts)$ ]] || { echo "Unsupported segment URI: $segment"; exit 1; }
-curl --max-time 8 -fsS -u kian-reader:fixture-read "$base/$segment" > "$tmp/segment"
+reader_curl --max-time 8 -fsS -u kian-reader:fixture-read "$base/$segment" > "$tmp/segment"
 [[ -s "$tmp/segment" ]]
 stage=complete
 echo "Actual MediaMTX fMP4 HLS origin authentication and segment smoke passed"
