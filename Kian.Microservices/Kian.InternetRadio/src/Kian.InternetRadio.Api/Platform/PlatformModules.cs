@@ -29,7 +29,10 @@ public static class PlatformModules
         if (configuration.GetConnectionString("Media") is { Length: > 0 } media)
             services.AddDbContext<MediaAssetDbContext>(options => options.UseSqlServer(media));
         if (configuration.GetConnectionString("Library") is { Length: > 0 } library)
+        {
             services.AddDbContext<LibraryDbContext>(options => options.UseSqlServer(library));
+            services.AddHostedService<Kian.InternetRadio.Api.Platform.Infrastructure.PlaybackQualityRetentionWorker>();
+        }
         if (configuration.GetConnectionString("Advertising") is { Length: > 0 } advertising)
         {
             services.AddDbContext<AdvertisingDbContext>(options => options.UseSqlServer(advertising));

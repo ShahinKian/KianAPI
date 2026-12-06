@@ -14,6 +14,7 @@ internal static class PlaybackQualityEndpoints
     {
         group.MapPost("/sessions/{session:guid}/quality",Ingest).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(16384));
         group.MapGet("/centers/{center:guid}/quality/summary",Summary);
+        group.MapGet("/centers/{center:guid}/quality/diagnostics",Diagnostics);
     }
     public sealed record Sample(Guid EventId,string Kind,int? DurationMilliseconds,int? BitrateKbps,int? Height,string? ErrorCode);
     public sealed record Batch(Sample[] Events);
@@ -78,5 +79,35 @@ internal static class PlaybackQualityEndpoints
             durationMilliseconds=g.Sum(x=>(long?)x.DurationMilliseconds),
             averageBitrateKbps=g.Average(x=>(double?)x.BitrateKbps)}).ToListAsync(ct);
         return Results.Ok(new {fromUtc=since,toUtc=now,source="ClientReported",items=counts});
+    }
+    private static async Task<IResult> Diagnostics(Guid tenant,Guid center,LibraryDbContext db,TenantAccess access,
+        ClaimsPrincipal user,HttpContext http,CancellationToken ct,int hours=24)
+    {
+        http.Response.Headers.CacheControl="private, no-store";
+        if(!await access.Centers(user,tenant,true).AnyAsync(x=>x.PublicId==center,ct))return Results.NotFound();
+        if(hours is <1 or >168)return Results.BadRequest();
+        var now=DateTimeOffset.UtcNow;var since=now.AddHours(-hours);
+        var query=from e in db.PlaybackQualityEvents.AsNoTracking()
+            join s in db.PlaybackSessions.AsNoTracking() on new {e.TenantId,Id=e.SessionId} equals new {s.TenantId,s.Id}
+            where e.TenantId==tenant && s.CenterId==center && e.ReceivedUtc>=since && e.ReceivedUtc<=now select e;
+        var reportingSessions=await query.Select(x=>x.SessionId).Distinct().LongCountAsync(ct);
+        var errorSessions=await query.Where(x=>x.Kind=="Error").Select(x=>x.SessionId).Distinct().LongCountAsync(ct);
+        var bufferingSessions=await query.Where(x=>x.Kind=="Buffering").Select(x=>x.SessionId).Distinct().LongCountAsync(ct);
+        var startup=await query.Where(x=>x.Kind=="Startup").GroupBy(x=>x.Kind)
+            .Select(g=>new {samples=g.LongCount(),averageMilliseconds=g.Average(x=>(double?)x.DurationMilliseconds),
+                minimumMilliseconds=g.Min(x=>x.DurationMilliseconds),maximumMilliseconds=g.Max(x=>x.DurationMilliseconds)})
+            .SingleOrDefaultAsync(ct);
+        var buffering=await query.Where(x=>x.Kind=="Buffering").GroupBy(x=>x.Kind)
+            .Select(g=>new {events=g.LongCount(),totalMilliseconds=g.Sum(x=>(long?)x.DurationMilliseconds),
+                averageMilliseconds=g.Average(x=>(double?)x.DurationMilliseconds)}).SingleOrDefaultAsync(ct);
+        var errors=await query.Where(x=>x.Kind=="Error").GroupBy(x=>x.ErrorCode)
+            .Select(g=>new {code=g.Key,count=g.LongCount()}).OrderByDescending(x=>x.count).ThenBy(x=>x.code).ToListAsync(ct);
+        var quality=await query.Where(x=>x.Kind=="Quality").GroupBy(x=>x.Height)
+            .Select(g=>new {height=g.Key,samples=g.LongCount(),averageBitrateKbps=g.Average(x=>(double?)x.BitrateKbps)})
+            .OrderBy(x=>x.height).Take(4188).ToListAsync(ct);
+        return Results.Ok(new {fromUtc=since,toUtc=now,source="ClientReported",reportingSessions,errorSessions,bufferingSessions,
+            errorSessionRate=reportingSessions==0?(double?)null:(double)errorSessions/reportingSessions,
+            bufferingSessionRate=reportingSessions==0?(double?)null:(double)bufferingSessions/reportingSessions,
+            startup,buffering,errors,quality});
     }
 }

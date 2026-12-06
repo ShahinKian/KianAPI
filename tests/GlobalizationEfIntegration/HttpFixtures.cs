@@ -605,10 +605,48 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
                 Check(json.RootElement.GetProperty("items")[0].GetProperty("count").GetInt64()==1,"quality summary excludes duplicates");
             }
+            using(var r=await Send(HttpMethod.Post,qualityPath,2,new {events=new object[]{
+                new {eventId=Guid.NewGuid(),kind="Buffering",durationMilliseconds=1200},
+                new {eventId=Guid.NewGuid(),kind="Error",errorCode="Network"},
+                new {eventId=Guid.NewGuid(),kind="Error",errorCode="Timeout"},
+                new {eventId=Guid.NewGuid(),kind="Quality",bitrateKbps=4800,height=1080}}}))
+                Check(r.StatusCode==HttpStatusCode.OK,"quality diagnostics samples accepted");
+            var diagnosticsPath=playback+$"/centers/{center:D}/quality/diagnostics";
+            using(var r=await Send(HttpMethod.Get,diagnosticsPath,2))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"viewer diagnostics denied");
+            using(var r=await Send(HttpMethod.Get,diagnosticsPath,1))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK,"owner diagnostics");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                var root=json.RootElement;
+                Check(root.GetProperty("reportingSessions").GetInt64()==1 && root.GetProperty("errorSessions").GetInt64()==1,
+                    "two errors count as one reporting session");
+                Check(root.GetProperty("startup").GetProperty("averageMilliseconds").GetDouble()==850 &&
+                    root.GetProperty("buffering").GetProperty("totalMilliseconds").GetInt64()==1200,"diagnostic aggregates");
+            }
+            await using(var scope=app.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
+                await db.PlaybackQualityEvents.Where(x=>x.TenantId==tenant && x.SessionId==qualitySession && x.EventId==startupId)
+                    .ExecuteUpdateAsync(x=>x.SetProperty(y=>y.ReceivedUtc,DateTimeOffset.UtcNow.AddDays(-31)),ct);
+                await PlaybackQualityRetention.PurgeBatchAsync(db,DateTimeOffset.UtcNow,30,100,ct);
+                Check(await db.PlaybackQualityEvents.AnyAsync(x=>x.TenantId==tenant && x.SessionId==qualitySession && x.EventId==startupId,ct),
+                    "retention preserves active session deduplication");
+            }
             using(var r=await Send(HttpMethod.Delete,Session(qualitySession),2))
                 Check(r.StatusCode==HttpStatusCode.NoContent,"quality session ended");
             using(var r=await Send(HttpMethod.Post,qualityPath,2,sample))
                 Check(r.StatusCode==HttpStatusCode.NotFound,"ended session quality rejected");
+            await using(var scope=app.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
+                await PlaybackQualityRetention.PurgeBatchAsync(db,DateTimeOffset.UtcNow,30,100,ct);
+                Check(!await db.PlaybackQualityEvents.AnyAsync(x=>x.TenantId==tenant && x.SessionId==qualitySession && x.EventId==startupId,ct),
+                    "retention removes old ended session event");
+                Check(await db.PlaybackQualityEvents.CountAsync(x=>x.TenantId==tenant && x.SessionId==qualitySession,ct)==4,
+                    "retention preserves recent events");
+            }
+
             // Newly restricted content invalidates an unpinned existing session.
             var regionalSession=await Start();
             await using(var scope=app.Services.CreateAsyncScope())
