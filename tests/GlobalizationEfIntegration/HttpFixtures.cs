@@ -57,6 +57,9 @@ internal static class HttpFixtures
         builder.Services.AddDbContext<CommercialDbContext>(o=>o.UseSqlServer(commercialConnection));
         var streamingConnection=new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connection){InitialCatalog="KianStreamingFixture"}.ConnectionString;
         builder.Services.AddDbContext<StreamingDbContext>(o=>o.UseSqlServer(streamingConnection));
+        var advertisingConnection=new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connection){InitialCatalog="KianAdvertisingFixture"}.ConnectionString;
+        builder.Services.AddDbContext<AdvertisingDbContext>(o=>o.UseSqlServer(advertisingConnection));
+        builder.Services.AddScoped<AdDecisionService>();
         var liveOrigin=new FixtureLiveOrigin();
         builder.Services.AddSingleton<LiveHlsBudget>();
         builder.Services.AddHttpClient("live-hls").ConfigurePrimaryHttpMessageHandler(()=>liveOrigin);
@@ -956,6 +959,40 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 Check(LiveAdDelivery.ValidEvent("Complete",30,30,30,true,false),"plausible completion telemetry");
                 Check(!LiveAdDelivery.ValidEvent("Click",5,30,5,false,false),"event without start denied");
                 Check(!LiveAdDelivery.ValidEvent("Skip",5,30,5,true,true),"terminal event denied");
+                Check(LiveAdAnalytics.EstimateCpm(250,20m,"CPM")==5m,"nonbillable CPM estimate");
+                Check(LiveAdAnalytics.EstimateCpm(250,20m,"CPC") is null,"unsupported revenue model not estimated");
+                await using(var advertisingScope=app.Services.CreateAsyncScope())
+                {
+                    var ads=advertisingScope.ServiceProvider.GetRequiredService<AdvertisingDbContext>();
+                    var nowAd=DateTimeOffset.UtcNow;
+                    var advertiser=new Advertiser{OwnerTenantId=tenant,Name="Fixture advertiser",Active=true};
+                    var campaign=new AdCampaign{OwnerTenantId=tenant,AdvertiserId=advertiser.Id,Name="Fixture campaign",Active=true,Approved=true,
+                        StartUtc=nowAd.AddDays(-1),EndUtc=nowAd.AddDays(1),Priority=1,Weight=1,Currency="EUR",PricingModel="CPM",UnitPrice=20m};
+                    var creative=new AdCreative{CampaignId=campaign.Id,Name="Fixture audio",MediaKind="Audio",DurationSeconds=10,
+                        Active=true,Approved=true,MediaKey=$"tenants/{tenant:D}/assets/{adAsset:D}/original"};
+                    ads.AdvertiserRows.Add(advertiser);ads.AdCampaignRows.Add(campaign);ads.AdCreativeRows.Add(creative);
+                    ads.AdvertisingPolicyRows.Add(new AdvertisingPolicy{TenantId=tenant,CenterId=center,Mode="TenantExclusive",Enabled=true,
+                        MidRollSeconds=60,MaxAdSeconds=30,MaxAdsPerBreak=1});
+                    ads.AdTargetRows.Add(new AdTarget{CampaignId=campaign.Id,TenantId=tenant,CenterId=center,Placement="Live"});
+                    await ads.SaveChangesAsync(ct);
+                    var decisions=advertisingScope.ServiceProvider.GetRequiredService<AdDecisionService>();
+                    var adRequest=new AdRequest(Guid.NewGuid(),"fixture-live","Live",null,"Audio",0,15);
+                    var choice=await decisions.SelectAsync(tenant,center,2,adRequest,ct);
+                    Check(choice is not null && choice.CreativeId==creative.Id,"eligible live campaign selected in SQL");
+                    var replay=await decisions.SelectAsync(tenant,center,2,adRequest,ct);
+                    Check(replay?.DeliveryId==choice!.DeliveryId,"live decision idempotent");
+                    Check(await decisions.SelectAsync(tenant,center,2,adRequest with{SessionId=Guid.NewGuid()},ct) is null,"cross-session live cooldown");
+                    Check(await decisions.SelectAsync(other,center,2,adRequest,ct) is null,"foreign advertising decision denied");
+                }
+                using(var adResponse=await Send(HttpMethod.Get,streaming+$"/centers/{center:D}/advertising/live-report",1))
+                {
+                    Check(adResponse.StatusCode==HttpStatusCode.OK,"owner live ad report");
+                    using var report=JsonDocument.Parse(await adResponse.Content.ReadAsStringAsync(ct));
+                    Check(!report.RootElement.GetProperty("billable").GetBoolean() && report.RootElement.GetProperty("items").GetArrayLength()==1,"nonbillable report from SQL");
+                }
+                using(var adResponse=await Send(HttpMethod.Get,streaming+$"/centers/{center:D}/advertising/live-report",3))
+                    Check(adResponse.StatusCode==HttpStatusCode.NotFound,"foreign live ad report denied");
+
                 Check(LiveAdvertisingEndpoints.BreakKey(adStart,adStart.AddSeconds(135),60) is null,"outside live cue window");
                 Check(LiveAdvertisingEndpoints.BreakKey(adStart,adStart.AddSeconds(10),60) is null,"no premature live ad");
                 Check(LiveAdvertisingEndpoints.BreakKey(adStart,adStart.AddSeconds(120),10) is null,"invalid live frequency");

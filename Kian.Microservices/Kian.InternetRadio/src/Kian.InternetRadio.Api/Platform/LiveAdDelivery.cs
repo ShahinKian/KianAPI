@@ -21,7 +21,7 @@ internal static class LiveAdDelivery
     {
         var prefix=$"tenants/{tenant:D}/assets/";
         const string suffix="/original";
-        if(!key.StartsWith(prefix,StringComparison.Ordinal) || !key.EndsWith(suffix,StringComparison.Ordinal))return null;
+        if(string.IsNullOrEmpty(key) || key.Length!=prefix.Length+36+suffix.Length || !key.StartsWith(prefix,StringComparison.Ordinal) || !key.EndsWith(suffix,StringComparison.Ordinal))return null;
         var id=key[prefix.Length..^suffix.Length];
         return Guid.TryParseExact(id,"D",out var asset) && asset!=Guid.Empty && key==$"{prefix}{asset:D}{suffix}"?asset:null;
     }
@@ -65,9 +65,10 @@ internal static class LiveAdDelivery
         var assets=http.RequestServices.GetService<MediaAssetDbContext>();
         var library=http.RequestServices.GetService<LibraryDbContext>();
         var router=http.RequestServices.GetService<MediaStorageRouter>();
-        if(ads is null || assets is null || library is null || router is null)return Results.StatusCode(503);
+        if(ads is null)return Results.StatusCode(503);
         var grant=await Authorize(tenant,channel,session,delivery,db,ads,access,user,http,ct);
         if(grant is null)return Results.NotFound();
+        if(assets is null || library is null || router is null)return Results.StatusCode(503);
         // Ads must be explicitly provisioned in the operator-managed allowlist, not arbitrary library originals.
         var allowed=config.GetSection("LiveStreaming:Advertising:AllowedAssetIds").Get<Guid[]>()??[];
         if(!allowed.Contains(grant.Asset))return Results.NotFound();

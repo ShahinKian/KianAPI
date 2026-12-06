@@ -20,7 +20,10 @@ public sealed class AdDecisionService(AdvertisingDbContext db)
         {
             if (existing.CenterId != center || existing.Placement != request.Placement || existing.ExpiresUtc <= now) return null;
             var old = await db.AdCreativeRows.AsNoTracking().SingleOrDefaultAsync(x => x.Id == existing.CreativeId, ct);
-            return old is null || !old.Active || !old.Approved || old.DurationSeconds>Math.Min(policy.MaxAdSeconds,request.MaximumAdSeconds) ? null : new(existing.Id, old.Id, old.DurationSeconds, existing.ExpiresUtc);
+            var current=await db.AdCampaignRows.AsNoTracking().AnyAsync(x=>x.Id==existing.CampaignId && x.Active && x.Approved && x.StartUtc<=now && x.EndUtc>now &&
+                (x.OwnerTenantId==null || x.OwnerTenantId==tenant) && (policy.Mode!="TenantExclusive" || x.OwnerTenantId==tenant) &&
+                (policy.Mode!="PlatformExclusive" || x.OwnerTenantId==null) && db.AdvertiserRows.Any(a=>a.Id==x.AdvertiserId && a.Active && a.OwnerTenantId==x.OwnerTenantId),ct);
+            return !current || old is null || old.CampaignId!=existing.CampaignId || !old.Active || !old.Approved || old.DurationSeconds>Math.Min(policy.MaxAdSeconds,request.MaximumAdSeconds) ? null : new(existing.Id, old.Id, old.DurationSeconds, existing.ExpiresUtc);
         }
         if(request.Placement=="Live" && await db.AdDeliveryRows.AnyAsync(x=>x.TenantId==tenant && x.CenterId==center && x.UserId==userId && x.Placement=="Live" && x.CreatedUtc>now.AddSeconds(-Math.Max(60,policy.MidRollSeconds)),ct))return null;
         if (request.Placement == "Mid" && (request.ContentDurationSeconds < policy.MinContentSeconds ||
@@ -36,6 +39,7 @@ public sealed class AdDecisionService(AdvertisingDbContext db)
         for (var depth = 0; depth < 32; depth++)
         {
             var parents = await db.AdCategoryRows.Where(x => x.Active && categories.Contains(x.Id) && x.ParentId != null)
+                .Where(x=>db.AdCategoryRows.Any(p=>p.Id==x.ParentId && p.Active))
                 .Select(x => x.ParentId!.Value).Distinct().ToListAsync(ct);
             var added = parents.Where(seen.Add).ToList();
             if (added.Count == 0) break;

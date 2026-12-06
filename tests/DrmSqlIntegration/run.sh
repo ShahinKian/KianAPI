@@ -57,6 +57,12 @@ for migration in database/commercial/[0-9][0-9][0-9]_*.sql; do
 done
 sql -d KianCommercialFixture < tests/DrmSqlIntegration/commercial.sql
 
+sql -Q 'CREATE DATABASE KianAdvertisingFixture'
+for migration in database/advertising/[0-9][0-9][0-9]_*.sql; do
+  echo "Applying $migration"
+  sql -d KianAdvertisingFixture < "$migration"
+done
+
 sql -Q 'CREATE DATABASE KianStreamingFixture'
 for migration in database/streaming/[0-9][0-9][0-9]_*.sql; do
   echo "Applying $migration"
