@@ -55,6 +55,8 @@ internal static class HttpFixtures
         builder.Services.AddDbContext<MediaAssetDbContext>(o=>o.UseSqlServer(mediaConnection));
         var commercialConnection=new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connection){InitialCatalog="KianCommercialFixture"}.ConnectionString;
         builder.Services.AddDbContext<CommercialDbContext>(o=>o.UseSqlServer(commercialConnection));
+        var streamingConnection=new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connection){InitialCatalog="KianStreamingFixture"}.ConnectionString;
+        builder.Services.AddDbContext<StreamingDbContext>(o=>o.UseSqlServer(streamingConnection));
         builder.Services.AddScoped<TenantAccess>();
         builder.Services.AddScoped<TenantPermissionService>();
         builder.Services.AddSingleton<TrustedRegionResolver>();
@@ -68,7 +70,7 @@ internal static class HttpFixtures
                 NameClaimType=ClaimTypes.NameIdentifier,RoleClaimType=ClaimTypes.Role,ClockSkew=TimeSpan.Zero
             };
         });
-        builder.Services.AddAuthorization();
+        builder.Services.AddAuthorization(o=>o.AddPolicy("PlatformAdmin",policy=>policy.RequireRole("Admin")));
         builder.Services.AddRateLimiter(o=>o.AddFixedWindowLimiter("tenant-api",l=>
         {l.PermitLimit=300;l.Window=TimeSpan.FromMinutes(1);}));
         await using var app=builder.Build();
@@ -80,6 +82,7 @@ internal static class HttpFixtures
         RegionalRightsEndpoints.Map(group);
         ContentAccessEndpoints.Map(group);
         PlaybackEndpoints.Map(app);
+        StreamingEndpoints.Map(app);
         MediaTrackEndpoints.Map(app);
         var asset=Guid.NewGuid();var variant=Guid.NewGuid();
         byte[] version;
@@ -697,6 +700,34 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
             app.Configuration["PlaybackQuota:Enforce"]="false";
             using(var r=await Send(HttpMethod.Delete,Session(deliverySession),2))
                 Check(r.StatusCode==HttpStatusCode.NoContent,"close delivery test session");
+            var streaming=$"/api/v1/tenants/{tenant:D}/streaming";
+            var createChannel=streaming+$"/centers/{center:D}/channels";
+            var channelInput=new {title="Live radio",description="",mediaKind="Audio",timeZoneId="UTC",posterKey="",enabled=true,
+                allowAds=false,dvrSeconds=0,recordingEnabled=false,catchupEnabled=false,maxConcurrentViewers=100};
+            using(var r=await Send(HttpMethod.Post,createChannel,2,channelInput))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"viewer cannot create channel");
+            Guid liveChannelId;string channelVersion;
+            using(var r=await Send(HttpMethod.Post,createChannel,1,channelInput))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK,"owner creates live channel");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                liveChannelId=json.RootElement.GetProperty("id").GetGuid();channelVersion=json.RootElement.GetProperty("rowVersion").GetString()!;
+            }
+            var manageChannel=streaming+$"/channels/{liveChannelId:D}/manage";
+            using(var r=await Send(HttpMethod.Get,manageChannel,3))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"foreign channel management denied");
+            var channelUpdate=new {title="Live radio updated",description="",mediaKind="Audio",timeZoneId="UTC",posterKey="",enabled=false,
+                allowAds=false,dvrSeconds=0,recordingEnabled=false,catchupEnabled=false,maxConcurrentViewers=100,rowVersion=channelVersion};
+            using(var r=await Send(HttpMethod.Put,manageChannel,1,channelUpdate))
+                Check(r.StatusCode==HttpStatusCode.OK,"owner disables channel");
+            using(var r=await Send(HttpMethod.Put,manageChannel,1,channelUpdate))
+                Check(r.StatusCode==HttpStatusCode.Conflict,"stale channel version rejected");
+            using(var r=await Send(HttpMethod.Get,streaming+"/channels",2))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK,"audience channel list");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                Check(json.RootElement.GetArrayLength()==0,"disabled channel hidden");
+            }
             // Newly restricted content invalidates an unpinned existing session.
             var regionalSession=await Start();
             await using(var scope=app.Services.CreateAsyncScope())

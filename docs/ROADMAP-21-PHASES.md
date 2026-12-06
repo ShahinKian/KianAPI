@@ -5,8 +5,8 @@
 4. Media CMS
 5. Media Storage & Processing (DRM production work deferred)
 6. Globalization & Localization (development checkpoint complete; production gates deferred)
-7. AOD/VOD (current; resume after globalization checkpoint)
-8. Live Streaming
+7. AOD/VOD (development checkpoint complete; production gates deferred)
+8. Live Streaming (current)
 9. Education & LMS
 10. Virtual Classroom & Assessment
 11. Broadcast / Playout
@@ -25,3 +25,6 @@ Education supports live, recorded/asynchronous, in-person and hybrid delivery. S
 
 ## Phase 6 checkpoint
 See [Globalization completion and release gates](GLOBALIZATION-CLOSURE.md). CI #197 validated selected real EF and authenticated HTTP fixtures. This is a development milestone, not a production sign-off. Phase 7 resumes with playback lifecycle, catalog and protection parity; deferred external integrations remain mandatory before the relevant production features are enabled.
+
+## Phase 7 checkpoint
+CI #214 succeeded at d29622f. See [AOD/VOD security closure](AOD-VOD-SECURITY-CLOSURE.md). Production certification, real provider/CDN/load tests, consumer payment and analytics export remain release gates. Phase 8 begins with channel configuration and schema security, then ingest credentials, worker lifecycle, audience delivery, recording/catchup, health/failover and ad integration.

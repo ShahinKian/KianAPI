@@ -46,6 +46,7 @@ public sealed class StreamingDbContext(DbContextOptions<StreamingDbContext> opti
         modelBuilder.Entity<LiveChannel>(entity =>
         {
             entity.ToTable("LiveChannel");
+            entity.Property(x=>x.RowVersion).IsRowVersion();
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Title).HasMaxLength(200).IsRequired();
             entity.Property(x => x.Description).HasMaxLength(2000).IsRequired();
@@ -57,6 +58,7 @@ public sealed class StreamingDbContext(DbContextOptions<StreamingDbContext> opti
         modelBuilder.Entity<LiveSource>(entity =>
         {
             entity.ToTable("LiveSource");
+            entity.HasAlternateKey(x=>new {x.ChannelId,x.Id});
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Protocol).HasMaxLength(20).IsRequired();
             entity.Property(x => x.EndpointRef).HasMaxLength(500).IsRequired();
@@ -103,7 +105,7 @@ public sealed class StreamingDbContext(DbContextOptions<StreamingDbContext> opti
         modelBuilder.Entity<LiveOutput>().HasOne<LiveChannel>().WithMany().HasForeignKey(x => x.ChannelId).OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<LiveSchedule>().HasOne<LiveChannel>().WithMany().HasForeignKey(x => x.ChannelId).OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<LiveHealth>().HasOne<LiveChannel>().WithMany().HasForeignKey(x => x.ChannelId).OnDelete(DeleteBehavior.Restrict);
-        modelBuilder.Entity<LiveHealth>().HasOne<LiveSource>().WithMany().HasForeignKey(x => x.SourceId).OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<LiveHealth>().HasOne<LiveSource>().WithMany().HasForeignKey(x => new {x.ChannelId,x.SourceId}).HasPrincipalKey(x=>new {x.ChannelId,x.Id}).OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<LiveRecording>().HasOne<LiveChannel>().WithMany().HasForeignKey(x => x.ChannelId).OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<LiveAdBreak>().HasOne<LiveChannel>().WithMany().HasForeignKey(x => x.ChannelId).OnDelete(DeleteBehavior.Restrict);
     }

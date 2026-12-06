@@ -17,6 +17,7 @@ public sealed class LiveChannel
     public bool RecordingEnabled { get; set; }
     public bool CatchupEnabled { get; set; }
     public int? MaxConcurrentViewers { get; set; }
+    public byte[] RowVersion { get; set; } = [];
 }
 
 public sealed class LiveSource

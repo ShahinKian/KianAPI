@@ -11,6 +11,7 @@ public static class StreamingEndpoints
     {
         var group = app.MapGroup("/api/v1/tenants/{tenant:guid}/streaming").RequireAuthorization().RequireRateLimiting("tenant-api");
         group.MapGet("/channels", List);
+        LiveChannelManagement.Map(group);
         group.MapPost("/centers/{center:guid}/channels", Create);
         group.MapPost("/channels/{channel:guid}/sources", AddSource).RequireAuthorization("PlatformAdmin");
         group.MapPost("/channels/{channel:guid}/outputs", AddOutput).RequireAuthorization("PlatformAdmin");
@@ -29,8 +30,9 @@ public static class StreamingEndpoints
     }
 
     private static async Task<IResult> List(Guid tenant, StreamingDbContext db, TenantAccess access, ClaimsPrincipal user,
-        CancellationToken ct, int page = 1, int size = 25)
+        HttpContext http,CancellationToken ct, int page = 1, int size = 25)
     {
+        http.Response.Headers.CacheControl="private, no-store";
         if (page is < 1 or > 100000 || size is < 1 or > 100) return Results.BadRequest();
         if (!await access.Companies(user).AnyAsync(x => x.PublicId == tenant, ct)) return Results.NotFound();
         var centers = await access.Centers(user, tenant).Select(x => x.PublicId).ToListAsync(ct);
@@ -39,19 +41,19 @@ public static class StreamingEndpoints
                 x.Status, x.AllowAds, x.DvrSeconds, x.CatchupEnabled }).ToListAsync(ct));
     }
 
-    private static async Task<IResult> Create(Guid tenant, Guid center, LiveChannel input, StreamingDbContext db,
+    private static async Task<IResult> Create(Guid tenant, Guid center, LiveChannelManagement.ChannelRequest input, StreamingDbContext db,
         TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
     {
         if (!await access.Centers(user, tenant, true).AnyAsync(x => x.PublicId == center, ct)) return Results.NotFound();
-        if (string.IsNullOrWhiteSpace(input.Title) || input.Title.Length > 200 || input.Description is null || input.Description.Length > 2000 ||
-            input.MediaKind is not ("Audio" or "Video") || input.DvrSeconds is < 0 or > 604800 || input.MaxConcurrentViewers is <= 0 ||
-            string.IsNullOrWhiteSpace(input.TimeZoneId) || input.TimeZoneId.Length > 100 || input.PosterKey is null || input.PosterKey.Length > 500)
-            return Results.BadRequest();
-        try { _ = TimeZoneInfo.FindSystemTimeZoneById(input.TimeZoneId); }
-        catch (TimeZoneNotFoundException) { return Results.BadRequest("Unknown time zone."); }
-        catch (InvalidTimeZoneException) { return Results.BadRequest("Invalid time zone."); }
-        input.Id = Guid.NewGuid(); input.TenantId = tenant; input.CenterId = center; input.Status = "Offline";
-        db.LiveChannelRows.Add(input); await db.SaveChangesAsync(ct); return Results.Ok(new { input.Id });
+        if(!LiveChannelManagement.Valid(input) || input.RowVersion is not null)return Results.BadRequest();
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+        if(await db.LiveChannelRows.CountAsync(x=>x.TenantId==tenant && x.CenterId==center,ct)>=200)
+            return Results.Conflict("Channel limit reached.");
+        var row=new LiveChannel{TenantId=tenant,CenterId=center,Status="Offline"};
+        LiveChannelManagement.Apply(row,input);
+        db.LiveChannelRows.Add(row);
+        await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);
+        return Results.Ok(new {row.Id,row.RowVersion});
     }
 
     private static async Task<IResult> AddSource(Guid tenant, Guid channel, LiveSource input, StreamingDbContext db,
