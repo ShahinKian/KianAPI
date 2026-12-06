@@ -1,3 +1,5 @@
+#nullable enable
+using Kian.Core.Globalization;
 using System.Security.Claims;
 using Kian.InternetRadio.Api.Tenancy;
 using Kian.InternetRadio.DataAccess.Platform;
@@ -10,6 +12,7 @@ public static class CommercialEndpoints
     public static void Map(WebApplication app)
     {
         var g = app.MapGroup("/api/v1/tenants/{tenant:guid}/commercial").RequireAuthorization().RequireRateLimiting("tenant-api");
+        RegionalPriceEndpoints.Map(g);
         g.MapPost("/plans", CreatePlan).RequireAuthorization("PlatformAdmin");
         g.MapGet("/plans", ListPlans);
         g.MapPost("/subscriptions", Subscribe).RequireAuthorization("PlatformAdmin");
@@ -25,7 +28,7 @@ public static class CommercialEndpoints
     {
         if (!await Allowed(access, user, tenant, ct)) return Results.NotFound();
         if (string.IsNullOrWhiteSpace(input.Name) || input.Name.Length > 200 ||
-            input.Currency is null || input.Currency.Length != 3 || input.MonthlyPrice is < 0 or > 100000000000000m ||
+            !MoneyPolicy.Valid(input.Currency,input.MonthlyPrice) || input.MonthlyPrice > 100000000000000m ||
             input.StorageLimitBytes <= 0 || input.CenterLimit is < 1 or > 10000 || input.ConcurrentSessions is < 1 or > 1000)
             return Results.BadRequest();
         input.Id = Guid.NewGuid(); input.Active = true; db.Plans.Add(input); await db.SaveChangesAsync(ct);
@@ -38,28 +41,41 @@ public static class CommercialEndpoints
         return Results.Ok(await db.Plans.AsNoTracking().Where(x => x.Active).OrderBy(x => x.MonthlyPrice).Take(100).ToListAsync(ct));
     }
 
-    public sealed record SubscriptionRequest(Guid PlanId, DateTimeOffset StartsUtc, int Months);
+    public sealed record SubscriptionRequest(Guid PlanId, DateTimeOffset StartsUtc, int Months, Guid? PriceId=null, decimal? ExpectedAmount=null, string? ExpectedCurrency=null);
     private static async Task<IResult> Subscribe(Guid tenant, SubscriptionRequest input, CommercialDbContext db,
         TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
     {
         if (!await Allowed(access, user, tenant, ct)) return Results.NotFound();
         if (input.Months is < 1 or > 36 || input.StartsUtc < DateTimeOffset.UtcNow.AddDays(-1) ||
             input.StartsUtc > DateTimeOffset.UtcNow.AddYears(1)) return Results.BadRequest();
+        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
         var plan = await db.Plans.AsNoTracking().SingleOrDefaultAsync(x => x.Id == input.PlanId && x.Active, ct);
         if (plan is null) return Results.NotFound();
         var start = input.StartsUtc.ToUniversalTime(); var end = start.AddMonths(input.Months);
-        var amount = plan.MonthlyPrice * input.Months;
-        if (amount > 999999999999999m) return Results.BadRequest();
-        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+        var currency=plan.Currency;
+        var monthly=plan.MonthlyPrice;
+        if(input.PriceId is Guid priceId)
+        {
+            var now=DateTimeOffset.UtcNow;
+            var price=await db.RegionalPrices.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==priceId && x.PlanId==plan.Id &&
+                x.StartsUtc<=now && (x.EndsUtc==null || x.EndsUtc>now),ct);
+            if(price is null) return Results.NotFound();
+            // PlatformAdmin explicitly selects a price; no untrusted buyer-country inference.
+            currency=price.Currency; monthly=price.MonthlyPrice;
+            if(input.ExpectedAmount is null || input.ExpectedCurrency!=currency || input.ExpectedAmount!=monthly*input.Months)
+                return Results.Conflict("Price changed.");
+        }
+        var amount=monthly*input.Months;
+        if(!MoneyPolicy.Valid(currency,amount)) return Results.BadRequest();
         if (await db.Subscriptions.AnyAsync(x => x.TenantId == tenant && x.Status == "Active" && x.StartsUtc < end && x.EndsUtc > start, ct))
             return Results.Conflict("Overlapping subscription.");
         var subscription = new TenantSubscription { TenantId = tenant, PlanId = plan.Id, StartsUtc = start,
-            EndsUtc = end, AgreedPrice = amount, Currency = plan.Currency };
+            EndsUtc = end, AgreedPrice = amount, Currency = currency };
         var invoice = new TenantInvoice { TenantId = tenant, SubscriptionId = subscription.Id, Amount = amount,
-            Currency = plan.Currency, IssuedUtc = DateTimeOffset.UtcNow, DueUtc = start, Status = amount == 0 ? "Paid" : "Issued" };
+            Currency = currency, IssuedUtc = DateTimeOffset.UtcNow, DueUtc = start, Status = amount == 0 ? "Paid" : "Issued" };
         db.Subscriptions.Add(subscription); db.Invoices.Add(invoice);
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
-        return Results.Ok(new { subscription.Id, invoiceId = invoice.Id, amount, plan.Currency });
+        return Results.Ok(new { subscription.Id, invoiceId = invoice.Id, amount, Currency=currency });
     }
 
     private static async Task<IResult> Subscriptions(Guid tenant, CommercialDbContext db, TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
@@ -81,10 +97,11 @@ public static class CommercialEndpoints
         if (!await Allowed(access, user, tenant, ct)) return Results.NotFound();
         if (input.Amount <= 0 || decimal.Round(input.Amount,4) != input.Amount ||
             string.IsNullOrWhiteSpace(input.Reference) || input.Reference.Length > 150 ||
-            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var uid)) return Results.BadRequest();
+            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var uid) || uid<=0) return Results.BadRequest();
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
         var row = await db.Invoices.SingleOrDefaultAsync(x => x.TenantId == tenant && x.Id == invoice, ct);
         if (row is null) return Results.NotFound();
+        if(!MoneyPolicy.Valid(row.Currency,input.Amount)) return Results.BadRequest();
         var old = await db.Payments.AsNoTracking().SingleOrDefaultAsync(x => x.Reference == input.Reference, ct);
         if (old is not null) return old.TenantId == tenant && old.InvoiceId == invoice && old.Amount == input.Amount ? Results.NoContent() : Results.Conflict();
         if (row.Status != "Issued") return Results.Conflict();

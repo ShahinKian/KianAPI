@@ -48,3 +48,10 @@ for migration in database/media/[0-9][0-9][0-9]_*.sql; do
   media_file "$migration"
 done
 media_file tests/MediaIntegration/tracks.sql
+
+sql -Q 'CREATE DATABASE KianCommercialFixture'
+for migration in database/commercial/[0-9][0-9][0-9]_*.sql; do
+  echo "Applying $migration"
+  sql -d KianCommercialFixture < "$migration"
+done
+sql -d KianCommercialFixture < tests/DrmSqlIntegration/commercial.sql

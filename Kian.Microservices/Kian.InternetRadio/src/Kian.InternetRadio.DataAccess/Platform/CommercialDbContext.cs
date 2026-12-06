@@ -4,6 +4,7 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 
 public sealed class CommercialDbContext(DbContextOptions<CommercialDbContext> options) : DbContext(options)
 {
+    public DbSet<RegionalPlanPrice> RegionalPrices => Set<RegionalPlanPrice>();
     public DbSet<ServicePlan> Plans => Set<ServicePlan>();
     public DbSet<TenantSubscription> Subscriptions => Set<TenantSubscription>();
     public DbSet<TenantInvoice> Invoices => Set<TenantInvoice>();
@@ -11,6 +12,15 @@ public sealed class CommercialDbContext(DbContextOptions<CommercialDbContext> op
 
     protected override void OnModelCreating(ModelBuilder model)
     {
+        model.Entity<RegionalPlanPrice>(e=>
+        {
+            e.ToTable("RegionalPlanPrice"); e.HasKey(x=>x.Id);
+            e.Property(x=>x.Country).HasMaxLength(2).IsUnicode(false);
+            e.Property(x=>x.Currency).HasMaxLength(3).IsUnicode(false);
+            e.Property(x=>x.MonthlyPrice).HasPrecision(19,4);
+            e.HasIndex(x=>new {x.PlanId,x.Country,x.Currency,x.StartsUtc}).IsUnique();
+            e.HasOne<ServicePlan>().WithMany().HasForeignKey(x=>x.PlanId).OnDelete(DeleteBehavior.Restrict);
+        });
         model.Entity<ServicePlan>(e =>
         {
             e.ToTable("ServicePlan"); e.HasKey(x => x.Id);

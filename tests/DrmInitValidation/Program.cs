@@ -191,6 +191,7 @@ await AuthorizationFixtures.RunAsync();
 LocaleFixtures.Run();
 ApiMessageFixtures.Run();
 MediaTrackFixtures.Run();
+MoneyFixtures.Run();
 
 sealed class FixtureProvider(DrmArtifactInventory inventory,Dictionary<string,byte[]> files):IDrmLicenseProvider
 {
