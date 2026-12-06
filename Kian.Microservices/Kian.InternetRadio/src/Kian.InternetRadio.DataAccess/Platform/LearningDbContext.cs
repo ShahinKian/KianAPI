@@ -32,6 +32,7 @@ public sealed class LearningDbContext(DbContextOptions<LearningDbContext> option
         b.Entity<ClassroomRecording>(e=>{
             e.ToTable("ClassroomRecording");e.HasKey(x=>new{x.TenantId,x.CourseId,x.SessionId,x.Id});
             e.HasIndex(x=>new{x.TenantId,x.ContentId}).IsUnique();
+            e.Property(x=>x.WithdrawalReason).HasMaxLength(500);
             e.HasIndex(x=>new{x.TenantId,x.AssetId}).IsUnique().HasFilter("[AssetId] IS NOT NULL");
             e.Property(x=>x.Status).HasMaxLength(20);e.Property(x=>x.RowVersion).IsRowVersion();
             e.HasOne<ClassroomSession>().WithMany().HasForeignKey(x=>new{x.TenantId,x.CourseId,Id=x.SessionId}).OnDelete(DeleteBehavior.Restrict);

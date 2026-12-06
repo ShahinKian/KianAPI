@@ -1184,6 +1184,21 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     try{await libraryDb.Contents.Where(x=>x.TenantId==tenant && x.Id==privateDraft.Id).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,"Published"),ct);}
                     catch(Microsoft.Data.SqlClient.SqlException ex) when(ex.Number==547){blocked=true;}
                     Check(blocked,"database rejects private classroom publication");
+                    var learningDb=privacyScope.ServiceProvider.GetRequiredService<LearningDbContext>();
+                    var lifecycleNow=DateTimeOffset.UtcNow;
+                    var expiredRecording=new ClassroomRecording{TenantId=tenant,CourseId=courseId,SessionId=classroomId,ContentId=privateDraft.Id,
+                        RequestedBy=1,RequestedUtc=lifecycleNow.AddDays(-2),RetainUntilUtc=lifecycleNow.AddDays(-1)};
+                    learningDb.ClassroomRecordings.Add(expiredRecording);await learningDb.SaveChangesAsync(ct);
+                    await ClassroomRecordingLifecycle.Sweep(learningDb,libraryDb,lifecycleNow,ct);
+                    var lifecycleRow=await learningDb.ClassroomRecordings.AsNoTracking().SingleAsync(x=>x.TenantId==tenant && x.Id==expiredRecording.Id,ct);
+                    Check(lifecycleRow.WithdrawnUtc!=null && lifecycleRow.ArchivedUtc!=null && lifecycleRow.WithdrawalReason=="Retention expired","expired recording withdrawn and archived");
+                    Check(await libraryDb.Contents.AnyAsync(x=>x.Id==privateDraft.Id && x.Status=="Archived",ct),"private library target archived");
+                    await ClassroomRecordingLifecycle.Sweep(learningDb,libraryDb,lifecycleNow.AddMinutes(1),ct);
+                    Check(await learningDb.ClassroomRecordings.AnyAsync(x=>x.Id==expiredRecording.Id && x.WithdrawnUtc==lifecycleRow.WithdrawnUtc,ct),"retention retry preserves audit");
+                    using(var response=await Send(HttpMethod.Get,classroomRecordingPath+"/cleanup-candidates",1))
+                        Check(response.StatusCode==HttpStatusCode.OK,"owner sees cleanup candidates");
+                    using(var response=await Send(HttpMethod.Get,classroomRecordingPath+"/cleanup-candidates",2))
+                        Check(response.StatusCode==HttpStatusCode.NotFound,"nonowner cleanup candidates denied");
                 }
                 app.Configuration["Learning:Interactive:RecordingImportEnabled"]="false";
                 using(var response=await Send(HttpMethod.Get,interactive+"/archive",2))

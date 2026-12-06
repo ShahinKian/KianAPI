@@ -13,6 +13,7 @@ internal static class ClassroomRecordingEndpoints
         room.MapGet("/recordings",List);
         room.MapPut("/recordings/{recording:guid}/review",Review);
         room.MapDelete("/recordings/{recording:guid}",Cancel);
+        ClassroomRecordingLifecycle.Map(room);
     }
     private static IQueryable<ClassroomRecording> Rows(LearningDbContext db,Guid tenant,Guid course,Guid session)=>
         db.ClassroomRecordings.Where(x=>x.TenantId==tenant && x.CourseId==course && x.SessionId==session);
@@ -42,7 +43,7 @@ internal static class ClassroomRecordingEndpoints
         http.Response.Headers.CacheControl="private, no-store";
         if(await LearningEndpoints.Allowed(db,access,user,tenant,course,true,ct) is null)return Results.NotFound();
         var rows=await Rows(db,tenant,course,session).AsNoTracking().OrderBy(x=>x.RequestedUtc).Take(5)
-            .Select(x=>new{x.Id,x.ContentId,x.Status,x.RequestedUtc,x.RetainUntilUtc,x.AssetId,x.ReviewedUtc,x.ReviewedBy,x.RowVersion}).ToListAsync(ct);
+            .Select(x=>new{x.Id,x.ContentId,x.Status,x.RequestedUtc,x.RetainUntilUtc,x.AssetId,x.ReviewedUtc,x.ReviewedBy,x.WithdrawnUtc,x.WithdrawalReason,x.ArchivedUtc,x.RowVersion}).ToListAsync(ct);
         return Results.Ok(new{items=rows,publicationAvailable=false,retentionEnforced=false});
     }
     public sealed record ReviewInput(Guid AssetId,byte[]? RowVersion,bool RecordingReviewed);
@@ -57,7 +58,7 @@ internal static class ClassroomRecordingEndpoints
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await Rows(db,tenant,course,session).SingleOrDefaultAsync(x=>x.Id==recording,ct);
         var now=DateTimeOffset.UtcNow;
-        if(row is null || row.RequestedBy==actor || row.RetainUntilUtc<=now)return Results.NotFound();
+        if(row is null || row.RequestedBy==actor || row.WithdrawnUtc!=null || row.RetainUntilUtc<=now)return Results.NotFound();
         if(row.Status!="Requested" || !LearningEndpoints.Version(row.RowVersion,input.RowVersion))return Results.Conflict();
         if(!await PrivateDraft(library,tenant,row.ContentId,ct) ||
             !await media.Assets.AnyAsync(x=>x.TenantId==tenant && x.ContentId==row.ContentId && x.Id==input.AssetId && x.Status=="Ready" && x.ContentType=="video/mp4",ct))return Results.NotFound();

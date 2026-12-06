@@ -14,5 +14,10 @@ public sealed class ClassroomRecording
     public Guid? AssetId {get;set;}
     public DateTimeOffset? ReviewedUtc {get;set;}
     public long? ReviewedBy {get;set;}
+    public DateTimeOffset? WithdrawnUtc {get;set;}
+    public long? WithdrawnBy {get;set;}
+    public string? WithdrawalReason {get;set;}
+    public DateTimeOffset? ArchivedUtc {get;set;}
+    public DateTimeOffset? CleanupCheckUtc {get;set;}
     public byte[] RowVersion {get;set;}=[];
 }

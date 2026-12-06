@@ -24,7 +24,7 @@ internal static class ClassroomArchiveEndpoints
             .Select(x=>(DateTimeOffset?)x.EndsUtc).SingleOrDefaultAsync(ct);
     }
     private static IQueryable<ClassroomRecording> Reviewed(LearningDbContext db,Guid tenant,Guid course,Guid session,DateTimeOffset now)=>
-        db.ClassroomRecordings.AsNoTracking().Where(x=>x.TenantId==tenant && x.CourseId==course && x.SessionId==session && x.Status=="Reviewed" && x.AssetId!=null && x.RetainUntilUtc>now);
+        db.ClassroomRecordings.AsNoTracking().Where(x=>x.TenantId==tenant && x.CourseId==course && x.SessionId==session && x.Status=="Reviewed" && x.AssetId!=null && x.WithdrawnUtc==null && x.RetainUntilUtc>now);
     private static Task<bool> Licensed(LibraryDbContext library,Guid tenant,Guid content,DateTimeOffset now,CancellationToken ct)=>
         library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==content && x.ClassroomPrivate && x.Status=="Draft" &&
             !library.RegionalRights.Any(r=>r.TenantId==tenant && r.ContentId==content) &&
