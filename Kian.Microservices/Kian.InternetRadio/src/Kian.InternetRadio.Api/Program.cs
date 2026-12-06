@@ -30,6 +30,7 @@ builder.Services.AddStartupServices(builder.Configuration);
 builder.Services.AddCors();
 
 builder.Services.AddScoped<TenantAccess>();
+builder.Services.AddSingleton<Kian.InternetRadio.Api.Platform.Infrastructure.TrustedRegionResolver>();
 builder.Services.AddScoped<TenantMembershipService>();
 builder.Services.AddHealthChecks();
 builder.Services.AddRateLimiter(options =>
@@ -56,6 +57,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
 app.UseMiddleware<TenantLocalizationMiddleware>();
+app.UseMiddleware<Kian.InternetRadio.Api.Platform.Infrastructure.TrustedRegionMiddleware>();
 app.MapHealthChecks("/health/live");
 
 //Register all endpoints

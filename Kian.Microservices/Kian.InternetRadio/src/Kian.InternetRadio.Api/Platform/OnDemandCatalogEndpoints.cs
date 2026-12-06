@@ -16,6 +16,7 @@ public static class OnDemandCatalogEndpoints
         OnDemandStructureEndpoints.Map(group);
         OnDemandDiscoveryEndpoints.Map(group);
         group.MapGet("/centers/{center:guid}/on-demand",Browse);
+        group.MapGet("/centers/{center:guid}/on-demand/{content:guid}/regional-availability",RegionalAvailability);
         group.MapGet("/centers/{center:guid}/on-demand/{content:guid}",Detail);
     }
 
@@ -29,6 +30,25 @@ public static class OnDemandCatalogEndpoints
                 p.Enabled && p.StartUtc<=now && (p.EndUtc==null || p.EndUtc>now)) &&
             db.Rights.Any(r=>r.TenantId==tenant && r.ContentId==x.Id && r.AllowOnDemand &&
                 r.ValidFromUtc<=now && (r.ValidUntilUtc==null || r.ValidUntilUtc>now)));
+
+    private static async Task<IResult> RegionalAvailability(Guid tenant,Guid center,Guid content,LibraryDbContext db,TenantAccess access,
+        ClaimsPrincipal user,HttpContext http,CancellationToken ct)
+    {
+        if(!await access.Centers(user,tenant).AnyAsync(x=>x.PublicId==center,ct)) return Results.NotFound();
+        var now=DateTimeOffset.UtcNow;
+        if(!await db.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==content && x.Status=="Published" &&
+            (x.MediaKind=="Audio" || x.MediaKind=="Video") &&
+            db.Publications.Any(p=>p.TenantId==tenant && p.CenterId==center && p.ContentId==content && p.Enabled &&
+                p.StartUtc<=now && (p.EndUtc==null || p.EndUtc>now)) &&
+            db.Rights.Any(r=>r.TenantId==tenant && r.ContentId==content && r.AllowOnDemand &&
+                r.ValidFromUtc<=now && (r.ValidUntilUtc==null || r.ValidUntilUtc>now)),ct))return Results.NotFound();
+        var country=http.Items[Kian.InternetRadio.Api.Platform.Infrastructure.TrustedRegionMiddleware.ItemKey] as string;
+        var regions=await db.RegionalRights.AsNoTracking().Where(x=>x.TenantId==tenant && x.ContentId==content)
+            .Select(x=>x.Country).ToArrayAsync(ct);
+        http.Response.Headers.CacheControl="private, no-store";
+        if(regions.Length>0 && !Kian.Core.Globalization.TrustedRegion.Allows(regions,country))return Results.NotFound();
+        return Results.Ok(new {regionMatched=regions.Length>0,restricted=regions.Length>0,deliveryRegionGateOpen=regions.Length==0});
+    }
 
     private static async Task<IResult> Browse(Guid tenant,Guid center,LibraryDbContext db,TenantAccess access,
         ClaimsPrincipal user,HttpContext http,CancellationToken ct,string? mediaKind=null,string? q=null,int page=1,int size=24)

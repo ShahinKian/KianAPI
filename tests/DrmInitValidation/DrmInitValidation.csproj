@@ -19,5 +19,6 @@
     <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/Infrastructure/MediaTrack.cs" Link="MediaTrack.cs" />
     <Compile Include="../../Kian.Infrastructure/Kian.Core/Globalization/MoneyPolicy.cs" Link="MoneyPolicy.cs" />
     <Compile Include="../../Kian.Infrastructure/Kian.Core/Globalization/ChargePolicy.cs" Link="ChargePolicy.cs" />
+    <Compile Include="../../Kian.Infrastructure/Kian.Core/Globalization/TrustedRegion.cs" Link="TrustedRegion.cs" />
   </ItemGroup>
 </Project>
