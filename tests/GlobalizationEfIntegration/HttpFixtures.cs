@@ -24,6 +24,17 @@ internal static class HttpFixtures
 {
     internal static async Task RunAsync(string connection)
     {
+        var rejected=false;
+        try
+        {
+            _=new TrustedRegionResolver(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>
+            {
+                ["RegionalAccess:TrustedEdge:Enabled"]="true",
+                ["RegionalAccess:TrustedEdge:Peers:0"]="::ffff:127.0.0.1"
+            }).Build());
+        }
+        catch(InvalidOperationException){rejected=true;}
+        if(!rejected)throw new InvalidOperationException("Mapped loopback must not be trusted.");
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var ct=deadline.Token;
         var radioConnection=new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connection){InitialCatalog="KianHttpRadioFixture"}.ConnectionString;
@@ -61,6 +72,7 @@ internal static class HttpFixtures
         builder.Services.AddRateLimiter(o=>o.AddFixedWindowLimiter("tenant-api",l=>
         {l.PermitLimit=300;l.Window=TimeSpan.FromMinutes(1);}));
         await using var app=builder.Build();
+        app.UseMiddleware<TrustedRegionPeerMiddleware>();
         app.UseRouting();app.UseAuthentication();app.UseAuthorization();app.UseRateLimiter();
         app.UseMiddleware<TrustedRegionMiddleware>();
         var group=app.MapGroup("/api/v1/tenants/{tenant:guid}/library").RequireAuthorization().RequireRateLimiting("tenant-api");

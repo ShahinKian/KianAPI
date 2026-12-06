@@ -17,8 +17,10 @@ public sealed class TrustedRegionResolver
         if(entries.Length>32)throw new InvalidOperationException("Too many trusted region peers.");
         foreach(var entry in entries)
         {
-            if(!IPAddress.TryParse(entry,out var ip) || IPAddress.IsLoopback(ip) ||
-                ip.Equals(IPAddress.Any)||ip.Equals(IPAddress.IPv6Any))
+            if(!IPAddress.TryParse(entry,out var ip))
+                throw new InvalidOperationException("Invalid trusted region peer.");
+            if(ip.IsIPv4MappedToIPv6)ip=ip.MapToIPv4();
+            if(IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any)||ip.Equals(IPAddress.IPv6Any))
                 throw new InvalidOperationException("Invalid trusted region peer.");
             parsed.Add(ip);
         }
@@ -29,7 +31,7 @@ public sealed class TrustedRegionResolver
     {
         if(!enabled)return null;
         var values=context.Request.Headers["X-Kian-Edge-Country"].Select(x=>x??"").ToArray();
-        var country=TrustedRegion.Resolve(context.Connection.RemoteIpAddress,peers,values);
+        var country=TrustedRegion.Resolve(context.Items.TryGetValue(TrustedRegionPeerMiddleware.PeerKey,out var peer)?peer as IPAddress:null,peers,values);
         return Kian.InternetRadio.Api.Platform.RegionalPriceEndpoints.ValidCountry(country)?country:null;
     }
 }
@@ -44,3 +46,14 @@ public sealed class TrustedRegionMiddleware(RequestDelegate next)
         await next(context);
     }
 }
+
+ // Capture the peer before application-level forwarded-header middleware.
+ public sealed class TrustedRegionPeerMiddleware(RequestDelegate next)
+ {
+     internal const string PeerKey="Kian.TrustedRegionPeer";
+     public Task InvokeAsync(HttpContext context)
+     {
+         context.Items[PeerKey]=context.Connection.RemoteIpAddress;
+         return next(context);
+     }
+ }

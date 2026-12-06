@@ -54,6 +54,7 @@ public static class DrmPlaybackEndpoints
                 x.ContentId==content && x.Status=="Ready" && x.ContentType.StartsWith(mime) && x.DurationMilliseconds>0 &&
                 x.DurationMilliseconds<=86400000 && x.Sha256==package.SourceSha256,ct);
             if(asset is null || package.SourceSha256 is null || package.PackageSha256 is null) return Results.Conflict();
+            if(await media.StorageRegions.AnyAsync(x=>x.TenantId==tenant,ct))return Results.Conflict("DRM package residency is not verified.");
             // No downgrade of existing watermark requirements: DRM packaging has not yet implemented them.
             if(item.MediaKind=="Video" && (await db.PlaybackWatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled,ct) ||
                 await media.WatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled,ct))) return Results.Conflict("DRM watermark integration unavailable.");
@@ -84,6 +85,7 @@ public static class DrmPlaybackEndpoints
             !await PlaybackAccess.IsPublishedAsync(db,row.TenantId,row.CenterId,row.ContentId,now,ct) ||
             !await media.Assets.AnyAsync(x=>x.TenantId==row.TenantId && x.Id==row.AssetId && x.ContentId==row.ContentId &&
                 x.Status=="Ready" && x.Sha256==package.SourceSha256,ct)) return null;
+        if(await media.StorageRegions.AnyAsync(x=>x.TenantId==row.TenantId,ct))return null;
         if(row.MediaKind=="Video" && (await db.PlaybackWatermarkPolicies.AnyAsync(x=>x.TenantId==row.TenantId && x.Enabled,ct) ||
             await media.WatermarkPolicies.AnyAsync(x=>x.TenantId==row.TenantId && x.Enabled,ct))) return null;
         return package;

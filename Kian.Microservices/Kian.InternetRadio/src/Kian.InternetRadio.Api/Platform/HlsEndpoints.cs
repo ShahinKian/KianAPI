@@ -79,7 +79,7 @@ public static partial class HlsEndpoints
                 var key=await encryption.DeriveAsync(session,variant.Id,rendition,keyGroup.Value,keyVersion,ct);
                 try
                 {
-                    if(!await StillAuthorized(library,session,configuration,http,ct))
+                    if(!await StillAuthorized(library,db,session,configuration,http,ct))
                     {
                         System.Security.Cryptography.CryptographicOperations.ZeroMemory(key);
                         return Results.StatusCode(410);
@@ -120,7 +120,7 @@ public static partial class HlsEndpoints
                 try { segmentBytes=await encryption.EncryptAsync(segmentBytes,session,variant.Id,rendition,segment,keyVersion!,ct); }
                 catch(Exception) { return Results.StatusCode(503); }
             }
-            if(!await StillAuthorized(library,session,configuration,http,ct)) return Results.StatusCode(410);
+            if(!await StillAuthorized(library,db,session,configuration,http,ct)) return Results.StatusCode(410);
             http.Response.Headers.CacheControl="private, no-store";
             return Results.Bytes(segmentBytes,segment.EndsWith(".vtt",StringComparison.Ordinal)?"text/vtt":"video/mp2t");
         }
@@ -188,13 +188,18 @@ public static partial class HlsEndpoints
                 }));
             }
         }
-        if(!await StillAuthorized(library,session,configuration,http,ct)) return Results.StatusCode(410);
+        if(!await StillAuthorized(library,db,session,configuration,http,ct)) return Results.StatusCode(410);
         http.Response.Headers.CacheControl = "private, no-store";
         return Results.Text(content.ToString(), "application/vnd.apple.mpegurl");
     }
-    private static async Task<bool> StillAuthorized(LibraryDbContext db,PlaybackSession session,IConfiguration config,HttpContext http,CancellationToken ct)
+    private static async Task<bool> StillAuthorized(LibraryDbContext db,MediaAssetDbContext media,PlaybackSession session,IConfiguration config,HttpContext http,CancellationToken ct)
     {
         var now=DateTimeOffset.UtcNow;
+        if(!await http.RequestServices.GetRequiredService<TenantAccess>().Centers(http.User,session.TenantId).AnyAsync(x=>x.PublicId==session.CenterId,ct))return false;
+        if(!await media.Assets.AnyAsync(x=>x.TenantId==session.TenantId && x.Id==session.AssetId && x.ContentId==session.ContentId && x.Status=="Ready",ct) ||
+            !await media.Variants.AnyAsync(x=>x.TenantId==session.TenantId && x.AssetId==session.AssetId && x.Id==session.HlsVariantId && x.Format=="HLS" &&
+                (session.MediaKind!="Video" || !media.WatermarkPolicies.Any(w=>w.TenantId==session.TenantId && w.Enabled && (x.WatermarkRevision==null || w.Revision!=x.WatermarkRevision))),ct) ||
+            await media.VariantDisposals.AnyAsync(x=>x.TenantId==session.TenantId && x.VariantId==session.HlsVariantId && x.Status=="Held",ct))return false;
         return await PlaybackAdmission.DeliveryAllowedAsync(db,http,config,session.TenantId,now,ct) && !await DrmProtection.IsRequiredAsync(db,session.TenantId,ct) && await db.PlaybackSessions.AnyAsync(x=>x.Id==session.Id && x.TenantId==session.TenantId &&
             x.UserId==session.UserId && x.EndedUtc==null && x.ExpiresUtc>now,ct) &&
             (session.HlsKeyVersion is null || await HlsKeyLifecycle.CanDeliverAsync(db,session.HlsKeyVersion,config,ct)) &&

@@ -48,6 +48,7 @@ Kian.InternetRadio.Api.Platform.PlatformModules.Register(builder.Services, build
 Kian.InternetRadio.Api.Platform.Infrastructure.PlatformInfrastructure.Register(builder.Services, builder.Configuration);
 var app = builder.Build();
 // Configure the HTTP request pipeline.
+app.UseMiddleware<Kian.InternetRadio.Api.Platform.Infrastructure.TrustedRegionPeerMiddleware>();
 app.AddConfigureApplication(serveStaticFiles: false);
 
 // add CORS
