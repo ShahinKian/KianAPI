@@ -1161,6 +1161,19 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     Check(response.StatusCode==HttpStatusCode.NoContent,"owner revokes interactive admission");
                 using(var response=await Send(HttpMethod.Post,interactive+"/join",2))
                     Check(response.StatusCode==HttpStatusCode.NotFound,"revoked instructor cannot rejoin");
+                var recordingPath=interactive+"/recordings";
+                using(var response=await Send(HttpMethod.Post,recordingPath,1,new{contentId=content,retentionDays=30,noticeAndRightsConfirmed=true}))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"recording import disabled by default");
+                app.Configuration["Learning:Interactive:RecordingImportEnabled"]="true";
+                using(var response=await Send(HttpMethod.Post,recordingPath,2,new{contentId=content,retentionDays=30,noticeAndRightsConfirmed=true}))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"instructor cannot import recording");
+                using(var response=await Send(HttpMethod.Post,recordingPath,1,new{contentId=content,retentionDays=30,noticeAndRightsConfirmed=false}))
+                    Check(response.StatusCode==HttpStatusCode.BadRequest,"recording rights acknowledgement required");
+                using(var response=await Send(HttpMethod.Post,recordingPath,1,new{contentId=content,retentionDays=30,noticeAndRightsConfirmed=true}))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"published content cannot be recording import target");
+                using(var response=await Send(HttpMethod.Get,recordingPath,1))
+                    Check(response.StatusCode==HttpStatusCode.OK,"owner recording catalog");
+                app.Configuration["Learning:Interactive:RecordingImportEnabled"]="false";
                 // Seat release after start must be denied; preserve participation evidence.
                 using(var response=await Send(HttpMethod.Delete,classroomPath+"/seat",2))
                     Check(response.StatusCode==HttpStatusCode.Conflict,"seat release after start denied");
