@@ -13,7 +13,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Kian.InternetRadio.DataAccess.Context;
 
-public class RadioDbContext(DbContextOptions options) : ProjectDbContext(options)
+public class RadioDbContext(DbContextOptions<RadioDbContext> options) : ProjectDbContext(options)
 {
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)

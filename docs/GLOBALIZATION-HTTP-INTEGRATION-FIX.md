@@ -1,0 +1,2 @@
+# CI 196: typed RadioDbContext options
+The HTTP fixture exposed ambiguous non-generic DbContextOptions resolution when RadioDbContext and LibraryDbContext coexist. Change the production RadioDbContext constructor to DbContextOptions<RadioDbContext>. The design-time factory already uses DbContextOptionsBuilder<TContext>, so its typed options remain compatible. All EF, SQL and HTTP fixtures remain enabled; no migration or authentication bypass. New CI must verify startup and the remaining HTTP assertions.
