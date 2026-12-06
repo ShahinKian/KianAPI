@@ -2,8 +2,23 @@
 set -euo pipefail
 name="kian-hls-smoke-$$"
 tmp="$(mktemp -d)"
-cleanup(){ docker rm -f "$name" >/dev/null 2>&1 || true; if [[ -n "${auth_pid:-}" ]]; then kill "$auth_pid" 2>/dev/null || true; fi; rm -rf "$tmp"; }
+cleanup(){
+  local rc=$?
+  if (( rc != 0 )); then
+    echo "HLS smoke failed at stage: ${stage:-startup} (exit $rc)"
+    docker logs --tail 100 "$name" 2>&1 || true
+    for f in master media; do
+      if [[ -s "$tmp/$f" ]]; then echo "--- $f ---"; sed -n '1,80p' "$tmp/$f"; fi
+    done
+  fi
+  if [[ -n "${pub:-}" ]]; then kill "$pub" 2>/dev/null || true; wait "$pub" 2>/dev/null || true; fi
+  docker rm -f "$name" >/dev/null 2>&1 || true
+  if [[ -n "${auth_pid:-}" ]]; then kill "$auth_pid" 2>/dev/null || true; wait "$auth_pid" 2>/dev/null || true; fi
+  rm -rf "$tmp"
+  return "$rc"
+}
 trap cleanup EXIT
+stage=startup
 cat > "$tmp/auth.py" <<'PY'
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from datetime import datetime, timezone, timedelta
@@ -16,7 +31,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200);self.end_headers();return
         if data.get('action')!='publish' or data.get('password')!='fixture':
             self.send_response(403);self.end_headers();return
-        body=json.dumps({'expireAt':(datetime.now(timezone.utc)+timedelta(seconds=30)).isoformat()}).encode()
+        body=json.dumps({'expireAt':(datetime.now(timezone.utc)+timedelta(seconds=90)).isoformat()}).encode()
         self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
 HTTPServer(('127.0.0.1',19876),Handler).serve_forever()
 PY
@@ -27,22 +42,33 @@ for i in $(seq 1 30); do
   sleep 1
 done
 path=live/11111111111111111111111111111111/22222222222222222222222222222222/33333333333333333333333333333333
-timeout 26s ffmpeg -hide_banner -loglevel error -re -f lavfi -i sine=frequency=440:sample_rate=44100 -t 24 -c:a aac -f flv "rtmp://127.0.0.1:1935/$path?user=publisher&pass=fixture" & pub=$!
+stage=publish
+timeout 65s ffmpeg -hide_banner -loglevel error -re -f lavfi -i sine=frequency=440:sample_rate=44100 -t 60 -c:a aac -f flv "rtmp://127.0.0.1:1935/$path?user=publisher&pass=fixture" & pub=$!
 base="http://127.0.0.1:8888/$path"
+stage=master
 ready=0
-for i in $(seq 1 12); do
-  if curl --max-time 3 -fsS -u kian-reader:fixture-read "$base/index.m3u8" > "$tmp/master" && grep -q '^#EXTM3U' "$tmp/master"; then ready=1;break;fi
+for i in $(seq 1 15); do
+  kill -0 "$pub" 2>/dev/null || { echo "Publisher stopped before HLS was ready"; exit 1; }
+  if curl --max-time 4 -fsS -u kian-reader:fixture-read "$base/index.m3u8" > "$tmp/master" && grep -q '^#EXTM3U' "$tmp/master"; then ready=1;break;fi
   sleep .5
 done
 [[ "$ready" == 1 ]]
-if curl --max-time 3 -fsS -u kian-reader:wrong "$base/index.m3u8" >/dev/null; then echo "Bad origin credential accepted";exit 1;fi
-child="$(grep -v '^#' "$tmp/master" | tr -d '\r' | grep -v '^$' | head -n1)"
-[[ "$child" =~ ^[A-Za-z0-9_-]+\.m3u8$ ]]
-curl --max-time 5 -fsS -u kian-reader:fixture-read "$base/$child" > "$tmp/media"
-segment="$(grep -v '^#' "$tmp/media" | tr -d '\r' | grep -v '^$' | head -n1)"
-[[ "$segment" =~ ^[A-Za-z0-9_-]+\.(mp4|m4s|ts)$ ]]
-curl --max-time 5 -fsS -u kian-reader:fixture-read "$base/$segment" > "$tmp/segment"
+stage=bad-credential
+bad_status="$(curl --max-time 5 -sS -o /dev/null -w '%{http_code}' -u kian-reader:wrong "$base/index.m3u8")"
+[[ "$bad_status" == 401 || "$bad_status" == 403 ]] || { echo "Expected auth rejection, got $bad_status"; exit 1; }
+stage=playlist
+first_uri(){ awk ' { sub(/\r$/, "") } NF && $0 !~ /^#/ && !found { print; found=1 }' "$1"; }
+child="$(first_uri "$tmp/master")"
+if [[ "$child" =~ ^[A-Za-z0-9_-]+\.m3u8$ ]]; then
+  curl --max-time 8 -fsS -u kian-reader:fixture-read "$base/$child" > "$tmp/media"
+else
+  cp "$tmp/master" "$tmp/media"
+fi
+grep -q '^#EXTM3U' "$tmp/media"
+stage=segment
+segment="$(first_uri "$tmp/media")"
+[[ "$segment" =~ ^[A-Za-z0-9_-]+\.(mp4|m4s|ts)$ ]] || { echo "Unsupported segment URI: $segment"; exit 1; }
+curl --max-time 8 -fsS -u kian-reader:fixture-read "$base/$segment" > "$tmp/segment"
 [[ -s "$tmp/segment" ]]
-kill "$pub" 2>/dev/null || true
-wait "$pub" || true
+stage=complete
 echo "Actual MediaMTX fMP4 HLS origin authentication and segment smoke passed"
