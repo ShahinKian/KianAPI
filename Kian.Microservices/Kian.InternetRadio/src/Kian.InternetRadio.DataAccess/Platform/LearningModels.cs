@@ -92,3 +92,36 @@ public sealed class LearningLessonTranslation
     public string Title {get;set;}="";
     public byte[] RowVersion {get;set;}=[];
 }
+
+public sealed class LearningPath
+{
+    public Guid TenantId {get;set;}
+    public Guid Id {get;set;}=Guid.NewGuid();
+    public Guid CenterId {get;set;}
+    public string Title {get;set;}="";
+    public string Culture {get;set;}="";
+    public bool Published {get;set;}
+    public byte[] RowVersion {get;set;}=[];
+}
+public sealed class LearningPathCourse
+{
+    public Guid TenantId {get;set;}
+    public Guid PathId {get;set;}
+    public Guid CourseId {get;set;}
+    public int Position {get;set;}
+}
+public sealed class LearningRelease
+{
+    public Guid TenantId {get;set;}
+    public Guid CourseId {get;set;}
+    public Guid LessonId {get;set;}
+    public int DelayDays {get;set;}
+}
+public sealed class LearningCompletion
+{
+    public Guid TenantId {get;set;}
+    public Guid CourseId {get;set;}
+    public long UserId {get;set;}
+    public long VerifiedBy {get;set;}
+    public DateTimeOffset VerifiedUtc {get;set;}
+}

@@ -994,6 +994,8 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     Check(response.StatusCode==HttpStatusCode.OK,"course instructor assigned");
                 using(var response=await Send(HttpMethod.Put,coursePath+$"/prerequisites/{courseId:D}",1))
                     Check(response.StatusCode==HttpStatusCode.BadRequest,"self prerequisite denied");
+                using(var response=await Send(HttpMethod.Put,coursePath+$"/lessons/{lessonId:D}/release",1,new{delayDays=0}))
+                    Check(response.StatusCode==HttpStatusCode.NoContent,"lesson release configured");
                 using(var response=await Send(HttpMethod.Put,coursePath+"/status",1,new{status="Published",rowVersion=courseVersion}))
                     Check(response.StatusCode==HttpStatusCode.OK,"publish course");
                 var progressPath=coursePath+$"/lessons/{lessonId:D}/progress";

@@ -19,6 +19,7 @@ internal static class LearningEndpoints
         g.MapPut("/courses/{course:guid}/status",Status);
         LearningEnrollmentEndpoints.Map(g);
         LearningCourseManagement.Map(g);
+        LearningPaths.Map(g);
     }
     internal static bool ValidTitle(string? title)=>!string.IsNullOrWhiteSpace(title)&&title.Length<=300;
     internal static async Task<LearningCourse?> Allowed(LearningDbContext db,TenantAccess access,ClaimsPrincipal user,Guid tenant,Guid course,bool owner,CancellationToken ct)
@@ -55,15 +56,17 @@ internal static class LearningEndpoints
         var owner=await access.Centers(user,tenant,true).AnyAsync(x=>x.PublicId==row.CenterId,ct);
         if(!owner && row.Status!="Published")return Results.NotFound();
         var actor=AudienceEntitlement.Actor(user);var now=DateTimeOffset.UtcNow;
-        var enrolled=await db.Enrollments.AnyAsync(x=>x.TenantId==tenant && x.CourseId==course && x.UserId==actor && x.RevokedUtc==null && x.StartsUtc<=now && x.EndsUtc>now,ct);
+        var enrollment=await db.Enrollments.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.CourseId==course && x.UserId==actor && x.RevokedUtc==null && x.StartsUtc<=now && x.EndsUtc>now,ct);
+        var enrolled=enrollment is not null;
+        var days=enrollment is null?-1:(int)(now-enrollment.StartsUtc).TotalDays;
         var culture=System.Globalization.CultureInfo.CurrentUICulture.Name;
         var translated=await db.Translations.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.CourseId==course && x.Culture==culture,ct);
         var modules=await db.Modules.AsNoTracking().Where(x=>x.TenantId==tenant && x.CourseId==course).OrderBy(x=>x.Position).Take(100).Select(x=>new{x.Id,x.Position,Title=db.ModuleTranslations.Where(t=>t.TenantId==tenant && t.CourseId==course && t.ModuleId==x.Id && t.Culture==culture).Select(t=>t.Title).FirstOrDefault()??x.Title}).ToListAsync(ct);
         var lessons=await db.Lessons.AsNoTracking().Where(x=>x.TenantId==tenant && x.CourseId==course).OrderBy(x=>x.ModuleId).ThenBy(x=>x.Position).Take(1000)
-            .Select(x=>new{x.Id,x.ModuleId,Title=db.LessonTranslations.Where(t=>t.TenantId==tenant && t.CourseId==course && t.LessonId==x.Id && t.Culture==culture).Select(t=>t.Title).FirstOrDefault()??x.Title,x.Kind,x.Position,contentId=owner||enrolled?x.ContentId:null}).ToListAsync(ct);
+            .Select(x=>new{x.Id,x.ModuleId,Title=db.LessonTranslations.Where(t=>t.TenantId==tenant && t.CourseId==course && t.LessonId==x.Id && t.Culture==culture).Select(t=>t.Title).FirstOrDefault()??x.Title,x.Kind,x.Position,contentId=owner||(enrolled && !db.Releases.Any(r=>r.TenantId==tenant && r.CourseId==course && r.LessonId==x.Id && r.DelayDays>days))?x.ContentId:null}).ToListAsync(ct);
         var instructors=await db.Instructors.AsNoTracking().Where(x=>x.TenantId==tenant && x.CourseId==course).OrderBy(x=>x.DisplayName).ThenBy(x=>x.UserId).Take(50).Select(x=>new{x.DisplayName,x.Role}).ToListAsync(ct);
         var prerequisites=await db.Prerequisites.AsNoTracking().Where(x=>x.TenantId==tenant && x.CourseId==course).Select(x=>x.RequiredCourseId).Take(20).ToListAsync(ct);
-        return Results.Ok(new{row.Id,title=translated?.Title??row.Title,description=translated?.Description??row.Description,row.Status,row.RowVersion,enrolled,modules,lessons,instructors,prerequisites,prerequisitesVerified=false});
+        return Results.Ok(new{row.Id,title=translated?.Title??row.Title,description=translated?.Description??row.Description,row.Status,row.RowVersion,enrolled,modules,lessons,instructors,prerequisites,prerequisitesVerified=prerequisites.Count==0 || await db.Completions.CountAsync(x=>x.TenantId==tenant && x.UserId==actor && prerequisites.Contains(x.CourseId),ct)==prerequisites.Count});
     }
     public sealed record TranslationInput(string Title,string Description,byte[]? RowVersion);
     private static async Task<IResult> Translate(Guid tenant,Guid course,string culture,TranslationInput input,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,CancellationToken ct)

@@ -22,8 +22,7 @@ internal static class LearningEnrollmentEndpoints
         if(!await radio.CompanyUsers.AnyAsync(x=>x.UserId==actor && x.Company.PublicId==tenant && x.Company.IsActive && !x.Company.IsDeleted,ct))return Results.NotFound();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         if(!await db.Courses.AnyAsync(x=>x.TenantId==tenant && x.Id==course && x.Status=="Published",ct))return Results.NotFound();
-        // Self-reported progress is not trusted proof of prerequisite completion. Fail closed pending assessment integration.
-        if(await db.Prerequisites.AnyAsync(x=>x.TenantId==tenant && x.CourseId==course,ct))return Results.Conflict("Verified prerequisite completion is not available yet.");
+        if(await db.Prerequisites.AnyAsync(x=>x.TenantId==tenant && x.CourseId==course && !db.Completions.Any(v=>v.TenantId==tenant && v.CourseId==x.RequiredCourseId && v.UserId==actor),ct))return Results.Conflict("Prerequisite completion required.");
         var row=await db.Enrollments.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.CourseId==course && x.UserId==actor,ct);
         if(row is null)
         {
@@ -69,6 +68,9 @@ internal static class LearningEnrollmentEndpoints
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         if(!await Active(db,tenant,course,actor,DateTimeOffset.UtcNow).AnyAsync(ct) ||
             !await db.Courses.AnyAsync(x=>x.TenantId==tenant && x.Id==course && x.Status=="Published",ct))return Results.NotFound();
+        var active=await Active(db,tenant,course,actor,DateTimeOffset.UtcNow).SingleAsync(ct);
+        var days=(int)(DateTimeOffset.UtcNow-active.StartsUtc).TotalDays;
+        if(await db.Releases.AnyAsync(x=>x.TenantId==tenant && x.CourseId==course && x.LessonId==lesson && x.DelayDays>days,ct))return Results.Conflict("Lesson is not released.");
         var row=await db.Progress.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.CourseId==course && x.LessonId==lesson && x.UserId==actor,ct);
         if(row is null){row=new(){TenantId=tenant,CourseId=course,LessonId=lesson,UserId=actor};db.Progress.Add(row);}
         row.Percent=Math.Max(row.Percent,input.Percent);row.UpdatedUtc=DateTimeOffset.UtcNow;
