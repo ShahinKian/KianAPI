@@ -182,6 +182,11 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
         if (row is null || (row.Status != "Uploaded" && !(row.Status=="Ready" && row.ReprocessRequested))) return;
         var reprocess=row.ReprocessRequested;
         if(reprocess && !config.GetValue<bool>("MediaWorker:HlsEnabled")) throw new InvalidOperationException("HLS processing is disabled.");
+        if(!await StorageRegionPolicy.AllowsAsync(db,tenant,row.StorageLocationCode,ct))
+            throw new InvalidOperationException("Storage country not permitted.");
+        var requiredCountry=await db.StorageRegions.AsNoTracking().Where(x=>x.TenantId==tenant).Select(x=>x.Country).SingleOrDefaultAsync(ct);
+        if(requiredCountry is not null && !string.Equals(config["MediaWorker:Country"],requiredCountry,StringComparison.Ordinal))
+            throw new InvalidOperationException("Worker country not permitted.");
         var (storage,options)=router.Resolve(row.StorageLocationCode);
         var key = $"tenants/{row.TenantId:D}/assets/{row.Id:D}/original";
         if (!string.Equals(row.StorageKey, key, StringComparison.Ordinal)) throw new InvalidDataException("Invalid storage key.");
@@ -289,6 +294,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                         x.Status=="Ready" && (x.ContentType=="image/png" || x.ContentType=="image/jpeg" || x.ContentType=="image/webp") &&
                         x.SizeBytes<=5*1024*1024 && x.Width>0 && x.Width<=4096 && x.Height>0 && x.Height<=4096,ct);
                     if(logo is null || logo.StorageKey!=MultipartMediaStore.Key(tenant,logoId)) throw new InvalidDataException("Watermark logo unavailable.");
+                    if(!await StorageRegionPolicy.AllowsAsync(db,tenant,logo.StorageLocationCode,ct))throw new InvalidOperationException("Logo storage country not permitted.");
                     var logoTarget=router.Resolve(logo.StorageLocationCode);
                     using var image=await logoTarget.Client.GetObjectAsync(new GetObjectRequest { BucketName=logoTarget.Options.Bucket,Key=logo.StorageKey },ct);
                     if(image.ContentLength!=logo.SizeBytes) throw new InvalidDataException("Watermark logo size changed.");

@@ -80,6 +80,7 @@ public static class MultipartMediaEndpoints
         if (!await Allowed(permissions,user,tenant,ct)) return Results.NotFound();
         var (row,upload)=await Load(tenant,asset,db,user,ct);
         if (row is null || upload is null) return Results.NotFound();
+        if(!await StorageRegionPolicy.AllowsAsync(db,tenant,row.StorageLocationCode,ct))return Results.Conflict("Storage country not permitted.");
         var target=router.Resolve(row.StorageLocationCode);
         var store=new MultipartMediaStore(target.Client,target.Options);
         if (upload.ExpiresUtc<=DateTimeOffset.UtcNow) return Results.StatusCode(410);
@@ -95,6 +96,7 @@ public static class MultipartMediaEndpoints
         if (!await Allowed(permissions,user,tenant,ct)) return Results.NotFound();
         var (row,upload)=await Load(tenant,asset,db,user,ct);
         if (row is null || upload is null) return Results.NotFound();
+        if(!await StorageRegionPolicy.AllowsAsync(db,tenant,row.StorageLocationCode,ct))return Results.Conflict("Storage country not permitted.");
         var target=router.Resolve(row.StorageLocationCode);
         var store=new MultipartMediaStore(target.Client,target.Options);
         if (upload.ExpiresUtc<=DateTimeOffset.UtcNow.AddMinutes(5)) return Results.StatusCode(410);
@@ -110,6 +112,7 @@ public static class MultipartMediaEndpoints
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var (row,upload)=await Load(tenant,asset,db,user,ct);
         if (row is null || upload is null) return Results.NotFound();
+        if(!await StorageRegionPolicy.AllowsAsync(db,tenant,row.StorageLocationCode,ct))return Results.Conflict("Storage country not permitted.");
         var target=router.Resolve(row.StorageLocationCode);
         var store=new MultipartMediaStore(target.Client,target.Options);
         if (!await library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==row.ContentId && x.Status=="Draft",ct)) return Results.Conflict();

@@ -38,6 +38,7 @@ public static class MediaPreviewEndpoints
         }
         var variant=await db.Variants.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.AssetId==asset && x.Format==format,ct);
         if (variant is null) return Results.NotFound();
+        if(!await StorageRegionPolicy.AllowsAsync(db,tenant,variant.StorageLocationCode,ct))return Results.NotFound();
         var (storage,options)=router.Resolve(variant.StorageLocationCode);
         var prefix=$"tenants/{tenant:D}/assets/{asset:D}/previews/{variant.Id:D}/";
         var file=format=="Thumbnail"?"thumbnail.jpg":"waveform.png";

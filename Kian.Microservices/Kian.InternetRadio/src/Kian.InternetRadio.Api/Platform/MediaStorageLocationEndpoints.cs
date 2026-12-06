@@ -36,7 +36,7 @@ public static class MediaStorageLocationEndpoints
             await db.VariantRelocations.AnyAsync(x=>x.Status!="Released" && (x.SourceCode==code || x.DestinationCode==code),ct) ||
             await db.Relocations.AnyAsync(x=>x.Status!="Released" && (x.SourceCode==code || x.DestinationCode==code),ct)))
             return Results.Conflict("Cannot change storage class while media or moves exist.");
-        if(row.Country!=input.Country && (await db.Assets.AnyAsync(x=>x.StorageLocationCode==code,ct) ||
+        if(row.Country!=input.Country && (await db.Quarantine.AnyAsync(x=>x.StorageLocationCode==code && x.Status=="Held",ct) || await db.Assets.AnyAsync(x=>x.StorageLocationCode==code,ct) ||
             await db.Variants.AnyAsync(x=>x.StorageLocationCode==code,ct) ||
             await db.Replicas.AnyAsync(x=>x.SourceCode==code || x.DestinationCode==code,ct) ||
             await db.VariantReplicas.AnyAsync(x=>x.SourceCode==code || x.DestinationCode==code,ct) ||

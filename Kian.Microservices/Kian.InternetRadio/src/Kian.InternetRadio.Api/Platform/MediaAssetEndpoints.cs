@@ -76,6 +76,7 @@ public static class MediaAssetEndpoints
         if (row.ContentType.StartsWith("video/",StringComparison.Ordinal) &&
             await db.WatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled,ct))
             return Results.Conflict("Original video delivery is disabled by watermark policy.");
+        if(!await StorageRegionPolicy.AllowsAsync(db,tenant,row.StorageLocationCode,ct))return Results.NotFound();
         var (client,options)=router.Resolve(row.StorageLocationCode);
         return Results.Ok(new { url = new S3MediaStore(client,options).CreateReadUrl(tenant,asset,TimeSpan.FromMinutes(2)),expiresInSeconds=120 });
     }

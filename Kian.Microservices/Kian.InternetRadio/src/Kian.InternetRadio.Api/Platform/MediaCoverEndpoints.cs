@@ -90,6 +90,7 @@ public static class MediaCoverEndpoints
             }
         }
         http.Response.Headers.CacheControl="private, no-store";
+        if(key is not null && !await StorageRegionPolicy.AllowsAsync(db,tenant,location,ct))return Results.NotFound();
         var (storage,options)=router.Resolve(location);
         var url=key is null?null:storage.GetPreSignedURL(new GetPreSignedUrlRequest
         { BucketName=options.Bucket,Key=key,Verb=HttpVerb.GET,Expires=DateTime.UtcNow.AddMinutes(2) });
