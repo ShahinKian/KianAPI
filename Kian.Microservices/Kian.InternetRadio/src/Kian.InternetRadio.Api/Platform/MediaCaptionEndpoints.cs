@@ -102,7 +102,7 @@ public static class MediaCaptionEndpoints
     private static async Task<IResult> Read(Guid tenant,Guid asset,Guid caption,MediaAssetDbContext db,LibraryDbContext library,
         TenantAccess access,TenantPermissionService permissions,ClaimsPrincipal user,HttpContext http,IConfiguration configuration,CancellationToken ct,Guid? sessionId=null)
     {
-        if(!await CanRead(tenant,asset,sessionId,db,library,access,permissions,user,configuration,ct)) return Results.NotFound();
+        if(!await CanRead(tenant,asset,sessionId,db,library,access,permissions,user,configuration,http,ct)) return Results.NotFound();
         var vtt=await db.Captions.AsNoTracking().Where(x=>x.TenantId==tenant && x.AssetId==asset && x.Id==caption)
             .Select(x=>x.WebVtt).SingleOrDefaultAsync(ct);
         http.Response.Headers.CacheControl="private, no-store";
