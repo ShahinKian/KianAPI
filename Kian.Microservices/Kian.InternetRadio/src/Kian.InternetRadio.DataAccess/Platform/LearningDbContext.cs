@@ -18,8 +18,16 @@ public sealed class LearningDbContext(DbContextOptions<LearningDbContext> option
     public DbSet<LearningCompletion> Completions=>Set<LearningCompletion>();
     public DbSet<LearningOffer> Offers=>Set<LearningOffer>();
     public DbSet<LearningOrder> Orders=>Set<LearningOrder>();
+    public DbSet<LearningCertificate> Certificates=>Set<LearningCertificate>();
     protected override void OnModelCreating(ModelBuilder b)
     {
+        b.Entity<LearningCertificate>(e=>{
+            e.ToTable("LearningCertificate");e.HasKey(x=>new{x.TenantId,x.Id});
+            e.HasIndex(x=>new{x.TenantId,x.CourseId,x.UserId}).IsUnique();
+            e.Property(x=>x.CourseTitle).HasMaxLength(300);e.Property(x=>x.Culture).HasMaxLength(32);
+            e.Property(x=>x.RevocationReason).HasMaxLength(500);
+            e.HasOne<LearningCompletion>().WithMany().HasForeignKey(x=>new{x.TenantId,x.CourseId,x.UserId}).OnDelete(DeleteBehavior.Restrict);
+        });
         b.Entity<LearningOffer>(e=>{
             e.ToTable("LearningOffer");e.HasKey(x=>new{x.TenantId,x.CourseId,x.Currency});
             e.Property(x=>x.Currency).HasMaxLength(3);e.Property(x=>x.Amount).HasPrecision(19,4);

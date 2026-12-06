@@ -1056,6 +1056,34 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 using(var response=await Send(HttpMethod.Get,learning+$"/centers/{center:D}/commerce-report",2))Check(response.StatusCode==HttpStatusCode.NotFound,"student cannot view commerce report");
                 using(var response=await Send(HttpMethod.Put,learning+$"/orders/{orderId:D}/confirm",2,new{amount=25m,currency="EUR",reference="fixture"}))
                     Check(response.StatusCode==HttpStatusCode.Forbidden,"student cannot confirm payment");
+                using(var response=await Send(HttpMethod.Post,coursePath+"/certificates/2",1,new{culture="fa"}))
+                    Check(response.StatusCode==HttpStatusCode.Conflict,"certificate requires reviewed completion");
+                using(var response=await Send(HttpMethod.Post,coursePath+"/completions/2",1))
+                    Check(response.StatusCode==HttpStatusCode.Conflict,"incomplete course cannot be reviewed complete");
+                using(var response=await Send(HttpMethod.Put,progressPath,2,new{percent=100}))Check(response.StatusCode==HttpStatusCode.OK,"student completes progress");
+                using(var response=await Send(HttpMethod.Post,coursePath+"/completions/2",2))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"self review denied");
+                using(var response=await Send(HttpMethod.Post,coursePath+"/completions/2",1))
+                    Check(response.StatusCode==HttpStatusCode.NoContent,"owner reviews completion");
+                Guid certId;
+                using(var response=await Send(HttpMethod.Post,coursePath+"/certificates/2",1,new{culture="fa"}))
+                {
+                    Check(response.StatusCode==HttpStatusCode.OK,"certificate issued");
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));certId=json.RootElement.GetProperty("id").GetGuid();
+                    Check(json.RootElement.GetProperty("courseTitle").GetString()=="دوره","certificate translation snapshot");
+                }
+                var certPath=learning+$"/certificates/{certId:D}";
+                using(var response=await Send(HttpMethod.Get,certPath,2))Check(response.StatusCode==HttpStatusCode.OK,"certificate holder reads");
+                using(var response=await Send(HttpMethod.Get,certPath,3))Check(response.StatusCode==HttpStatusCode.NotFound,"foreign certificate denied");
+                using(var response=await Send(HttpMethod.Post,certPath+"/revoke",2,new{reason="fixture"}))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"holder cannot revoke certificate");
+                using(var response=await Send(HttpMethod.Post,certPath+"/revoke",1,new{reason="fixture"}))
+                    Check(response.StatusCode==HttpStatusCode.NoContent,"owner revokes certificate");
+                using(var response=await Send(HttpMethod.Get,certPath,2))
+                {
+                    Check(response.StatusCode==HttpStatusCode.OK,"revoked certificate remains visible");
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));Check(!json.RootElement.GetProperty("valid").GetBoolean(),"revoked certificate invalid");
+                }
                 using(var response=await Send(HttpMethod.Delete,coursePath+"/enrollments/2",1))Check(response.StatusCode==HttpStatusCode.NoContent,"revoke enrollment");
                 using(var response=await Send(HttpMethod.Put,progressPath,2,new{percent=100}))Check(response.StatusCode==HttpStatusCode.NotFound,"revoked progress denied");
                 var audiencePath=streaming+$"/channels/{liveChannelId:D}/audience";
