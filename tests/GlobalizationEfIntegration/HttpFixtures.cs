@@ -830,9 +830,28 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 Check(await encoderAdmission.IsCurrentAsync(tenant,liveChannelId,pilotLease.Value,encoderLease.Value,encoderWorker,ct,sourceId),"encoder lease current");
                 Check(!await encoderAdmission.IsCurrentAsync(other,liveChannelId,pilotLease.Value,encoderLease.Value,encoderWorker,ct),"foreign encoder lease denied");
                 Check(!await encoderAdmission.IsCurrentAsync(tenant,liveChannelId,pilotLease.Value,encoderLease.Value,encoderWorker,ct,Guid.NewGuid()),"foreign source denied");
+                Check(await encoderAdmission.RenewAsync(tenant,liveChannelId,pilotLease.Value,encoderLease.Value,Guid.NewGuid(),sourceId,ct) is null,"foreign encoder renewal denied");
+                Check(await encoderAdmission.RenewAsync(tenant,liveChannelId,pilotLease.Value,encoderLease.Value,encoderWorker,Guid.NewGuid(),ct) is null,"foreign source renewal denied");
+                var renewedEncoder=await encoderAdmission.RenewAsync(tenant,liveChannelId,pilotLease.Value,encoderLease.Value,encoderWorker,sourceId,ct);
+                Check(renewedEncoder.HasValue,"current encoder renewal");
+                var statusPath=streaming+$"/channels/{liveChannelId:D}/transcoding/status";
+                using(var encoderResponse=await Send(HttpMethod.Get,statusPath,1))
+                {
+                    Check(encoderResponse.StatusCode==HttpStatusCode.OK,"owner encoder status");
+                    using var statusJson=JsonDocument.Parse(await encoderResponse.Content.ReadAsStringAsync(ct));
+                    Check(statusJson.RootElement.GetProperty("status").GetString()=="Reserved" && !statusJson.RootElement.GetProperty("executionAvailable").GetBoolean(),"reservation is not execution");
+                }
+                using(var encoderResponse=await Send(HttpMethod.Get,statusPath,3))
+                    Check(encoderResponse.StatusCode==HttpStatusCode.NotFound,"foreign encoder status denied");
                 Check(!await encoderAdmission.ReleaseAsync(tenant,encoderLease.Value,Guid.NewGuid(),ct),"foreign worker release denied");
                 Check(await encoderAdmission.ReleaseAsync(tenant,encoderLease.Value,encoderWorker,ct),"encoder lease released");
                 Check(!await encoderAdmission.IsCurrentAsync(tenant,liveChannelId,pilotLease.Value,encoderLease.Value,encoderWorker,ct),"released encoder lease invalid");
+                Check(await encoderAdmission.RenewAsync(tenant,liveChannelId,pilotLease.Value,encoderLease.Value,encoderWorker,sourceId,ct) is null,"released encoder cannot renew");
+                var replacementEncoder=Guid.NewGuid();
+                var replacementLease=await encoderAdmission.ClaimAsync(tenant,liveChannelId,pilotLease.Value,replacementEncoder,3,4,3,ct);
+                Check(replacementLease.HasValue,"replacement encoder capacity recovered");
+                Check(await encoderAdmission.ReleaseAsync(tenant,replacementLease.Value,replacementEncoder,ct,"Failed"),"replacement failure recorded");
+
                 var audioProfiles=LiveTranscodingProfiles.Select("Audio",null,null,720,3);
                 var worker=new LiveTranscodingWorker(4,3);
                 using(var reservation=worker.TryReserve(tenant,3))

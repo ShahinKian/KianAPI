@@ -28,15 +28,33 @@ internal sealed class LiveTranscodingAdmission(StreamingDbContext db)
         if(expires>ready.ExpiresUtc)expires=ready.ExpiresUtc;
         if(expires<=now)return null;
         var open=db.LiveTranscodingLeases.Where(x=>x.EndedUtc==null);
-        await open.Where(x=>x.ExpiresUtc<=now).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.EndedUtc,(DateTimeOffset?)now),ct);
+        await open.Where(x=>x.ExpiresUtc<=now).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.EndedUtc,(DateTimeOffset?)now).SetProperty(x=>x.EndReason,"Expired"),ct);
         if(await open.AnyAsync(x=>x.PublisherLeaseId==publisher,ct))return null;
         var total=await open.SumAsync(x=>(int?)x.Units,ct)??0;
         var local=await open.Where(x=>x.TenantId==tenant).SumAsync(x=>(int?)x.Units,ct)??0;
         if(units>globalLimit-total || units>tenantLimit-local)return null;
         var row=new LiveTranscodingLease{TenantId=tenant,ChannelId=channel,PublisherLeaseId=publisher,WorkerId=worker,
-            Units=units,StartedUtc=now,ExpiresUtc=expires};
+            Units=units,StartedUtc=now,ExpiresUtc=expires,HeartbeatUtc=now};
         db.LiveTranscodingLeases.Add(row);
         await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);return row.Id;
+    }
+
+    // Renew only an existing live claim; no resurrection and no extension beyond publisher expiry.
+    internal async Task<DateTimeOffset?> RenewAsync(Guid tenant,Guid channel,Guid publisher,Guid lease,Guid worker,Guid source,CancellationToken ct)
+    {
+        await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+        var now=DateTimeOffset.UtcNow;
+        var ready=await LiveRuntimeEndpoints.ReadyLeases(db,tenant,now)
+            .SingleOrDefaultAsync(x=>x.Id==publisher && x.ChannelId==channel && x.SourceId==source,ct);
+        if(ready is null)return null;
+        var expires=now.AddSeconds(10);
+        if(expires>ready.ExpiresUtc)expires=ready.ExpiresUtc;
+        if(expires<=now)return null;
+        var changed=await db.LiveTranscodingLeases.Where(x=>x.Id==lease && x.TenantId==tenant &&
+            x.ChannelId==channel && x.PublisherLeaseId==publisher && x.WorkerId==worker && x.EndedUtc==null && x.ExpiresUtc>now)
+            .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.ExpiresUtc,expires).SetProperty(x=>x.HeartbeatUtc,now),ct);
+        if(changed!=1)return null;
+        await tx.CommitAsync(ct);return expires;
     }
 
     internal async Task<bool> IsCurrentAsync(Guid tenant,Guid channel,Guid publisher,Guid lease,Guid worker,CancellationToken ct,Guid? source=null)
@@ -47,7 +65,12 @@ internal sealed class LiveTranscodingAdmission(StreamingDbContext db)
             && await LiveRuntimeEndpoints.ReadyLeases(db,tenant,now).AnyAsync(x=>x.Id==publisher && x.ChannelId==channel && (source==null || x.SourceId==source),ct);
     }
 
-    internal async Task<bool> ReleaseAsync(Guid tenant,Guid lease,Guid worker,CancellationToken ct)=>
-        await db.LiveTranscodingLeases.Where(x=>x.TenantId==tenant && x.Id==lease && x.WorkerId==worker && x.EndedUtc==null)
-            .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.EndedUtc,(DateTimeOffset?)DateTimeOffset.UtcNow),ct)==1;
+    internal async Task<bool> ReleaseAsync(Guid tenant,Guid lease,Guid worker,CancellationToken ct,string reason="Released")
+    {
+        if(reason is not ("Released" or "Completed" or "Failed" or "Cancelled" or "LeaseLost"))
+            throw new ArgumentException("Invalid encoder termination reason.");
+        var now=DateTimeOffset.UtcNow;
+        return await db.LiveTranscodingLeases.Where(x=>x.TenantId==tenant && x.Id==lease && x.WorkerId==worker && x.EndedUtc==null)
+            .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.EndedUtc,(DateTimeOffset?)now).SetProperty(x=>x.EndReason,reason),ct)==1;
+    }
 }

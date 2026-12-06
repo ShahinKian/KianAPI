@@ -1,5 +1,6 @@
 #nullable enable
 using System.Globalization;
+using System.Diagnostics;
 using Kian.InternetRadio.Api.Platform.Infrastructure;
 
 namespace Kian.InternetRadio.Api.Platform;
@@ -80,29 +81,50 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
     internal async Task RunReservedProbeAsync(LiveTranscodingAdmission admission,Guid tenant,Guid channel,Guid publisher,
         Guid lease,Guid worker,Guid source,LiveTranscodingProfiles.Profile profile,string directory,CancellationToken ct)
     {
-        if(!await admission.IsCurrentAsync(tenant,channel,publisher,lease,worker,ct,source))
-            throw new InvalidOperationException("Live encoder reservation is not current.");
+        var reason="Failed";
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
-        stop.CancelAfter(TimeSpan.FromSeconds(8));
-        var task=ProbeAsync(tenant,channel,source,profile,directory,stop.Token);
+        // Keep this pilot bounded even when reservations can renew.
+        stop.CancelAfter(TimeSpan.FromSeconds(20));
+        Task<bool>? task=null;
         try
         {
+            var deadline=await admission.RenewAsync(tenant,channel,publisher,lease,worker,source,stop.Token);
+            if(deadline is null){reason="LeaseLost";return;}
+            using var watchdog=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+            watchdog.CancelAfter(TimeSpan.FromSeconds(6));
+            task=ProbeAsync(tenant,channel,source,profile,directory,watchdog.Token);
+            var timer=Stopwatch.StartNew();
             while(!task.IsCompleted)
             {
-                await Task.WhenAny(task,Task.Delay(500,stop.Token));
+                await Task.WhenAny(task,Task.Delay(500,watchdog.Token));
                 if(task.IsCompleted)break;
-                if(stop.IsCancellationRequested || !await admission.IsCurrentAsync(tenant,channel,publisher,lease,worker,stop.Token,source))
-                    break;
+                if(watchdog.IsCancellationRequested){reason="Cancelled";break;}
+                if(!await admission.IsCurrentAsync(tenant,channel,publisher,lease,worker,watchdog.Token,source))
+                {reason="LeaseLost";break;}
+                if(timer.Elapsed>=TimeSpan.FromSeconds(2))
+                {
+                    deadline=await admission.RenewAsync(tenant,channel,publisher,lease,worker,source,watchdog.Token);
+                    if(deadline is null){reason="LeaseLost";break;}
+                    var remaining=deadline.Value-DateTimeOffset.UtcNow;
+                    if(remaining<=TimeSpan.FromSeconds(1)){reason="LeaseLost";break;}
+                    watchdog.CancelAfter(remaining<TimeSpan.FromSeconds(6)?remaining-TimeSpan.FromMilliseconds(500):TimeSpan.FromSeconds(6));
+                    timer.Restart();
+                }
             }
+            if(task.IsCompletedSuccessfully)reason=await task?"Completed":"Failed";
+            else if(task.IsFaulted)await task;
+            else if(task.IsCanceled)reason="Cancelled";
         }
+        catch(OperationCanceledException){reason="Cancelled";throw;}
         finally
         {
             await stop.CancelAsync();
-            try{await task;}catch(OperationCanceledException) when(stop.IsCancellationRequested){}
+            try{if(task is not null)await task;}
+            catch(OperationCanceledException) when(stop.IsCancellationRequested){}
             finally
             {
                 using var cleanup=new CancellationTokenSource(TimeSpan.FromSeconds(3));
-                await admission.ReleaseAsync(tenant,lease,worker,cleanup.Token);
+                await admission.ReleaseAsync(tenant,lease,worker,cleanup.Token,reason);
             }
         }
     }
