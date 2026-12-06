@@ -972,6 +972,16 @@ internal sealed class FixtureLiveOrigin:HttpMessageHandler
             request.Headers.Authorization?.Scheme!="Basic" ||
             request.Headers.Authorization.Parameter!=Convert.ToBase64String(System.Text.Encoding.ASCII.GetBytes("kian-reader:"+new string('a',64))))
             throw new InvalidOperationException("Origin scope or credential mismatch");
+        if(request.RequestUri.Query.Length==0)
+        {
+            var redirect=new HttpResponseMessage(HttpStatusCode.Found);
+            redirect.Headers.Location=new Uri(request.RequestUri.AbsolutePath+"?cookieCheck=1",UriKind.Relative);
+            redirect.Headers.TryAddWithoutValidation("Set-Cookie","fixture=reader; Path=/; Secure; HttpOnly");
+            return redirect;
+        }
+        if(request.RequestUri.Query!="?cookieCheck=1" ||
+            !request.Headers.TryGetValues("Cookie",out var cookies) || !cookies.Contains("fixture=reader"))
+            throw new InvalidOperationException("Origin cookie negotiation mismatch");
         if(BeforeResponse is not null)await BeforeResponse();
         var body=request.RequestUri.AbsolutePath.EndsWith(".m3u8",StringComparison.Ordinal)?
             (HttpContent)new StringContent("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:2,\nseg1.mp4\n"):

@@ -84,6 +84,27 @@ internal static partial class LiveHlsEndpoints
             finally{budget.Exit();}
         }
     }
+    private static HttpRequestMessage? CreateCookieCheck(HttpRequestMessage original,HttpResponseMessage response)
+    {
+        var uri=original.RequestUri!;
+        var location=response.Headers.Location;
+        if(location is null || location.IsAbsoluteUri ||
+            location.OriginalString!=uri.AbsolutePath+"?cookieCheck=1" ||
+            !response.Headers.TryGetValues("Set-Cookie",out var values))return null;
+        var cookies=new System.Net.CookieContainer();
+        try
+        {
+            foreach(var value in values)cookies.SetCookies(uri,value);
+        }
+        catch(System.Net.CookieException){return null;}
+        var target=new UriBuilder(uri){Query="cookieCheck=1"}.Uri;
+        var header=cookies.GetCookieHeader(target);
+        if(string.IsNullOrEmpty(header))return null;
+        var retry=new HttpRequestMessage(HttpMethod.Get,target);
+        retry.Headers.Authorization=original.Headers.Authorization;
+        retry.Headers.TryAddWithoutValidation("Cookie",header);
+        return retry;
+    }
     private static async Task<IResult> Fetch(Guid tenant,Guid channel,Guid session,string resource,StreamingDbContext db,TenantAccess access,
         ClaimsPrincipal user,HttpContext http,IConfiguration config,CancellationToken ct)
     {
@@ -107,7 +128,13 @@ internal static partial class LiveHlsEndpoints
         timeout.CancelAfter(TimeSpan.FromSeconds(5));
         try
         {
-            using var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
+            using var initial=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
+            // MediaMTX requires a cookie-check handshake. Never follow arbitrary redirects or share cookies.
+            using var retry=initial.StatusCode==System.Net.HttpStatusCode.Found
+                ? CreateCookieCheck(request,initial):null;
+            using var negotiated=retry is null?null:
+                await client.SendAsync(retry,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
+            var response=negotiated??initial;
             if(!response.IsSuccessStatusCode || response.StatusCode!=System.Net.HttpStatusCode.OK)return Results.StatusCode(503);
             var manifest=resource.EndsWith(".m3u8",StringComparison.Ordinal);
             var limit=manifest?262144:16*1024*1024;
