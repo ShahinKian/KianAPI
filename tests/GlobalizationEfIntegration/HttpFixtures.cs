@@ -834,6 +834,20 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     Check(audienceResponse.StatusCode==HttpStatusCode.NotFound,"other user heartbeat denied");
                 using(var audienceResponse=await Send(HttpMethod.Put,audiencePath+$"/sessions/{audienceId:D}/heartbeat",2))
                     Check(audienceResponse.StatusCode==HttpStatusCode.OK,"own audience heartbeat");
+                var hlsPath=audiencePath+$"/sessions/{audienceId:D}/hls/index.m3u8";
+                using(var mediaResponse=await Send(HttpMethod.Get,hlsPath,2))
+                    Check(mediaResponse.StatusCode==HttpStatusCode.NotFound,"live delivery disabled by default");
+                app.Configuration["LiveStreaming:Hls:Enabled"]="true";
+                using(var mediaResponse=await Send(HttpMethod.Get,hlsPath,1))
+                    Check(mediaResponse.StatusCode==HttpStatusCode.NotFound,"foreign session media denied");
+                using(var mediaResponse=await Send(HttpMethod.Get,hlsPath,2))
+                    Check(mediaResponse.StatusCode==HttpStatusCode.ServiceUnavailable,"missing private origin fails closed");
+                using(var mediaResponse=await Send(HttpMethod.Get,hlsPath+"?external=1",2))
+                    Check(mediaResponse.StatusCode==HttpStatusCode.BadRequest,"unexpected HLS query denied");
+                app.Configuration["LiveStreaming:Hls:Enabled"]="false";
+                Check(LiveHlsEndpoints.Rewrite("#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:2,\nseg1.mp4\n") is not null,"relative manifest accepted");
+                Check(LiveHlsEndpoints.Rewrite("#EXTM3U\nhttps://evil.invalid/seg.ts\n") is null,"external manifest URI rejected");
+                Check(LiveHlsEndpoints.Rewrite("#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.ts\"\n") is null,"unsupported encryption rejected");
                 var authorizationPath=audiencePath+$"/sessions/{audienceId:D}/authorization";
                 using(var audienceResponse=await Send(HttpMethod.Get,authorizationPath,2))
                 {

@@ -1,0 +1,9 @@
+# Apply only to the supervised compose after private TLS origin is provisioned.
+services:
+  mediamtx:
+    environment:
+      MTX_HLS: "yes"
+      MTX_HLSVARIANT: fmp4
+      MTX_HLSADDRESS: ":8888"
+    ports:
+      - "127.0.0.1:8888:8888"

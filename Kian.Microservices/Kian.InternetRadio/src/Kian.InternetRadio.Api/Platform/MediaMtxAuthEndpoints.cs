@@ -60,6 +60,17 @@ internal static class MediaMtxAuthEndpoints
     {
         http.Response.Headers.CacheControl="private, no-store";
         if(!config.GetValue<bool>("LiveStreaming:MediaMtx:Enabled") || !AuthenticateCallback(http,config))return Results.NotFound();
+        if(input.Action=="read")
+        {
+            var readSecret=config["LiveStreaming:Hls:OriginSecret"];
+            if(!config.GetValue<bool>("LiveStreaming:Hls:Enabled") || input.Protocol!="hls" || input.User!="kian-reader" ||
+                readSecret is not {Length:64} || !readSecret.All(char.IsAsciiHexDigit) || input.Password is not {Length:64} ||
+                !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(readSecret),Encoding.UTF8.GetBytes(input.Password)) ||
+                !ParsePath(input.Path,out var readTenant,out var readChannel,out var readSource))return Results.StatusCode(403);
+            var ready=await LiveRuntimeEndpoints.ReadyLeases(db,readTenant,DateTimeOffset.UtcNow)
+                .AnyAsync(x=>x.ChannelId==readChannel && x.SourceId==readSource,ct);
+            return ready?Results.Ok():Results.StatusCode(403);
+        }
         var engine=config.GetValue<long>("LiveStreaming:MediaMtx:ActorId");
         if(engine<=0 || input.Action!="publish" || input.Protocol is not ("rtmp" or "srt") ||
             !ParsePath(input.Path,out var tenant,out var channel,out var source) || input.User!="publisher" ||

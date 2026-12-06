@@ -8,6 +8,8 @@ public static class PlatformModules
     public static void Register(IServiceCollection services, IConfiguration configuration)
     {
         services.AddScoped<Kian.InternetRadio.Api.Tenancy.TenantPermissionService>();
+        services.AddHttpClient("live-hls").ConfigurePrimaryHttpMessageHandler(()=>new HttpClientHandler
+        { AllowAutoRedirect=false,UseCookies=false,UseProxy=false });
         services.AddHttpClient("drm-provider").ConfigurePrimaryHttpMessageHandler(()=>new HttpClientHandler
         {
             AllowAutoRedirect=false,UseCookies=false,UseProxy=false

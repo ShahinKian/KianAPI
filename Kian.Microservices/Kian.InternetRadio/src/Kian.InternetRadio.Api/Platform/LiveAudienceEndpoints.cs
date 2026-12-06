@@ -90,18 +90,30 @@ internal static class LiveAudienceEndpoints
     private static async Task<IResult> Authorization(Guid tenant,Guid channel,Guid session,StreamingDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct)
     {
         http.Response.Headers.CacheControl="private, no-store";
+        var grant=await AuthorizeAsync(tenant,channel,session,db,access,user,http,ct);
+        if(grant is not null)return Results.Ok(new {reservationAuthorized=true,grant.ExpiresUtc,deliveryAvailable=false});
         var actor=AudienceEntitlement.Actor(user);
-        if(actor<=0)return Results.NotFound();
+        var now=DateTimeOffset.UtcNow;
+        if(actor>0 && await Channel(db,access,user,tenant,channel,false,ct) is {Enabled:true} &&
+            await Active(db,tenant,now).AnyAsync(x=>x.ChannelId==channel && x.Id==session && x.UserId==actor,ct) &&
+            await LiveAudienceQuota.CheckAsync(db,http,tenant,now,false,ct) is IResult denied)return denied;
+        return Results.NotFound();
+    }
+    internal sealed record DeliveryGrant(Guid PublisherId,Guid SourceId,DateTimeOffset ExpiresUtc);
+    internal static async Task<DeliveryGrant?> AuthorizeAsync(Guid tenant,Guid channel,Guid session,StreamingDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct)
+    {
+        var actor=AudienceEntitlement.Actor(user);
+        if(actor<=0)return null;
         var parent=await Channel(db,access,user,tenant,channel,false,ct);
-        if(parent is not {Enabled:true})return Results.NotFound();
+        if(parent is not {Enabled:true})return null;
         var now=DateTimeOffset.UtcNow;
         var row=await Active(db,tenant,now).AsNoTracking().SingleOrDefaultAsync(x=>x.ChannelId==channel && x.Id==session && x.UserId==actor,ct);
-        if(row is null || row.PublisherLeaseId is null || !await LiveRuntimeEndpoints.ReadyLeases(db,tenant,now)
-            .AnyAsync(x=>x.ChannelId==channel && x.Id==row.PublisherLeaseId,ct))return Results.NotFound();
-        if(await LiveAudienceQuota.CheckAsync(db,http,tenant,now,false,ct) is IResult denied)return denied;
-        if(await Active(db,tenant,now).CountAsync(x=>x.ChannelId==channel,ct)>(parent.MaxConcurrentViewers??1000))return Results.Conflict();
-        // Internal readiness for a future delivery adapter. No bearer URL or media permission is minted.
-        return Results.Ok(new {reservationAuthorized=true,row.ExpiresUtc,deliveryAvailable=false});
+        if(row is null || row.PublisherLeaseId is null)return null;
+        var publisher=await LiveRuntimeEndpoints.ReadyLeases(db,tenant,now).Where(x=>x.ChannelId==channel && x.Id==row.PublisherLeaseId)
+            .Select(x=>new {x.Id,x.SourceId,x.ExpiresUtc}).SingleOrDefaultAsync(ct);
+        if(publisher is null || await LiveAudienceQuota.CheckAsync(db,http,tenant,now,false,ct) is not null ||
+            await Active(db,tenant,now).CountAsync(x=>x.ChannelId==channel,ct)>(parent.MaxConcurrentViewers??1000))return null;
+        return new DeliveryGrant(publisher.Id,publisher.SourceId,row.ExpiresUtc<publisher.ExpiresUtc?row.ExpiresUtc:publisher.ExpiresUtc);
     }
     private static async Task<IResult> Summary(Guid tenant,Guid channel,StreamingDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct)
     {
