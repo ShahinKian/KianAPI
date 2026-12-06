@@ -10,7 +10,8 @@ namespace Kian.InternetRadio.Api.Platform;
 internal static class DurableCaptureMultipart
 {
     internal static async Task<IResult> Transfer(Guid tenant,Guid content,Guid asset,string name,string type,long length,Stream source,string digest,
-        MediaAssetDbContext db,LibraryDbContext library,MediaStorageRouter router,MediaStorageQuota quota,IConfiguration config,CancellationToken ct)
+        MediaAssetDbContext db,LibraryDbContext library,MediaStorageRouter router,MediaStorageQuota quota,IConfiguration config,CancellationToken ct,
+        bool recoveryOnly=false,Func<CancellationToken,Task<bool>>? stillAllowed=null)
     {
         if(digest.Length!=64 || !digest.All(c=>char.IsAsciiHexDigit(c)) || !source.CanSeek || source.Length!=length ||
             length<=0 || length>ClassroomCaptureImport.StreamingLimit)return Results.BadRequest();
@@ -30,6 +31,7 @@ internal static class DurableCaptureMultipart
             var journal=await db.MultipartUploads.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.AssetId==asset,ct);
             if(row is null)
             {
+                if(recoveryOnly)return Results.NotFound();
                 var limit=await quota.LimitAsync(tenant,ct);
                 await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
                 if(!await quota.CanReserveAsync(db,tenant,length,limit,ct))return Results.Conflict("Storage quota exceeded.");
@@ -44,6 +46,15 @@ internal static class DurableCaptureMultipart
             }
             if(row.TenantId!=tenant || row.ContentId!=content || row.SizeBytes!=length || row.StorageKey!=MultipartMediaStore.Key(tenant,asset) ||
                 row.Status!="Pending" || journal?.ServerSourceSha256!=digest)return Results.Conflict("Capture journal mismatch.");
+            if(journal.ExpiresUtc<=DateTimeOffset.UtcNow)return Results.StatusCode(410);
+            if(recoveryOnly)
+            {
+                if(journal.RecoveryAttempts>=8 || journal.NextRecoveryUtc>DateTimeOffset.UtcNow)return Results.Conflict();
+                journal.RecoveryAttempts++;
+                journal.NextRecoveryUtc=DateTimeOffset.UtcNow.AddMinutes(15);
+                await db.SaveChangesAsync(ct);
+            }
+            if(stillAllowed is not null && !await stillAllowed(ct))return Results.NotFound();
             if(!await StorageRegionPolicy.AllowsAsync(db,tenant,row.StorageLocationCode,ct))return Results.Conflict("Storage region denied.");
             var target=router.Resolve(row.StorageLocationCode);
             var store=new MultipartMediaStore(target.Client,target.Options);
@@ -59,6 +70,7 @@ internal static class DurableCaptureMultipart
             }
             if(!await verifier.VerifyAsync(tenant,asset,length,digest,ct))return Results.Conflict("Stored capture hash mismatch.");
             if(!await library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==content && x.ClassroomPrivate && x.Status=="Draft",ct))return Results.Conflict();
+            if(stillAllowed is not null && !await stillAllowed(ct))return Results.NotFound();
             await using(var tx=await db.Database.BeginTransactionAsync(ct))
             {
                 row.Status="Uploaded";

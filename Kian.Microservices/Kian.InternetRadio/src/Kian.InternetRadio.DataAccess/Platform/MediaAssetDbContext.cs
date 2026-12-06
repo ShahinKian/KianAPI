@@ -237,6 +237,7 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
             e.HasKey(x => new { x.TenantId, x.AssetId });
             e.Property(x => x.UploadId).HasMaxLength(1024);
             e.Property(x => x.ServerSourceSha256).HasMaxLength(64).IsUnicode(false);
+            e.HasIndex(x => x.NextRecoveryUtc);
             e.Property(x => x.RowVersion).IsRowVersion();
             e.HasIndex(x => x.ExpiresUtc);
             e.HasOne<MediaAsset>().WithMany().HasForeignKey(x => new { x.TenantId, x.AssetId })

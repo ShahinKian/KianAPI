@@ -9,5 +9,7 @@ public sealed class MediaMultipartUpload
     public DateTimeOffset ExpiresUtc { get; set; }
     public long CreatedBy { get; set; }
     public string? ServerSourceSha256 { get; set; }
+    public int RecoveryAttempts { get; set; }
+    public DateTimeOffset? NextRecoveryUtc { get; set; }
     public byte[] RowVersion { get; set; } = [];
 }

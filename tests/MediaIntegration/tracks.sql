@@ -76,3 +76,12 @@ BEGIN CATCH
  IF ERROR_NUMBER()<>547 THROW;
 END CATCH;
 PRINT 'Durable capture journal constraints passed';
+
+BEGIN TRY
+ UPDATE dbo.MediaMultipartUpload SET RecoveryAttempts=9 WHERE AssetId=@captureAsset;
+ THROW 51024,'Unbounded recovery accepted',1;
+END TRY
+BEGIN CATCH
+ IF ERROR_NUMBER()<>547 THROW;
+END CATCH;
+PRINT 'Capture recovery attempts constrained';
