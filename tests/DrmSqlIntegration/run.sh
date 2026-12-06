@@ -7,7 +7,7 @@ echo "::add-mask::$password"
 export MSSQL_SA_PASSWORD="$password"
 cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
-docker run -d --name "$name" -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD -e MSSQL_PID=Developer mcr.microsoft.com/mssql/server:2022-latest >/dev/null
+docker run -d --name "$name" -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD -e MSSQL_PID=Developer -p 127.0.0.1::1433 mcr.microsoft.com/mssql/server:2022-latest >/dev/null
 sql() { docker exec -i -e SQLCMDPASSWORD="$password" "$name" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -I -b -l 10 -t 60 "$@"; }
 sql_file() { { printf '%s\n' 'SET ANSI_NULLS ON;' 'SET ANSI_PADDING ON;' 'SET ANSI_WARNINGS ON;' 'SET ARITHABORT ON;' 'SET CONCAT_NULL_YIELDS_NULL ON;' 'SET QUOTED_IDENTIFIER ON;' 'SET NUMERIC_ROUNDABORT OFF;' 'GO'; cat "$1"; } | sql -d KianDrmFixture "${@:2}"; }
 ready=0
@@ -56,3 +56,10 @@ for migration in database/commercial/[0-9][0-9][0-9]_*.sql; do
   sql -d KianCommercialFixture < "$migration"
 done
 sql -d KianCommercialFixture < tests/DrmSqlIntegration/commercial.sql
+
+# Bind only loopback, use dynamically allocated port and ephemeral masked password.
+port="$(docker port "$name" 1433/tcp | sed -n 's/^127\.0\.0\.1://p')"
+[[ "$port" =~ ^[0-9]+$ ]]
+export KIAN_EF_FIXTURE_CONNECTION="Server=127.0.0.1,$port;Database=KianDrmFixture;User ID=sa;Password=$password;Encrypt=True;TrustServerCertificate=True;Connect Timeout=10"
+timeout --kill-after=5s 90s dotnet tests/GlobalizationEfIntegration/bin/Release/net10.0/GlobalizationEfIntegration.dll
+unset KIAN_EF_FIXTURE_CONNECTION
