@@ -73,6 +73,7 @@ internal sealed class ClassroomMultipartCleanupWorker(IServiceScopeFactory scope
             row.Status="Rejected";row.ProcessingError="ExpiredCaptureMultipartAborted";
             db.MultipartUploads.Remove(journal);
             await db.SaveChangesAsync(token);await tx.CommitAsync(token);
+            ClassroomOperationsMetrics.Record("multipart-cleanup","aborted");
             logger.LogInformation("Expired capture multipart aborted {AssetId}; quota retained pending reconciliation",asset);
         }
         finally

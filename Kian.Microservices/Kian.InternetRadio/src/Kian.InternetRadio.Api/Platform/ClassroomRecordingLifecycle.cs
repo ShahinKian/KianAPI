@@ -98,6 +98,7 @@ internal sealed class ClassroomRecordingRetentionWorker(IServiceScopeFactory sco
                 var library=scope.ServiceProvider.GetService<LibraryDbContext>();
                 if(library is null)continue;
                 await ClassroomRecordingLifecycle.Sweep(scope.ServiceProvider.GetRequiredService<LearningDbContext>(),library,DateTimeOffset.UtcNow,stoppingToken);
+                ClassroomOperationsMetrics.Record("retention-sweep","completed");
             }
             catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
             catch(Exception ex){logger.LogWarning("Classroom retention reconciliation failed ({ErrorType}).",ex.GetType().Name);}

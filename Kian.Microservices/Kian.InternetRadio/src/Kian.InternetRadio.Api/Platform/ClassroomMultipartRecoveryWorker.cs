@@ -82,6 +82,7 @@ internal sealed class ClassroomMultipartRecoveryWorker(IServiceScopeFactory scop
         source.Position=0;
         var result=await DurableCaptureMultipart.Transfer(asset.TenantId,asset.ContentId,asset.Id,asset.Name,asset.ContentType,
             asset.SizeBytes,source,digest,db,library,router,quota,config,token,true,Allowed);
+        ClassroomOperationsMetrics.Record("multipart-recovery",(result as IStatusCodeHttpResult)?.StatusCode==200?"completed":"deferred");
         logger.LogInformation("Classroom multipart recovery {AssetId}: {Status}",asset.Id,(result as IStatusCodeHttpResult)?.StatusCode);
     }
 }

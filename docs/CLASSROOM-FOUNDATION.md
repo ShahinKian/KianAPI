@@ -69,3 +69,6 @@ Adds opt-in Compose overlay for Egress and disposable S3-compatible storage, Red
 
 ## 10-B4b runtime transport and S3 smoke tooling
 Adds bounded loopback readiness probes and an operator-run synthetic multipart reconnect/readback/delete smoke test limited to a dedicated nonversioned test bucket. CI checks script syntax and Compose isolation. No real runtime execution verified, no Egress registration or recording acceptance, no production monitoring service. See integration runbook. No migration. CI pending.
+
+## 10-B4c scoped operational backlog and process metrics
+PlatformAdmin-only GET /api/v1/tenants/{tenant}/learning/operations/classroom requires tenant membership, returns bounded-time counts of unknown captures, exhausted stops, overdue terminal evidence, pending archives and server multipart journals. Missing Media module yields null counts; configuration presence is not runtime health. No provider identifiers, URLs, credentials or user details returned. Kian.Classroom meter records fixed low-cardinality stop, transfer, cleanup and retention outcomes. No exporter, alert delivery or real provider health certification included. No migration. CI pending.

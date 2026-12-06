@@ -110,6 +110,7 @@ public static class PlatformModules
         {
             LearningEndpoints.Map(app);
             ClassroomPresenceEndpoints.MapWebhook(app);
+            ClassroomOperationsEndpoints.Map(app);
         }
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Streaming")))
         {

@@ -30,6 +30,7 @@ internal sealed class ClassroomCaptureRecoveryWorker(IServiceScopeFactory scopes
                     .SetProperty(x=>x.NextStopCheckUtc,(DateTimeOffset?)stamp.AddMinutes(2)),ct)!=1)continue;
             claimed++;
             var accepted=await stop(row,ct);
+            ClassroomOperationsMetrics.Record("capture-stop",accepted?"accepted":"uncertain");
             var finished=DateTimeOffset.UtcNow;
             await query.Where(x=>x.State=="Stopping" && x.UpdatedUtc==stamp && x.TerminalEvidenceUtc==null)
                 .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.State,accepted?"StopAccepted":"StopUncertain")
