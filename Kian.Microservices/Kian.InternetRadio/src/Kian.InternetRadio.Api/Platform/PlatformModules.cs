@@ -9,6 +9,8 @@ public static class PlatformModules
     {
         services.AddScoped<Kian.InternetRadio.Api.Tenancy.TenantPermissionService>();
         services.AddSingleton<LiveHlsBudget>();
+        services.AddHttpClient("classroom-runtime").ConfigurePrimaryHttpMessageHandler(()=>new HttpClientHandler
+        { AllowAutoRedirect=false,UseCookies=false,UseProxy=false });
         services.AddHttpClient("live-hls").ConfigurePrimaryHttpMessageHandler(()=>new HttpClientHandler
         { AllowAutoRedirect=false,UseCookies=false,UseProxy=false });
         services.AddHttpClient("drm-provider").ConfigurePrimaryHttpMessageHandler(()=>new HttpClientHandler

@@ -1111,6 +1111,14 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     Check(response.StatusCode==HttpStatusCode.OK,"active private classroom join");
                 using(var response=await Send(HttpMethod.Put,classroomPath+"/attendance/2",1,new{present=true,rowVersion=(byte[]?)null}))
                     Check(response.StatusCode==HttpStatusCode.OK,"manual attendance recorded");
+                using(var response=await Send(HttpMethod.Post,interactive+"/runtime/close",1))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"runtime disabled by default");
+                app.Configuration["Learning:Interactive:RuntimeEnabled"]="true";
+                using(var response=await Send(HttpMethod.Post,interactive+"/runtime/close",2))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"instructor cannot close provider room");
+                using(var response=await Send(HttpMethod.Post,interactive+"/runtime/close",1))
+                    Check(response.StatusCode==HttpStatusCode.ServiceUnavailable,"runtime requires valid provider configuration");
+                app.Configuration["Learning:Interactive:RuntimeEnabled"]="false";
                 // Seat release after start must be denied; preserve participation evidence.
                 using(var response=await Send(HttpMethod.Delete,classroomPath+"/seat",2))
                     Check(response.StatusCode==HttpStatusCode.Conflict,"seat release after start denied");
