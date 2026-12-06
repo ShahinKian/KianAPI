@@ -14,6 +14,8 @@ internal static class MediaMtxAuthEndpoints
     {
         app.MapPost("/internal/live/mediamtx/check",Check).AllowAnonymous()
             .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(8192));
+        app.MapPost("/internal/live/mediamtx/disconnected",Disconnected).AllowAnonymous()
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(8192));
         app.MapPost("/internal/live/mediamtx/auth",Authenticate).AllowAnonymous()
             .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(8192));
     }
@@ -36,6 +38,17 @@ internal static class MediaMtxAuthEndpoints
         if(secret is null || secret.Length!=64 || supplied.Count!=1 || supplied[0]?.Length!=64)return false;
         if(!secret.All(char.IsAsciiHexDigit))return false;
         return CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(secret),Encoding.UTF8.GetBytes(supplied[0]!));
+    }
+    private static async Task<IResult> Disconnected(CheckRequest input,StreamingDbContext db,IConfiguration config,HttpContext http,CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl="private, no-store";
+        if(!config.GetValue<bool>("LiveStreaming:MediaMtx:Enabled") ||
+            !config.GetValue<bool>("LiveStreaming:Failover:DisconnectRecoveryEnabled") ||
+            !AuthenticateCallback(http,config))return Results.NotFound();
+        var engine=config.GetValue<long>("LiveStreaming:MediaMtx:ActorId");
+        if(engine<=0 || input.Ready || !ParsePath(input.Path,out var tenant,out var channel,out var source) ||
+            !Guid.TryParse(input.Id,out var connection) || connection==Guid.Empty)return Results.StatusCode(403);
+        return await LiveFailover.ConfirmDisconnectedAsync(db,tenant,channel,source,connection,engine,ct)?Results.NoContent():Results.StatusCode(403);
     }
     public sealed record CheckRequest(string? Path,string? Id,bool Ready=false);
     private static async Task<IResult> Check(CheckRequest input,StreamingDbContext db,IConfiguration config,HttpContext http,CancellationToken ct)

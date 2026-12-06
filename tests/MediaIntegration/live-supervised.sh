@@ -12,6 +12,9 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
     def do_POST(self):
         data=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        if self.path=='/disconnected':
+            open(os.environ['DISCONNECT_FILE'],'w').write(data['id'])
+            self.send_response(204);self.end_headers();return
         if self.path=='/check':
             allowed=not os.path.exists(os.environ['DENY_FILE'])
             self.send_response(204 if allowed else 403);self.end_headers();return
@@ -21,9 +24,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
 HTTPServer(('127.0.0.1',19876),Handler).serve_forever()
 PY
-DENY_FILE="$tmp/deny" python3 "$tmp/auth.py" & auth_pid=$!
+DENY_FILE="$tmp/deny" DISCONNECT_FILE="$tmp/disconnected" python3 "$tmp/auth.py" & auth_pid=$!
 docker build -t "$name" -f deploy/live/Dockerfile.supervised deploy/live
-docker run -d --name "$name" --network host -e MTX_AUTHHTTPADDRESS=http://127.0.0.1:19876/auth -e KIAN_MTX_CHECK_URL=http://127.0.0.1:19876/check "$name" >/dev/null
+docker run -d --name "$name" --network host -e MTX_AUTHHTTPADDRESS=http://127.0.0.1:19876/auth -e KIAN_MTX_CHECK_URL=http://127.0.0.1:19876/check -e KIAN_MTX_DISCONNECTED_URL=http://127.0.0.1:19876/disconnected "$name" >/dev/null
 for i in $(seq 1 30); do
   if curl -fsS http://127.0.0.1:9997/v3/paths/list >/dev/null; then break; fi
   sleep 1
@@ -42,6 +45,11 @@ touch "$tmp/deny"
 start=$SECONDS
 if wait "$pub"; then echo "Revoked publisher completed unexpectedly";exit 1;fi
 [[ $((SECONDS-start)) -lt 12 ]]
+for i in $(seq 1 30); do
+  [[ -s "$tmp/disconnected" ]] && break
+  sleep .3
+done
+[[ -s "$tmp/disconnected" ]]
 [[ "$(docker inspect -f '{{.State.Running}}' "$name")" == true ]]
 # Simulate watchdog crash and require supervisor to stop the media server too.
 docker exec "$name" python3 -c 'import os,signal; p=[int(x) for x in os.listdir("/proc") if x.isdigit() and int(x)!=os.getpid() and b"/opt/kian/publisher-watchdog.py" in open("/proc/"+x+"/cmdline","rb").read().split(b"\0")]; assert len(p)==1; os.kill(p[0],signal.SIGKILL)'

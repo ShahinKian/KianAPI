@@ -28,6 +28,8 @@ internal static class LiveFailoverEndpoints
         var now=DateTimeOffset.UtcNow;
         var open=await db.LivePublisherLeases.AsNoTracking().Where(x=>x.TenantId==tenant && x.ChannelId==channel &&
             x.EndedUtc==null && x.ExpiresUtc>now).Select(x=>new{x.Id,x.SourceId,x.ExpiresUtc,x.LastReadyUtc}).SingleOrDefaultAsync(ct);
+        var last=await db.LivePublisherLeases.AsNoTracking().Where(x=>x.TenantId==tenant && x.ChannelId==channel && x.EndedUtc!=null)
+            .OrderByDescending(x=>x.EndedUtc).Select(x=>new{x.EndReason,x.EndedUtc}).FirstOrDefaultAsync(ct);
         var ready=await LiveRuntimeEndpoints.ReadyLeases(db,tenant,now).AnyAsync(x=>x.ChannelId==channel,ct);
         var sources=await db.LiveSourceRows.AsNoTracking().Where(x=>x.ChannelId==channel)
             .OrderBy(x=>x.Priority).ThenBy(x=>x.Id).Take(16).Select(x=>new{x.Id,x.Priority,x.Protocol,x.Enabled}).ToListAsync(ct);
@@ -40,7 +42,7 @@ internal static class LiveFailoverEndpoints
             preferredSourceId=candidates.FirstOrDefault()?.Id,
             sources=sources.Select(x=>new{x.Id,x.Priority,x.Protocol,x.Enabled,credentialReady=keys.Contains(x.Id),
                 active=open?.SourceId==x.Id,observedReady=ready && open?.SourceId==x.Id}),
-            checkedUtc=now,automaticSwitchAvailable=false,standbyMediaVerified=false});
+            lastTermination=last,checkedUtc=now,automaticSwitchAvailable=false,standbyMediaVerified=false});
     }
 
     private static async Task<IResult> History(Guid tenant,Guid channel,StreamingDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct,int limit=50)

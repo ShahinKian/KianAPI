@@ -22,6 +22,22 @@ internal static class LiveFailover
         return await command.ExecuteScalarAsync(ct) is int code && code>=0;
     }
 
+    // Called only by the authenticated local media supervisor after an observed connection disappears.
+    internal static async Task<bool> ConfirmDisconnectedAsync(StreamingDbContext db,Guid tenant,Guid channel,Guid source,
+        Guid connection,long engine,CancellationToken ct)
+    {
+        if(tenant==Guid.Empty || channel==Guid.Empty || source==Guid.Empty || connection==Guid.Empty || engine<=0)return false;
+        await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+        if(!await LockAsync(db,tenant,channel,ct))return false;
+        var now=DateTimeOffset.UtcNow;
+        var rows=db.LivePublisherLeases.Where(x=>x.TenantId==tenant && x.ChannelId==channel && x.SourceId==source &&
+            x.ConnectionId==connection && x.EngineActorId==engine);
+        var changed=await rows.Where(x=>x.EndedUtc==null).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.EndedUtc,(DateTimeOffset?)now)
+            .SetProperty(x=>x.LastReadyUtc,(DateTimeOffset?)null).SetProperty(x=>x.EndReason,"Disconnected"),ct);
+        var known=changed==1 || await rows.AnyAsync(x=>x.EndedUtc!=null,ct);
+        await tx.CommitAsync(ct);return known;
+    }
+
     // Only the absence of an open lease permits another source to publish. A stale
     // heartbeat is insufficient proof that the old media transport has disconnected.
     internal static async Task RecordAdmissionAsync(StreamingDbContext db,LivePublisherLease current,DateTimeOffset now,CancellationToken ct)

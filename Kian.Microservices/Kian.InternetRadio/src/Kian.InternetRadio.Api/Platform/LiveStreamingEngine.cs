@@ -31,7 +31,7 @@ internal sealed class LiveStreamingEngine(StreamingDbContext db):ILiveStreamingE
                 !await Enabled(tenant,channel,source,ct))return null;
             var open=db.LivePublisherLeases.Where(x=>x.TenantId==tenant && x.ChannelId==channel && x.EndedUtc==null);
             await open.Where(x=>x.ExpiresUtc<=now || (x.ConnectionId==null && !db.LiveIngestCredentials.Any(c=>c.Id==x.CredentialId && c.RevokedUtc==null && c.ExpiresUtc>now)))
-                .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.EndedUtc,(DateTimeOffset?)now),ct);
+                .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.EndedUtc,(DateTimeOffset?)now).SetProperty(x=>x.EndReason,"Expired").SetProperty(x=>x.LastReadyUtc,(DateTimeOffset?)null),ct);
             if(await open.AnyAsync(ct))return null;
             var row=new LivePublisherLease{TenantId=tenant,ChannelId=channel,SourceId=source,CredentialId=credential.Id,
                 EngineActorId=engine,ConnectionId=connectionId,StartedUtc=now,ExpiresUtc=now.AddSeconds(windowSeconds)};
@@ -61,5 +61,5 @@ internal sealed class LiveStreamingEngine(StreamingDbContext db):ILiveStreamingE
     }
     public async Task<bool> EndAsync(Guid tenant,Guid channel,Guid lease,long engine,CancellationToken ct)=>
         await db.LivePublisherLeases.Where(x=>x.TenantId==tenant && x.ChannelId==channel && x.Id==lease &&
-            x.EngineActorId==engine && x.EndedUtc==null).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.EndedUtc,(DateTimeOffset?)DateTimeOffset.UtcNow),ct)>0;
+            x.EngineActorId==engine && x.ConnectionId==null && x.EndedUtc==null).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.EndedUtc,(DateTimeOffset?)DateTimeOffset.UtcNow).SetProperty(x=>x.EndReason,"Released").SetProperty(x=>x.LastReadyUtc,(DateTimeOffset?)null),ct)>0;
 }

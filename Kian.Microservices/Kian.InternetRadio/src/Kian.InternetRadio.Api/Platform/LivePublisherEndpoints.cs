@@ -58,6 +58,7 @@ internal static class LivePublisherEndpoints
     {
         http.Response.Headers.CacheControl="private, no-store";
         var engine=Engine(user,config);
+        // External connections must be confirmed disconnected by their supervisor.
         return engine>0 && await Allowed(access,user,db,tenant,channel,ct) && await new LiveStreamingEngine(db).EndAsync(tenant,channel,lease,engine,ct)?Results.NoContent():Results.NotFound();
     }
 }

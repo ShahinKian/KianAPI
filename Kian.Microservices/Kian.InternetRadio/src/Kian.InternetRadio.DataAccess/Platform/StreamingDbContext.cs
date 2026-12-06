@@ -82,6 +82,7 @@ public sealed class StreamingDbContext(DbContextOptions<StreamingDbContext> opti
         modelBuilder.Entity<LivePublisherLease>(e=>
         {
             e.ToTable("LivePublisherLease");e.HasKey(x=>x.Id);
+            e.Property(x=>x.EndReason).HasMaxLength(20);
             e.HasAlternateKey(x=>new {x.TenantId,x.ChannelId,x.Id});
             e.Property(x=>x.RowVersion).IsRowVersion();
             e.HasOne<LiveChannel>().WithMany().HasForeignKey(x=>new {x.TenantId,x.ChannelId}).HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);

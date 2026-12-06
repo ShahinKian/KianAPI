@@ -13,6 +13,8 @@ TYPES = {"rtmpConn": "rtmpconns", "srtConn": "srtconns"}
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 CONTROL = os.environ.get("KIAN_MTX_CONTROL", "http://127.0.0.1:9997").rstrip("/")
 CHECK = os.environ["KIAN_MTX_CHECK_URL"]
+DISCONNECTED = os.environ.get("KIAN_MTX_DISCONNECTED_URL")
+OBSERVED = {}
 
 def request(url, method="GET", data=None):
     req = urllib.request.Request(url, data=data, method=method,
@@ -39,6 +41,7 @@ def sweep():
     if len(items) > 16:
         raise RuntimeError("pilot capacity exceeded")
     deadline = time.monotonic() + 8
+    current = {}
     for item in items:
         if time.monotonic() >= deadline:
             raise RuntimeError("watchdog sweep deadline exceeded")
@@ -50,6 +53,8 @@ def sweep():
         connection = str(uuid.UUID(source["id"]))
         if kind not in TYPES:
             raise RuntimeError("unexpected source type")
+        if PATH.fullmatch(path):
+            current[connection] = (path, kind)
         if PATH.fullmatch(path) and authorized(path, connection, item.get("ready")):
             continue
         try:
@@ -57,6 +62,31 @@ def sweep():
         except urllib.error.HTTPError as error:
             if error.code != 404:
                 raise
+    # Verify a vanished source against the connection inventory as well; absence from
+    # a path snapshot alone does not establish that the transport has closed.
+    if DISCONNECTED:
+        for connection, (path, kind) in list(OBSERVED.items()):
+            if connection in current:
+                continue
+            if time.monotonic() >= deadline:
+                raise RuntimeError("disconnect confirmation deadline exceeded")
+            try:
+                request(CONTROL + "/v3/" + TYPES[kind] + "/get/" + connection)
+                current[connection] = (path, kind)
+                continue
+            except urllib.error.HTTPError as error:
+                if error.code != 404:
+                    raise
+            try:
+                status, _ = request(DISCONNECTED, "POST", json.dumps({"path": path, "id": connection, "ready": False}).encode())
+                if status != 204:
+                    current[connection] = (path, kind)
+            except (OSError, ValueError):
+                current[connection] = (path, kind)
+        if len(current) > 32:
+            raise RuntimeError("disconnect inventory exceeds pilot capacity")
+    OBSERVED.clear()
+    OBSERVED.update(current)
 
 if __name__ == "__main__":
     while True:

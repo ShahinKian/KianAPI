@@ -1120,7 +1120,11 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 await db.LivePublisherLeases.Where(x=>x.Id==pilotLease.Value).ExecuteUpdateAsync(x=>x.SetProperty(y=>y.LastReadyUtc,(DateTimeOffset?)DateTimeOffset.UtcNow.AddSeconds(-13)),ct);
                 Check(!await LiveRuntimeEndpoints.ReadyLeases(db,tenant,DateTimeOffset.UtcNow).AnyAsync(x=>x.ChannelId==liveChannelId,ct),"stale observation offline");
 
-                Check(await engine.EndAsync(tenant,liveChannelId,pilotLease.Value,1,ct),"pilot cleanup");
+                Check(!await engine.EndAsync(tenant,liveChannelId,pilotLease.Value,1,ct),"unconfirmed external publisher end denied");
+                Check(!await LiveFailover.ConfirmDisconnectedAsync(db,tenant,liveChannelId,sourceId,Guid.NewGuid(),1,ct),"unknown disconnected connection denied");
+                Check(!await LiveFailover.ConfirmDisconnectedAsync(db,other,liveChannelId,sourceId,connectionId,1,ct),"foreign disconnect denied");
+                Check(await LiveFailover.ConfirmDisconnectedAsync(db,tenant,liveChannelId,sourceId,connectionId,1,ct),"confirmed primary disconnect");
+                Check(await LiveFailover.ConfirmDisconnectedAsync(db,tenant,liveChannelId,sourceId,connectionId,1,ct),"disconnect idempotent");
                 var backupId=Guid.NewGuid();
                 db.LiveSourceRows.Add(new LiveSource{Id=backupId,ChannelId=liveChannelId,Protocol="RTMP",EndpointRef="backup",Priority=100,Enabled=true});
                 var backupKey=Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
@@ -1128,7 +1132,8 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     Digest=System.Security.Cryptography.SHA256.HashData(Convert.FromHexString(backupKey)),CreatedUtc=DateTimeOffset.UtcNow,
                     ExpiresUtc=DateTimeOffset.UtcNow.AddDays(1),ActorId=1});
                 await db.SaveChangesAsync(ct);
-                var backupLease=await engine.AdmitAsync(tenant,liveChannelId,backupId,1,backupKey,ct,Guid.NewGuid());
+                var backupConnection=Guid.NewGuid();
+                var backupLease=await engine.AdmitAsync(tenant,liveChannelId,backupId,1,backupKey,ct,backupConnection);
                 Check(backupLease.HasValue,"backup admitted after primary ended");
                 Check(await engine.AdmitAsync(tenant,liveChannelId,sourceId,1,pilotKey,ct,Guid.NewGuid()) is null,"backup cannot be preempted by primary reconnect");
                 Check(await db.LiveFailoverEvents.AsNoTracking().AnyAsync(x=>x.PublisherLeaseId==backupLease.Value &&
@@ -1153,7 +1158,9 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 Check(await db.LiveAudienceSessions.AsNoTracking().AnyAsync(x=>x.Id==recoverySession.Id && x.PublisherLeaseId==backupLease.Value,ct),"audience rebound to backup");
                 app.Configuration["LiveStreaming:Failover:AudienceRecoveryEnabled"]="false";
                 await db.LiveAudienceSessions.Where(x=>x.Id==recoverySession.Id).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.EndedUtc,(DateTimeOffset?)DateTimeOffset.UtcNow),ct);
-                Check(await engine.EndAsync(tenant,liveChannelId,backupLease.Value,1,ct),"backup cleanup");
+                Check(await LiveFailover.ConfirmDisconnectedAsync(db,tenant,liveChannelId,sourceId,connectionId,1,ct),"old disconnect retry accepted");
+                Check(await db.LivePublisherLeases.AsNoTracking().AnyAsync(x=>x.Id==backupLease.Value && x.EndedUtc==null,ct),"old disconnect cannot end replacement");
+                Check(await LiveFailover.ConfirmDisconnectedAsync(db,tenant,liveChannelId,backupId,backupConnection,1,ct),"backup cleanup");
 
             }
             using(var response=await Send(HttpMethod.Delete,credentialPath,1))

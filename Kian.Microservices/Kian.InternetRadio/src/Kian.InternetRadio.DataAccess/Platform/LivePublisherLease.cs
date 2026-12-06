@@ -12,5 +12,6 @@ public sealed class LivePublisherLease
     public DateTimeOffset StartedUtc {get;set;}
     public DateTimeOffset ExpiresUtc {get;set;}
     public DateTimeOffset? EndedUtc {get;set;}
+    public string? EndReason {get;set;}
     public byte[] RowVersion {get;set;}=[];
 }
