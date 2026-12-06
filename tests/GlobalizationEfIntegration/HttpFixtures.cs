@@ -1155,6 +1155,17 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 using(var response=await Send(HttpMethod.Post,interactive+"/runtime/close",1))
                     Check(response.StatusCode==HttpStatusCode.ServiceUnavailable,"runtime requires valid provider configuration");
                 app.Configuration["Learning:Interactive:RuntimeEnabled"]="false";
+                using(var response=await Send(HttpMethod.Post,interactive+"/capture/start",1,new{noticeAndRightsConfirmed=true}))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"capture disabled by default");
+                app.Configuration["Learning:Interactive:CaptureEnabled"]="true";
+                using(var response=await Send(HttpMethod.Post,interactive+"/capture/start",2,new{noticeAndRightsConfirmed=true}))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"instructor cannot start capture");
+                using(var response=await Send(HttpMethod.Post,interactive+"/capture/start",1,new{noticeAndRightsConfirmed=false}))
+                    Check(response.StatusCode==HttpStatusCode.BadRequest,"capture notice required");
+                using(var response=await Send(HttpMethod.Post,interactive+"/capture/start",1,new{noticeAndRightsConfirmed=true}))
+                    Check(response.StatusCode==HttpStatusCode.ServiceUnavailable,"capture requires provider settings");
+                Check(ClassroomCaptureEndpoints.OutputPath(tenant,courseId,classroomId,Guid.Empty)==$"classroom/{tenant:N}/{courseId:N}/{classroomId:N}/{Guid.Empty:N}.mp4","canonical capture output path");
+                app.Configuration["Learning:Interactive:CaptureEnabled"]="false";
                 using(var response=await Send(HttpMethod.Post,interactive+"/runtime/participants/2/revoke",2))
                     Check(response.StatusCode==HttpStatusCode.NotFound,"self revoke denied");
                 using(var response=await Send(HttpMethod.Post,interactive+"/runtime/participants/2/revoke",1))

@@ -27,8 +27,14 @@ public sealed class LearningDbContext(DbContextOptions<LearningDbContext> option
     public DbSet<ClassroomParticipation> ClassroomParticipations=>Set<ClassroomParticipation>();
     public DbSet<ClassroomPresenceEvent> ClassroomPresenceEvents=>Set<ClassroomPresenceEvent>();
     public DbSet<ClassroomRecording> ClassroomRecordings=>Set<ClassroomRecording>();
+    public DbSet<ClassroomCapture> ClassroomCaptures=>Set<ClassroomCapture>();
     protected override void OnModelCreating(ModelBuilder b)
     {
+        b.Entity<ClassroomCapture>(e=>{
+            e.ToTable("ClassroomCapture");e.HasKey(x=>new{x.TenantId,x.CourseId,x.SessionId});
+            e.HasIndex(x=>x.Id).IsUnique();e.Property(x=>x.State).HasMaxLength(20);e.Property(x=>x.ProviderId).HasMaxLength(100);
+            e.HasOne<ClassroomSession>().WithMany().HasForeignKey(x=>new{x.TenantId,x.CourseId,Id=x.SessionId}).OnDelete(DeleteBehavior.Restrict);
+        });
         b.Entity<ClassroomRecording>(e=>{
             e.ToTable("ClassroomRecording");e.HasKey(x=>new{x.TenantId,x.CourseId,x.SessionId,x.Id});
             e.HasIndex(x=>new{x.TenantId,x.ContentId}).IsUnique();
