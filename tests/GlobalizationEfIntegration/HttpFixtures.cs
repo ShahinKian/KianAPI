@@ -1185,6 +1185,28 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     Check(await ClassroomCaptureImport.ReadSource(importPath,12,ct)==null,"capture source signature rejected");
                 }
                 finally{if(Directory.Exists(importTemp))Directory.Delete(importTemp,true);}
+                await using(var recoveryScope=app.Services.CreateAsyncScope())
+                {
+                    var recoveryDb=recoveryScope.ServiceProvider.GetRequiredService<LearningDbContext>();
+                    var recoveryNow=DateTimeOffset.UtcNow;
+                    Check(!await ClassroomCaptureRecoveryWorker.Due(recoveryDb,recoveryNow).AnyAsync(x=>x.Id==captureFixtureId,ct),"terminal capture excluded from stop recovery");
+                    var captureQuery=recoveryDb.ClassroomCaptures.Where(x=>x.Id==captureFixtureId);
+                    await captureQuery.ExecuteUpdateAsync(s=>s.SetProperty(x=>x.TerminalEvidenceUtc,(DateTimeOffset?)null)
+                        .SetProperty(x=>x.TerminalStatus,(int?)null).SetProperty(x=>x.ReportedBytes,(long?)null)
+                        .SetProperty(x=>x.State,"Stopping").SetProperty(x=>x.UpdatedUtc,recoveryNow.AddMinutes(-3)),ct);
+                    var sessionQuery=recoveryDb.ClassroomInteractivePolicies.Where(x=>x.TenantId==tenant && x.CourseId==courseId && x.SessionId==classroomId);
+                    await sessionQuery.ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Enabled,false),ct);
+                    var calls=0;
+                    Check(await ClassroomCaptureRecoveryWorker.Sweep(recoveryDb,recoveryNow,(row,token)=>{calls++;return Task.FromResult(false);},ct)==1 && calls==1,"stale stop recovered");
+                    Check(await captureQuery.AnyAsync(x=>x.State=="StopUncertain" && x.AutomaticStopAttempts==1 && x.NextStopCheckUtc!=null,ct),"retry state persisted");
+                    Check(await ClassroomCaptureRecoveryWorker.Sweep(recoveryDb,recoveryNow,(row,token)=>Task.FromResult(true),ct)==0,"stop retry not due");
+                    await captureQuery.ExecuteUpdateAsync(s=>s.SetProperty(x=>x.NextStopCheckUtc,(DateTimeOffset?)recoveryNow.AddSeconds(-1)),ct);
+                    Check(await ClassroomCaptureRecoveryWorker.Sweep(recoveryDb,recoveryNow,(row,token)=>Task.FromResult(true),ct)==1,"retry accepted");
+                    Check(await captureQuery.AnyAsync(x=>x.State=="StopAccepted" && x.AutomaticStopAttempts==2,ct),"accepted stop persisted");
+                    await sessionQuery.ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Enabled,true),ct);
+                    await captureQuery.ExecuteUpdateAsync(s=>s.SetProperty(x=>x.TerminalEvidenceUtc,(DateTimeOffset?)recoveryNow)
+                        .SetProperty(x=>x.TerminalStatus,(int?)3).SetProperty(x=>x.ReportedBytes,(long?)100),ct);
+                }
                 app.Configuration["Learning:Interactive:CaptureEvidenceEnabled"]="false";
                 app.Configuration["Learning:Interactive:WebhookEnabled"]="false";
                 using(var response=await Send(HttpMethod.Put,interactive+"/hand",2,new{raised=true}))

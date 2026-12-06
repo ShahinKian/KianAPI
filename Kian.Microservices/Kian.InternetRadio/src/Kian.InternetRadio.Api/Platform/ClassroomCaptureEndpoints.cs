@@ -20,11 +20,11 @@ internal static class ClassroomCaptureEndpoints
     }
     private static IQueryable<ClassroomCapture> Rows(LearningDbContext db,Guid tenant,Guid course,Guid session)=>
         db.ClassroomCaptures.Where(x=>x.TenantId==tenant && x.CourseId==course && x.SessionId==session);
-    private sealed record Provider(Uri Endpoint,string Key,string Secret,IHttpClientFactory Factory);
-    private static Provider? Settings(HttpContext http,IConfiguration config)
+    internal sealed record Provider(Uri Endpoint,string Key,string Secret,IHttpClientFactory Factory);
+    internal static Provider? Settings(IServiceProvider services,IConfiguration config)
     {
         var key=config["Learning:Interactive:ApiKey"];var secret=config["Learning:Interactive:ApiSecret"];
-        var factory=http.RequestServices.GetService<IHttpClientFactory>();
+        var factory=services.GetService<IHttpClientFactory>();
         if(factory is null || string.IsNullOrWhiteSpace(key) || key.Length>128 || string.IsNullOrEmpty(secret) || Encoding.UTF8.GetByteCount(secret)<32 ||
             !Uri.TryCreate(config["Learning:Interactive:AdminUrl"],UriKind.Absolute,out var endpoint) || endpoint.Scheme!="https" ||
             endpoint.AbsolutePath!="/" || endpoint.UserInfo.Length!=0 || endpoint.Query.Length!=0 || endpoint.Fragment.Length!=0)return null;
@@ -39,7 +39,7 @@ internal static class ClassroomCaptureEndpoints
         return body+"."+B64(HMACSHA256.HashData(Encoding.UTF8.GetBytes(p.Secret),Encoding.UTF8.GetBytes(body)));
     }
     internal static string OutputPath(Guid tenant,Guid course,Guid session,Guid id)=>$"classroom/{tenant:N}/{course:N}/{session:N}/{id:N}.mp4";
-    private static async Task<string?> Call(Provider p,string method,object payload,string room,string? expectedId,CancellationToken ct)
+    internal static async Task<string?> Call(Provider p,string method,object payload,string room,string? expectedId,CancellationToken ct)
     {
         using var request=new HttpRequestMessage(HttpMethod.Post,new Uri(p.Endpoint,"/twirp/livekit.Egress/"+method));
         request.Headers.Authorization=new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer",Token(p));
@@ -73,7 +73,7 @@ internal static class ClassroomCaptureEndpoints
         var actor=AudienceEntitlement.Actor(user);
         if(actor<=0 || await LearningEndpoints.Allowed(db,access,user,tenant,course,true,ct) is not {Status:"Published"})return Results.NotFound();
         if(!input.NoticeAndRightsConfirmed)return Results.BadRequest();
-        var p=Settings(http,config);if(p is null)return Results.StatusCode(503);
+        var p=Settings(http.RequestServices,config);if(p is null)return Results.StatusCode(503);
         var now=DateTimeOffset.UtcNow;
         var row=new ClassroomCapture{TenantId=tenant,CourseId=course,SessionId=session,RequestedBy=actor,RequestedUtc=now,UpdatedUtc=now};
         await using(var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct))
@@ -95,7 +95,7 @@ internal static class ClassroomCaptureEndpoints
     {
         http.Response.Headers.CacheControl="private, no-store";
         if(await LearningEndpoints.Allowed(db,access,user,tenant,course,true,ct) is null)return Results.NotFound();
-        var p=Settings(http,config);if(p is null)return Results.StatusCode(503);
+        var p=Settings(http.RequestServices,config);if(p is null)return Results.StatusCode(503);
         var query=Rows(db,tenant,course,session);
         var row=await query.AsNoTracking().SingleOrDefaultAsync(ct);
         if(row?.ProviderId is null)return Results.NotFound();
@@ -111,6 +111,6 @@ internal static class ClassroomCaptureEndpoints
         http.Response.Headers.CacheControl="private, no-store";
         if(await LearningEndpoints.Allowed(db,access,user,tenant,course,true,ct) is null)return Results.NotFound();
         var row=await Rows(db,tenant,course,session).AsNoTracking().SingleOrDefaultAsync(ct);
-        return row is null?Results.NotFound():Results.Ok(new{row.Id,row.State,row.RequestedUtc,row.UpdatedUtc,row.TerminalEvidenceUtc,row.TerminalStatus,row.ReportedBytes,row.ImportRecordingId,row.ImportReservedUtc,providerCompletionReported=row.TerminalStatus==3,captureVerified=false,importReady=false});
+        return row is null?Results.NotFound():Results.Ok(new{row.Id,row.State,row.RequestedUtc,row.UpdatedUtc,row.TerminalEvidenceUtc,row.TerminalStatus,row.ReportedBytes,row.ImportRecordingId,row.ImportReservedUtc,row.AutomaticStopAttempts,row.NextStopCheckUtc,automaticStopExhausted=row.AutomaticStopAttempts>=12,providerCompletionReported=row.TerminalStatus==3,captureVerified=false,importReady=false});
     }
 }

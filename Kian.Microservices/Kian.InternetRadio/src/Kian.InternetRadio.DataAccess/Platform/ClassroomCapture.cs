@@ -15,5 +15,7 @@ public sealed class ClassroomCapture
     public long? ReportedBytes {get;set;}
     public Guid? ImportRecordingId {get;set;}
     public DateTimeOffset? ImportReservedUtc {get;set;}
+    public int AutomaticStopAttempts {get;set;}
+    public DateTimeOffset? NextStopCheckUtc {get;set;}
     public DateTimeOffset UpdatedUtc {get;set;}
 }
