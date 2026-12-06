@@ -34,6 +34,7 @@ internal static class LiveAudienceEndpoints
         try
         {
             await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+            if(!await LiveAudienceQuota.LockAsync(db,tenant,ct))return Results.Conflict("Live audience admission busy.");
             var row=await Channel(db,access,user,tenant,channel,false,ct);
             var now=DateTimeOffset.UtcNow;
             if(row is not {Enabled:true})return Results.NotFound();
@@ -61,6 +62,7 @@ internal static class LiveAudienceEndpoints
         try
         {
             await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+            if(!await LiveAudienceQuota.LockAsync(db,tenant,ct))return Results.Conflict("Live audience admission busy.");
             var parent=await Channel(db,access,user,tenant,channel,false,ct);
             var now=DateTimeOffset.UtcNow;
             if(parent is not {Enabled:true})return Results.NotFound();

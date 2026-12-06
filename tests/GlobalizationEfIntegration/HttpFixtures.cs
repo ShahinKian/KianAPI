@@ -885,6 +885,41 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     Check(audienceResponse.StatusCode==HttpStatusCode.Forbidden,"expired subscription blocks authorization");
                 using(var audienceResponse=await Send(HttpMethod.Put,audiencePath+$"/sessions/{audienceId:D}/heartbeat",2))
                     Check(audienceResponse.StatusCode==HttpStatusCode.Forbidden,"expired subscription blocks renewal");
+                // Reactivate the existing paid subscription; a one-seat plan must cover all live users.
+                await using(var commercialScope=app.Services.CreateAsyncScope())
+                {
+                    var commercial=commercialScope.ServiceProvider.GetRequiredService<CommercialDbContext>();
+                    await commercial.Database.ExecuteSqlInterpolatedAsync($"UPDATE dbo.TenantSubscription SET EndsUtc={DateTimeOffset.UtcNow.AddDays(1)} WHERE TenantId={tenant} AND Id={subscription}",ct);
+                    await commercial.Database.ExecuteSqlInterpolatedAsync($"UPDATE dbo.ServicePlan SET ConcurrentSessions=2 WHERE Id={plan}",ct);
+                }
+                await db.LivePublisherLeases.Where(x=>x.Id==pilotLease.Value).ExecuteUpdateAsync(x=>x.SetProperty(y=>y.LastReadyUtc,(DateTimeOffset?)DateTimeOffset.UtcNow),ct);
+                // One seat remains. Two concurrent requests must never both acquire it.
+                var contenders=await Task.WhenAll(Send(HttpMethod.Post,audiencePath+"/sessions",1),Send(HttpMethod.Post,audiencePath+"/sessions",2));
+                Guid extraAudience=Guid.Empty;
+                var extraActor=0;
+                try
+                {
+                    Check(contenders.Count(x=>x.StatusCode==HttpStatusCode.OK)==1 &&
+                        contenders.Count(x=>x.StatusCode==HttpStatusCode.Conflict)==1,"concurrent live tenant quota");
+                    for(var index=0;index<contenders.Length;index++)
+                    {
+                        if(contenders[index].StatusCode!=HttpStatusCode.OK)continue;
+                        using var extraJson=JsonDocument.Parse(await contenders[index].Content.ReadAsStringAsync(ct));
+                        extraAudience=extraJson.RootElement.GetProperty("id").GetGuid();extraActor=index+1;
+                    }
+                }
+                finally{foreach(var contender in contenders)contender.Dispose();}
+                await using(var commercialScope=app.Services.CreateAsyncScope())
+                {
+                    var commercial=commercialScope.ServiceProvider.GetRequiredService<CommercialDbContext>();
+                    await commercial.Database.ExecuteSqlInterpolatedAsync($"UPDATE dbo.ServicePlan SET ConcurrentSessions=1 WHERE Id={plan}",ct);
+                }
+                using(var audienceResponse=await Send(HttpMethod.Put,audiencePath+$"/sessions/{audienceId:D}/heartbeat",2))
+                    Check(audienceResponse.StatusCode==HttpStatusCode.Conflict,"live quota downgrade blocks renewal");
+                using(var audienceResponse=await Send(HttpMethod.Delete,audiencePath+$"/sessions/{extraAudience:D}",extraActor))
+                    Check(audienceResponse.StatusCode==HttpStatusCode.NoContent,"live capacity released");
+                using(var audienceResponse=await Send(HttpMethod.Put,audiencePath+$"/sessions/{audienceId:D}/heartbeat",2))
+                    Check(audienceResponse.StatusCode==HttpStatusCode.OK,"remaining live reservation renews");
                 app.Configuration["LiveStreaming:AudienceQuota:Enforce"]="false";
                 using(var audienceResponse=await Send(HttpMethod.Get,audiencePath+"/summary",1))
                 {
