@@ -4,6 +4,7 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 
 public sealed class CommercialDbContext(DbContextOptions<CommercialDbContext> options) : DbContext(options)
 {
+    public DbSet<TenantMarket> Markets => Set<TenantMarket>();
     public DbSet<PromotionCoupon> Coupons => Set<PromotionCoupon>();
     public DbSet<CouponRedemption> CouponRedemptions => Set<CouponRedemption>();
     public DbSet<ChargeRule> ChargeRules => Set<ChargeRule>();
@@ -18,6 +19,14 @@ public sealed class CommercialDbContext(DbContextOptions<CommercialDbContext> op
 
     protected override void OnModelCreating(ModelBuilder model)
     {
+        model.Entity<TenantMarket>(e=>
+        {
+            e.ToTable("TenantMarket"); e.HasKey(x=>new {x.TenantId,x.Country,x.Currency});
+            e.Property(x=>x.Country).HasMaxLength(2).IsUnicode(false);
+            e.Property(x=>x.Currency).HasMaxLength(3).IsUnicode(false);
+            e.Property(x=>x.Reference).HasMaxLength(150);
+            e.Property(x=>x.RowVersion).IsRowVersion();
+        });
         model.Entity<PromotionCoupon>(e=>
         {
             e.ToTable("PromotionCoupon"); e.HasKey(x=>x.Id); e.HasAlternateKey(x=>new {x.TenantId,x.Id});

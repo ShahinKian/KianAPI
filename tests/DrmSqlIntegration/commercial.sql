@@ -63,3 +63,15 @@ BEGIN CATCH
  IF ERROR_NUMBER() NOT IN (2601,2627) THROW;
 END CATCH;
 PRINT 'Coupon constraints passed';
+
+INSERT dbo.TenantMarket(TenantId,Country,Currency,Enabled,AllowBasePrice,Reference,ActorId,UpdatedUtc)
+VALUES(@tenant,'DE','EUR',1,1,N'fixture',1,@now);
+BEGIN TRY
+ INSERT dbo.TenantMarket(TenantId,Country,Currency,Enabled,AllowBasePrice,Reference,ActorId,UpdatedUtc)
+ VALUES(@tenant,'DE','EUR',1,0,N'duplicate',1,@now);
+ THROW 51006,'Duplicate market accepted',1;
+END TRY
+BEGIN CATCH
+ IF ERROR_NUMBER() NOT IN (2601,2627) THROW;
+END CATCH;
+PRINT 'Tenant market constraints passed';

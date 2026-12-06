@@ -16,6 +16,7 @@ public static class CommercialEndpoints
         FinancialReferenceEndpoints.Map(g);
         ChargeEndpoints.Map(g);
         CouponEndpoints.Map(g);
+        MarketEndpoints.Map(g);
         g.MapPost("/plans", CreatePlan).RequireAuthorization("PlatformAdmin");
         g.MapGet("/plans", ListPlans);
         g.MapPost("/subscriptions", Subscribe).RequireAuthorization("PlatformAdmin");
@@ -41,7 +42,7 @@ public static class CommercialEndpoints
     private static async Task<IResult> ListPlans(Guid tenant, CommercialDbContext db, TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
     {
         if (!await Allowed(access, user, tenant, ct)) return Results.NotFound();
-        return Results.Ok(await db.Plans.AsNoTracking().Where(x => x.Active).OrderBy(x => x.MonthlyPrice).Take(100).ToListAsync(ct));
+        return Results.Ok(await db.Plans.AsNoTracking().Where(x => x.Active && (!db.Markets.Any(m=>m.TenantId==tenant) || db.Markets.Any(m=>m.TenantId==tenant && m.Enabled && m.AllowBasePrice && m.Currency==x.Currency))).OrderBy(x => x.MonthlyPrice).Take(100).ToListAsync(ct));
     }
 
     public sealed record SubscriptionRequest(Guid PlanId, DateTimeOffset StartsUtc, int Months, Guid? PriceId=null, decimal? ExpectedAmount=null, string? ExpectedCurrency=null, Guid? ChargeRuleId=null, decimal? ExpectedFinalAmount=null,string? CouponCode=null);
@@ -70,6 +71,7 @@ public static class CommercialEndpoints
             if(input.ExpectedAmount is null || input.ExpectedCurrency!=currency || input.ExpectedAmount!=monthly*input.Months)
                 return Results.Conflict("Price changed.");
         }
+        if(!await MarketEndpoints.EligibleAsync(db,tenant,country,currency,ct)) return Results.Conflict("Market not enabled.");
         var amount=monthly*input.Months;
         if(!MoneyPolicy.Valid(currency,amount)) return Results.BadRequest();
         var subtotal=amount;

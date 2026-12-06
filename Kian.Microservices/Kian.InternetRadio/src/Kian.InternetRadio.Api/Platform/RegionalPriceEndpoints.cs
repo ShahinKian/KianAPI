@@ -23,7 +23,7 @@ public static class RegionalPriceEndpoints
         try{return new RegionInfo(name).TwoLetterISORegionName;}
         catch(ArgumentException){return null;}
     }
-    private static bool ValidCountry(string? value)=>value is {Length:2} && Countries.Contains(value);
+    internal static bool ValidCountry(string? value)=>value is {Length:2} && Countries.Contains(value);
     public sealed record Request(string Country,string Currency,decimal MonthlyPrice,DateTimeOffset StartsUtc,DateTimeOffset? EndsUtc);
     private static async Task<IResult> Create(Guid tenant,Guid plan,Request input,CommercialDbContext db,TenantAccess access,
         ClaimsPrincipal user,CancellationToken ct)
@@ -53,6 +53,7 @@ public static class RegionalPriceEndpoints
         if(!await db.Plans.AnyAsync(x=>x.Id==plan && x.Active,ct)) return Results.NotFound();
         var now=DateTimeOffset.UtcNow;
         var query=db.RegionalPrices.AsNoTracking().Where(x=>x.PlanId==plan && x.StartsUtc<=now && (x.EndsUtc==null || x.EndsUtc>now));
+        query=query.Where(x=>db.Markets.Any(m=>m.TenantId==tenant && m.Enabled && m.Country==x.Country && m.Currency==x.Currency));
         if(country is not null)query=query.Where(x=>x.Country==country);
         if(currency is not null)query=query.Where(x=>x.Currency==currency);
         var rows=await query.OrderBy(x=>x.Country).ThenBy(x=>x.Currency).ThenBy(x=>x.Id)
