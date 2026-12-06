@@ -13,5 +13,7 @@ public sealed class ClassroomCapture
     public DateTimeOffset? TerminalEvidenceUtc {get;set;}
     public int? TerminalStatus {get;set;}
     public long? ReportedBytes {get;set;}
+    public Guid? ImportRecordingId {get;set;}
+    public DateTimeOffset? ImportReservedUtc {get;set;}
     public DateTimeOffset UpdatedUtc {get;set;}
 }

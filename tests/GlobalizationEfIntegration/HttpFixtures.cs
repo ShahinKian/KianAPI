@@ -1155,6 +1155,23 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
                     Check(json.RootElement.GetProperty("providerCompletionReported").GetBoolean() && !json.RootElement.GetProperty("importReady").GetBoolean(),"provider completion is not import readiness");
                 }
+                using(var response=await Send(HttpMethod.Post,interactive+"/capture/import/"+Guid.NewGuid().ToString("D"),1))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"capture import disabled by default");
+                Check(ClassroomCaptureImport.SourcePath("relative",tenant,courseId,classroomId,captureFixtureId)==null,"relative capture root rejected");
+                var importTemp=Path.Combine(Path.GetTempPath(),"kian-capture-"+Guid.NewGuid().ToString("N"));
+                try
+                {
+                    var importPath=ClassroomCaptureImport.SourcePath(importTemp,tenant,courseId,classroomId,captureFixtureId)!;
+                    Directory.CreateDirectory(Path.GetDirectoryName(importPath)!);
+                    byte[] sampleMp4=[0,0,0,12,102,116,121,112,0,0,0,0];
+                    await File.WriteAllBytesAsync(importPath,sampleMp4,ct);
+                    Check(await ClassroomCaptureImport.ReadSource(importPath,12,ct) is {Length:12},"canonical capture source read");
+                    Check(await ClassroomCaptureImport.ReadSource(importPath,13,ct)==null,"capture source size mismatch");
+                    Check(await ClassroomCaptureImport.ReadSource(importPath,ClassroomCaptureImport.Limit+1L,ct)==null,"capture source bounded");
+                    sampleMp4[4]=0;await File.WriteAllBytesAsync(importPath,sampleMp4,ct);
+                    Check(await ClassroomCaptureImport.ReadSource(importPath,12,ct)==null,"capture source signature rejected");
+                }
+                finally{if(Directory.Exists(importTemp))Directory.Delete(importTemp,true);}
                 app.Configuration["Learning:Interactive:CaptureEvidenceEnabled"]="false";
                 app.Configuration["Learning:Interactive:WebhookEnabled"]="false";
                 using(var response=await Send(HttpMethod.Put,interactive+"/hand",2,new{raised=true}))

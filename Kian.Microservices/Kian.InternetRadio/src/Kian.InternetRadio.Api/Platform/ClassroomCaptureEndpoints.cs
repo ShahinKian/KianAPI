@@ -16,6 +16,7 @@ internal static class ClassroomCaptureEndpoints
         room.MapPost("/capture/start",Start);
         room.MapPost("/capture/stop",Stop);
         room.MapGet("/capture",Read);
+        ClassroomCaptureImport.Map(room);
     }
     private static IQueryable<ClassroomCapture> Rows(LearningDbContext db,Guid tenant,Guid course,Guid session)=>
         db.ClassroomCaptures.Where(x=>x.TenantId==tenant && x.CourseId==course && x.SessionId==session);
@@ -110,6 +111,6 @@ internal static class ClassroomCaptureEndpoints
         http.Response.Headers.CacheControl="private, no-store";
         if(await LearningEndpoints.Allowed(db,access,user,tenant,course,true,ct) is null)return Results.NotFound();
         var row=await Rows(db,tenant,course,session).AsNoTracking().SingleOrDefaultAsync(ct);
-        return row is null?Results.NotFound():Results.Ok(new{row.Id,row.State,row.RequestedUtc,row.UpdatedUtc,row.TerminalEvidenceUtc,row.TerminalStatus,row.ReportedBytes,providerCompletionReported=row.TerminalStatus==3,captureVerified=false,importReady=false});
+        return row is null?Results.NotFound():Results.Ok(new{row.Id,row.State,row.RequestedUtc,row.UpdatedUtc,row.TerminalEvidenceUtc,row.TerminalStatus,row.ReportedBytes,row.ImportRecordingId,row.ImportReservedUtc,providerCompletionReported=row.TerminalStatus==3,captureVerified=false,importReady=false});
     }
 }

@@ -62,6 +62,8 @@ internal static class ClassroomRecordingEndpoints
         if(row.Status!="Requested" || !LearningEndpoints.Version(row.RowVersion,input.RowVersion))return Results.Conflict();
         if(!await PrivateDraft(library,tenant,row.ContentId,ct) ||
             !await media.Assets.AnyAsync(x=>x.TenantId==tenant && x.ContentId==row.ContentId && x.Id==input.AssetId && x.Status=="Ready" && x.ContentType=="video/mp4",ct))return Results.NotFound();
+        var reserved=await db.ClassroomCaptures.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.CourseId==course && x.SessionId==session && x.ImportRecordingId==recording,ct);
+        if(reserved is not null && reserved.Id!=input.AssetId)return Results.Conflict("Review must match reserved capture asset.");
         row.AssetId=input.AssetId;row.Status="Reviewed";row.ReviewedBy=actor;row.ReviewedUtc=now;
         try{await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);}catch(DbUpdateException){return Results.Conflict();}
         return Results.Ok(new{row.Id,row.Status,row.RowVersion,publicationAvailable=false});
