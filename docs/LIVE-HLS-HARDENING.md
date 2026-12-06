@@ -5,3 +5,6 @@ Origin compatibility: the adapter now accepts only one exact relative same-path 
 
 ## LL-HLS parser foundation
 Adds an explicit parser-only low-latency mode for relative PART and PRELOAD-HINT resources and PART-INF/SERVER-CONTROL metadata. Standard delivery still invokes strict default mode; no production LL-HLS enablement. Blocking reload, delta updates, byte ranges, external URIs and unknown tags fail closed. Fixture coverage includes positive relative parts and negative cases. Next: bounded query forwarding, timeouts, origin negotiation and actual LL-HLS media integration. No migration.
+
+## Bounded LL-HLS transport pilot
+Adds independent opt-in `LiveStreaming:Hls:LowLatencyEnabled` and `BlockingReloadEnabled` (both default false). Only canonical nonnegative `_HLS_msn` and optional `_HLS_part` are forwarded on playlist requests, never on segments. Delta updates remain unsupported. Blocking requests have a shared 10-second origin timeout including cookie negotiation; existing four-slot process budget and final authorization remain. Cookie redirect must preserve the exact canonical query and append cookieCheck=1; other redirects fail closed. Parser/query fixture tests added, not real LL-HLS origin verification. Do not enable in production until real MediaMTX compatibility, TLS and load tests pass. No migration.

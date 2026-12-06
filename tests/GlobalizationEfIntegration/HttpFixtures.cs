@@ -855,6 +855,14 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 var lowLatencyManifest="#EXTM3U\n#EXT-X-PART-INF:PART-TARGET=0.2\n#EXT-X-PART:DURATION=0.2,URI=\"part1.mp4\"\n#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"part2.mp4\"\n";
                 Check(LiveHlsEndpoints.Rewrite(lowLatencyManifest) is null,"LL-HLS disabled by default");
                 Check(LiveHlsEndpoints.Rewrite(lowLatencyManifest,true) is not null,"relative LL-HLS parts accepted by pilot parser");
+                Check(LiveHlsEndpoints.Rewrite("#EXTM3U\n#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES\n",true,true) is not null,"blocking reload advertisement accepted only when enabled");
+                var reload=Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery("?_HLS_msn=12&_HLS_part=2");
+                var reloadQuery=new Microsoft.AspNetCore.Http.QueryCollection(reload);
+                Check(LiveHlsEndpoints.ReloadQuery(reloadQuery,true,true)=="_HLS_msn=12&_HLS_part=2","canonical blocking reload");
+                Check(LiveHlsEndpoints.ReloadQuery(reloadQuery,false,true) is null,"blocking reload disabled");
+                Check(LiveHlsEndpoints.ReloadQuery(reloadQuery,true,false) is null,"segment query rejected");
+                foreach(var invalid in new[]{"?_HLS_msn=1&_HLS_msn=2","?_HLS_part=2","?_HLS_msn=-1","?_HLS_msn=1&_HLS_skip=YES","?_HLS_msn=01","?_HLS_msn=9223372036854775808"})
+                    Check(LiveHlsEndpoints.ReloadQuery(new Microsoft.AspNetCore.Http.QueryCollection(Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(invalid)),true,true) is null,"invalid blocking reload rejected");
                 Check(LiveHlsEndpoints.Rewrite(lowLatencyManifest.Replace("part1.mp4","https://evil.invalid/part.mp4"),true) is null,"external LL-HLS part rejected");
                 Check(LiveHlsEndpoints.Rewrite("#EXTM3U\n#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES\n",true) is null,"unsupported blocking reload rejected");
                 Check(LiveHlsEndpoints.Rewrite("#EXTM3U\n#EXT-X-PART:DURATION=0.2,URI=\"part.mp4\",BYTERANGE=\"10@0\"\n",true) is null,"LL-HLS byte range rejected");
