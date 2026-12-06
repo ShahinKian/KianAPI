@@ -17,6 +17,7 @@ internal static class LiveAudienceEndpoints
         g.MapPut("/sessions/{session:guid}/heartbeat",Renew);
         g.MapDelete("/sessions/{session:guid}",End);
         g.MapGet("/summary",Summary);
+        g.MapGet("/sessions/{session:guid}/authorization",Authorization);
     }
     private static IQueryable<LiveAudienceSession> Active(StreamingDbContext db,Guid tenant,DateTimeOffset now)=>
         db.LiveAudienceSessions.Where(x=>x.TenantId==tenant && x.EndedUtc==null && x.ExpiresUtc>now);
@@ -35,12 +36,17 @@ internal static class LiveAudienceEndpoints
             await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
             var row=await Channel(db,access,user,tenant,channel,false,ct);
             var now=DateTimeOffset.UtcNow;
-            if(row is not {Enabled:true} || !await LiveRuntimeEndpoints.ReadyLeases(db,tenant,now).AnyAsync(x=>x.ChannelId==channel,ct))return Results.NotFound();
+            if(row is not {Enabled:true})return Results.NotFound();
+            var publisher=await LiveRuntimeEndpoints.ReadyLeases(db,tenant,now).Where(x=>x.ChannelId==channel)
+                .Select(x=>new {x.Id,x.ExpiresUtc}).SingleOrDefaultAsync(ct);
+            if(publisher is null)return Results.NotFound();
+            if(await LiveAudienceQuota.CheckAsync(db,http,tenant,now,true,ct) is IResult denied)return denied;
             var active=Active(db,tenant,now);
             if(await active.CountAsync(x=>x.UserId==actor,ct)>=3 ||
                 await active.CountAsync(x=>x.ChannelId==channel,ct)>=(row.MaxConcurrentViewers??1000))
                 return Results.Conflict("Audience capacity reached.");
-            var session=new LiveAudienceSession{TenantId=tenant,ChannelId=channel,UserId=actor,StartedUtc=now,ExpiresUtc=now.AddSeconds(30)};
+            var session=new LiveAudienceSession{TenantId=tenant,ChannelId=channel,UserId=actor,PublisherLeaseId=publisher.Id,StartedUtc=now,ExpiresUtc=now.AddSeconds(30)};
+            if(session.ExpiresUtc>publisher.ExpiresUtc)session.ExpiresUtc=publisher.ExpiresUtc;
             db.LiveAudienceSessions.Add(session);await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);
             return Results.Ok(new {session.Id,session.ExpiresUtc,renewWithinSeconds=10,deliveryAvailable=false});
         }
@@ -57,11 +63,16 @@ internal static class LiveAudienceEndpoints
             await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
             var parent=await Channel(db,access,user,tenant,channel,false,ct);
             var now=DateTimeOffset.UtcNow;
-            if(parent is not {Enabled:true} || !await LiveRuntimeEndpoints.ReadyLeases(db,tenant,now).AnyAsync(x=>x.ChannelId==channel,ct))return Results.NotFound();
+            if(parent is not {Enabled:true})return Results.NotFound();
             var row=await Active(db,tenant,now).SingleOrDefaultAsync(x=>x.ChannelId==channel && x.Id==session && x.UserId==actor,ct);
-            if(row is null)return Results.NotFound();
+            if(row is null || row.PublisherLeaseId is null)return Results.NotFound();
+            var publisher=await LiveRuntimeEndpoints.ReadyLeases(db,tenant,now).Where(x=>x.ChannelId==channel && x.Id==row.PublisherLeaseId)
+                .Select(x=>new {x.Id,x.ExpiresUtc}).SingleOrDefaultAsync(ct);
+            if(publisher is null)return Results.NotFound();
+            if(await LiveAudienceQuota.CheckAsync(db,http,tenant,now,false,ct) is IResult denied)return denied;
             if(await Active(db,tenant,now).CountAsync(x=>x.ChannelId==channel,ct)>(parent.MaxConcurrentViewers??1000))return Results.Conflict();
             row.ExpiresUtc=now.AddSeconds(30);
+            if(row.ExpiresUtc>publisher.ExpiresUtc)row.ExpiresUtc=publisher.ExpiresUtc;
             await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);return Results.Ok(new {row.Id,row.ExpiresUtc,deliveryAvailable=false});
         }
         catch(DbUpdateConcurrencyException){return Results.Conflict();}
@@ -75,6 +86,22 @@ internal static class LiveAudienceEndpoints
         var changed=await db.LiveAudienceSessions.Where(x=>x.TenantId==tenant && x.ChannelId==channel && x.Id==session && x.UserId==actor && x.EndedUtc==null)
             .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.EndedUtc,(DateTimeOffset?)DateTimeOffset.UtcNow),ct);
         return changed==1?Results.NoContent():Results.NotFound();
+    }
+    private static async Task<IResult> Authorization(Guid tenant,Guid channel,Guid session,StreamingDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl="private, no-store";
+        var actor=AudienceEntitlement.Actor(user);
+        if(actor<=0)return Results.NotFound();
+        var parent=await Channel(db,access,user,tenant,channel,false,ct);
+        if(parent is not {Enabled:true})return Results.NotFound();
+        var now=DateTimeOffset.UtcNow;
+        var row=await Active(db,tenant,now).AsNoTracking().SingleOrDefaultAsync(x=>x.ChannelId==channel && x.Id==session && x.UserId==actor,ct);
+        if(row is null || row.PublisherLeaseId is null || !await LiveRuntimeEndpoints.ReadyLeases(db,tenant,now)
+            .AnyAsync(x=>x.ChannelId==channel && x.Id==row.PublisherLeaseId,ct))return Results.NotFound();
+        if(await LiveAudienceQuota.CheckAsync(db,http,tenant,now,false,ct) is IResult denied)return denied;
+        if(await Active(db,tenant,now).CountAsync(x=>x.ChannelId==channel,ct)>(parent.MaxConcurrentViewers??1000))return Results.Conflict();
+        // Internal readiness for a future delivery adapter. No bearer URL or media permission is minted.
+        return Results.Ok(new {reservationAuthorized=true,row.ExpiresUtc,deliveryAvailable=false});
     }
     private static async Task<IResult> Summary(Guid tenant,Guid channel,StreamingDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct)
     {

@@ -49,6 +49,7 @@ public sealed class StreamingDbContext(DbContextOptions<StreamingDbContext> opti
         modelBuilder.Entity<LiveAudienceSession>(e=>
         {
             e.ToTable("LiveAudienceSession");e.HasKey(x=>x.Id);
+            e.HasOne<LivePublisherLease>().WithMany().HasForeignKey(x=>new {x.TenantId,x.ChannelId,x.PublisherLeaseId}).HasPrincipalKey(x=>new {x.TenantId,x.ChannelId,x.Id}).OnDelete(DeleteBehavior.Restrict);
             e.Property(x=>x.RowVersion).IsRowVersion();
             e.HasOne<LiveChannel>().WithMany().HasForeignKey(x=>new {x.TenantId,x.ChannelId}).HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
             e.HasIndex(x=>new {x.TenantId,x.ChannelId,x.ExpiresUtc}).HasFilter("[EndedUtc] IS NULL");
@@ -57,6 +58,7 @@ public sealed class StreamingDbContext(DbContextOptions<StreamingDbContext> opti
         modelBuilder.Entity<LivePublisherLease>(e=>
         {
             e.ToTable("LivePublisherLease");e.HasKey(x=>x.Id);
+            e.HasAlternateKey(x=>new {x.TenantId,x.ChannelId,x.Id});
             e.Property(x=>x.RowVersion).IsRowVersion();
             e.HasOne<LiveChannel>().WithMany().HasForeignKey(x=>new {x.TenantId,x.ChannelId}).HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<LiveSource>().WithMany().HasForeignKey(x=>new {x.ChannelId,x.SourceId}).HasPrincipalKey(x=>new {x.ChannelId,x.Id}).OnDelete(DeleteBehavior.Restrict);

@@ -834,6 +834,23 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     Check(audienceResponse.StatusCode==HttpStatusCode.NotFound,"other user heartbeat denied");
                 using(var audienceResponse=await Send(HttpMethod.Put,audiencePath+$"/sessions/{audienceId:D}/heartbeat",2))
                     Check(audienceResponse.StatusCode==HttpStatusCode.OK,"own audience heartbeat");
+                var authorizationPath=audiencePath+$"/sessions/{audienceId:D}/authorization";
+                using(var audienceResponse=await Send(HttpMethod.Get,authorizationPath,2))
+                {
+                    Check(audienceResponse.StatusCode==HttpStatusCode.OK,"own reservation authorization");
+                    using var authJson=JsonDocument.Parse(await audienceResponse.Content.ReadAsStringAsync(ct));
+                    Check(authJson.RootElement.GetProperty("reservationAuthorized").GetBoolean() && !authJson.RootElement.GetProperty("deliveryAvailable").GetBoolean(),"no actual delivery grant");
+                }
+                using(var audienceResponse=await Send(HttpMethod.Get,authorizationPath,1))
+                    Check(audienceResponse.StatusCode==HttpStatusCode.NotFound,"foreign reservation authorization denied");
+                app.Configuration["LiveStreaming:AudienceQuota:Enforce"]="true";
+                using(var audienceResponse=await Send(HttpMethod.Post,audiencePath+"/sessions",2))
+                    Check(audienceResponse.StatusCode==HttpStatusCode.Forbidden,"expired subscription blocks admission");
+                using(var audienceResponse=await Send(HttpMethod.Get,authorizationPath,2))
+                    Check(audienceResponse.StatusCode==HttpStatusCode.Forbidden,"expired subscription blocks authorization");
+                using(var audienceResponse=await Send(HttpMethod.Put,audiencePath+$"/sessions/{audienceId:D}/heartbeat",2))
+                    Check(audienceResponse.StatusCode==HttpStatusCode.Forbidden,"expired subscription blocks renewal");
+                app.Configuration["LiveStreaming:AudienceQuota:Enforce"]="false";
                 using(var audienceResponse=await Send(HttpMethod.Get,audiencePath+"/summary",1))
                 {
                     Check(audienceResponse.StatusCode==HttpStatusCode.OK,"owner audience summary");
