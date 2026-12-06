@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Kian.InternetRadio.Api.Platform;
 
 // MediaMTX external HTTP auth: publish only, short nonrenewing lease with enforced expiry.
-// Dedicated engine secret is passed in the callback URL by the operator, never by the encoder.
+// Dedicated private callback proxy injects the engine secret header, never the encoder.
 internal static class MediaMtxAuthEndpoints
 {
     internal static void Map(WebApplication app)
@@ -30,7 +30,7 @@ internal static class MediaMtxAuthEndpoints
     private static bool AuthenticateCallback(HttpContext http,IConfiguration config)
     {
         var secret=config["LiveStreaming:MediaMtx:CallbackSecret"];
-        var supplied=http.Request.Query["engineSecret"];
+        var supplied=http.Request.Headers["X-Kian-Engine-Secret"];
         if(secret is null || secret.Length!=64 || supplied.Count!=1 || supplied[0]?.Length!=64)return false;
         if(!secret.All(char.IsAsciiHexDigit))return false;
         return CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(secret),Encoding.UTF8.GetBytes(supplied[0]!));
@@ -42,13 +42,13 @@ internal static class MediaMtxAuthEndpoints
         var engine=config.GetValue<long>("LiveStreaming:MediaMtx:ActorId");
         if(engine<=0 || input.Action!="publish" || input.Protocol is not ("rtmp" or "srt") ||
             !ParsePath(input.Path,out var tenant,out var channel,out var source) || input.User!="publisher" ||
-            input.Password is not {Length:64})return Results.StatusCode(403);
+            input.Password is not {Length:64} || !Guid.TryParse(input.Id,out var connectionId) || connectionId==Guid.Empty)return Results.StatusCode(403);
         var protocol=input.Protocol=="rtmp"?"RTMP":"SRT";
         if(!await db.LiveSourceRows.AnyAsync(x=>x.Id==source && x.ChannelId==channel && x.Protocol==protocol && x.Enabled,ct))
             return Results.StatusCode(403);
         try
         {
-            var lease=await new LiveStreamingEngine(db).AdmitAsync(tenant,channel,source,engine,input.Password,ct);
+            var lease=await new LiveStreamingEngine(db).AdmitAsync(tenant,channel,source,engine,input.Password,ct,connectionId);
             if(lease is null)return Results.StatusCode(403);
             var expires=await db.LivePublisherLeases.AsNoTracking().Where(x=>x.Id==lease.Value && x.TenantId==tenant && x.ChannelId==channel)
                 .Select(x=>x.ExpiresUtc).SingleAsync(ct);

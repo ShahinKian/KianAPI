@@ -13,7 +13,8 @@ internal interface ILiveStreamingEngine
 }
 internal sealed class LiveStreamingEngine(StreamingDbContext db):ILiveStreamingEngine
 {
-    public async Task<Guid?> AdmitAsync(Guid tenant,Guid channel,Guid source,long engine,string key,CancellationToken ct)
+    public Task<Guid?> AdmitAsync(Guid tenant,Guid channel,Guid source,long engine,string key,CancellationToken ct)=>AdmitAsync(tenant,channel,source,engine,key,ct,null);
+    internal async Task<Guid?> AdmitAsync(Guid tenant,Guid channel,Guid source,long engine,string key,CancellationToken ct,Guid? connectionId)
     {
         if(engine<=0 || key is null || key.Length!=64)return null;
         byte[] raw;
@@ -31,7 +32,7 @@ internal sealed class LiveStreamingEngine(StreamingDbContext db):ILiveStreamingE
                 .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.EndedUtc,(DateTimeOffset?)now),ct);
             if(await open.AnyAsync(ct))return null;
             var row=new LivePublisherLease{TenantId=tenant,ChannelId=channel,SourceId=source,CredentialId=credential.Id,
-                EngineActorId=engine,StartedUtc=now,ExpiresUtc=now.AddSeconds(30)};
+                EngineActorId=engine,ConnectionId=connectionId,StartedUtc=now,ExpiresUtc=now.AddSeconds(30)};
             if(row.ExpiresUtc>credential.ExpiresUtc)row.ExpiresUtc=credential.ExpiresUtc;
             db.LivePublisherLeases.Add(row);await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);return row.Id;
         }
@@ -45,7 +46,7 @@ internal sealed class LiveStreamingEngine(StreamingDbContext db):ILiveStreamingE
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var now=DateTimeOffset.UtcNow;
         var row=await db.LivePublisherLeases.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.ChannelId==channel && x.Id==lease &&
-            x.EngineActorId==engine && x.EndedUtc==null && x.ExpiresUtc>now,ct);
+            x.EngineActorId==engine && x.ConnectionId==null && x.EndedUtc==null && x.ExpiresUtc>now,ct);
         if(row is null)return false;
         var credential=await db.LiveIngestCredentials.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==row.CredentialId && x.TenantId==tenant &&
             x.ChannelId==channel && x.SourceId==row.SourceId && x.RevokedUtc==null && x.ExpiresUtc>now,ct);

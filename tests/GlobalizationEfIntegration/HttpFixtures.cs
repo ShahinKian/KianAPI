@@ -792,6 +792,28 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
             Check(MediaMtxAuthEndpoints.ParsePath(mtxPath,out var parsedTenant,out var parsedChannel,out var parsedSource) &&
                 parsedTenant==tenant && parsedChannel==liveChannelId && parsedSource==sourceId,"canonical media path");
             Check(!MediaMtxAuthEndpoints.ParsePath(mtxPath+"/extra",out _,out _,out _),"unexpected path rejected");
+            string pilotKey;
+            using(var response=await Send(HttpMethod.Post,credentialPath,1,new {validDays=7}))
+            {
+                Check(response.StatusCode==HttpStatusCode.OK,"issue pilot key");
+                using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                pilotKey=json.RootElement.GetProperty("streamKey").GetString()!;
+            }
+            // Direct service verifies binding to the engine connection and prevents unsafe heartbeat extension.
+            await using(var scope=app.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<StreamingDbContext>();
+                var engine=new LiveStreamingEngine(db);
+                var connectionId=Guid.NewGuid();
+                var pilotLease=await engine.AdmitAsync(tenant,liveChannelId,sourceId,1,pilotKey,ct,connectionId);
+                Check(pilotLease.HasValue,"pilot connection admitted");
+                db.ChangeTracker.Clear();
+                Check(await db.LivePublisherLeases.AnyAsync(x=>x.Id==pilotLease.Value && x.ConnectionId==connectionId,ct),"connection identity persisted");
+                Check(!await engine.RenewAsync(tenant,liveChannelId,pilotLease.Value,1,ct),"fixed engine expiry cannot be extended via SQL heartbeat");
+                Check(await engine.EndAsync(tenant,liveChannelId,pilotLease.Value,1,ct),"pilot cleanup");
+            }
+            using(var response=await Send(HttpMethod.Delete,credentialPath,1))
+                Check(response.StatusCode==HttpStatusCode.NoContent,"pilot key revoked");
             app.Configuration["LiveStreaming:MediaMtx:Enabled"]="false";
             var channelUpdate=new {title="Live radio updated",description="",mediaKind="Audio",timeZoneId="UTC",posterKey="",enabled=false,
                 allowAds=false,dvrSeconds=0,recordingEnabled=false,catchupEnabled=false,maxConcurrentViewers=100,rowVersion=channelVersion};
