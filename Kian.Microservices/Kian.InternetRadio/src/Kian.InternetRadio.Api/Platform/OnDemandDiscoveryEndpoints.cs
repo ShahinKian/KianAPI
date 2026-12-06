@@ -37,7 +37,7 @@ public static class OnDemandDiscoveryEndpoints
             where s.TenantId==tenant && s.CenterId==center orderby s.Position select c).Take(limit).ToListAsync(ct);
         var cutoff=now.AddDays(-7);
         var popularity=db.PlaybackSessions.AsNoTracking().Where(x=>x.TenantId==tenant && x.CenterId==center &&
-            x.LastSeenUtc>=cutoff && x.LastSeenUtc<=now && x.PositionSeconds>=30)
+            x.LastSeenUtc>=cutoff && x.LastSeenUtc<=now && x.CreditedPlaybackSeconds>=30)
             .Select(x=>new {x.ContentId,x.UserId}).Distinct().GroupBy(x=>x.ContentId)
             .Select(g=>new {ContentId=g.Key,Listeners=g.Count()});
         var popular=await Cards(from c in available join p in popularity on c.Id equals p.ContentId

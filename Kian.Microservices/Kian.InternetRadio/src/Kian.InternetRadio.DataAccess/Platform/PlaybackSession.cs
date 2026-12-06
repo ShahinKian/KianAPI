@@ -11,6 +11,8 @@ public sealed class PlaybackSession
     public string MediaKind { get; set; } = "";
     public int DurationSeconds { get; set; }
     public int PositionSeconds { get; set; }
+    public long CreditedPlaybackSeconds { get; set; }
+    public DateTimeOffset? PositionUpdatedUtc { get; set; }
     public DateTimeOffset StartedUtc { get; set; }
     public DateTimeOffset LastSeenUtc { get; set; }
     public DateTimeOffset ExpiresUtc { get; set; }

@@ -530,6 +530,50 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 Check(r.StatusCode==HttpStatusCode.NotFound,"foreign package audit denied");
             using(var r=await Send(HttpMethod.Put,accessPath,1,new {mode="Free",rowVersion=policyVersion}))
                 Check(r.StatusCode==HttpStatusCode.OK,"restore free policy after package tests");
+            var seekSession=await Start();
+            using(var r=await Send(HttpMethod.Put,Session(seekSession)+"/seek",1,new {positionSeconds=45}))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"other user cannot seek");
+            using(var r=await Send(HttpMethod.Put,Session(seekSession)+"/seek",2,new {positionSeconds=61}))
+                Check(r.StatusCode==HttpStatusCode.BadRequest,"seek outside duration rejected");
+            using(var r=await Send(HttpMethod.Put,Session(seekSession)+"/seek",2,new {positionSeconds=45}))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK,"forward seek accepted");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                Check(json.RootElement.GetProperty("creditedPlaybackSeconds").GetInt64()==0,"seek grants no viewing credit");
+            }
+            await using(var scope=app.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
+                await db.PlaybackSessions.Where(x=>x.TenantId==tenant && x.Id==seekSession)
+                    .ExecuteUpdateAsync(x=>x.SetProperty(y=>y.LastSeenUtc,DateTimeOffset.UtcNow.AddSeconds(-5)),ct);
+            }
+            using(var r=await Send(HttpMethod.Put,Session(seekSession)+"/progress",2,new {positionSeconds=50}))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK,"progress after seek accepted");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                Check(json.RootElement.GetProperty("creditedPlaybackSeconds").GetInt64()==5,"only continuous progress credited");
+            }
+            using(var r=await Send(HttpMethod.Put,Session(seekSession)+"/seek",2,new {positionSeconds=10}))
+                Check(r.StatusCode==HttpStatusCode.OK,"backward seek accepted");
+            using(var r=await Send(HttpMethod.Put,Session(seekSession)+"/heartbeat",2))
+                Check(r.StatusCode==HttpStatusCode.OK,"heartbeat after seek");
+            using(var r=await Send(HttpMethod.Get,playback+$"/centers/{center:D}/me/resume/{content:D}?assetId={asset:D}",2))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK,"resume endpoint");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                Check(json.RootElement.GetProperty("resumeSeconds").GetInt32()==10 &&
+                    json.RootElement.GetProperty("creditedPlaybackSeconds").GetInt64()==5,"resume position independent of viewing credit");
+            }
+            using(var r=await Send(HttpMethod.Put,Session(seekSession)+"/seek",2,new {positionSeconds=0}))
+                Check(r.StatusCode==HttpStatusCode.OK,"reset resume to zero");
+            using(var r=await Send(HttpMethod.Get,playback+$"/centers/{center:D}/me/resume/{content:D}?assetId={asset:D}",2))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK,"zero resume endpoint");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                Check(json.RootElement.GetProperty("resumeSeconds").GetInt32()==0,"zero seek supersedes prior position");
+            }
+            using(var r=await Send(HttpMethod.Delete,Session(seekSession),2))
+                Check(r.StatusCode==HttpStatusCode.NoContent,"close seek session");
             // Newly restricted content invalidates an unpinned existing session.
             var regionalSession=await Start();
             await using(var scope=app.Services.CreateAsyncScope())
