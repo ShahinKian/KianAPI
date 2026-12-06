@@ -1022,6 +1022,24 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 var enrollment=new{startsUtc=DateTimeOffset.UtcNow.AddMinutes(-1),endsUtc=DateTimeOffset.UtcNow.AddDays(1),rowVersion=(byte[]?)null};
                 using(var response=await Send(HttpMethod.Put,coursePath+"/enrollments/3",1,enrollment))Check(response.StatusCode==HttpStatusCode.NotFound,"foreign enrollment denied");
                 using(var response=await Send(HttpMethod.Put,coursePath+"/enrollments/2",1,enrollment))Check(response.StatusCode==HttpStatusCode.OK,"owner enrolls member");
+                var sessionsPath=coursePath+"/sessions";
+                var sessionInput=new{title="Classroom",culture="en",mode="Hybrid",venue="Room 1",startsUtc=DateTimeOffset.UtcNow.AddHours(1),endsUtc=DateTimeOffset.UtcNow.AddHours(2),capacity=1};
+                using(var response=await Send(HttpMethod.Post,sessionsPath,2,sessionInput))Check(response.StatusCode==HttpStatusCode.NotFound,"student cannot schedule classroom");
+                Guid classroomId;
+                using(var response=await Send(HttpMethod.Post,sessionsPath,1,sessionInput))
+                {
+                    Check(response.StatusCode==HttpStatusCode.OK,"owner schedules classroom");
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));classroomId=json.RootElement.GetProperty("id").GetGuid();
+                }
+                using(var response=await Send(HttpMethod.Post,sessionsPath,1,sessionInput))Check(response.StatusCode==HttpStatusCode.Conflict,"overlapping classroom denied");
+                var classroomPath=sessionsPath+$"/{classroomId:D}";
+                using(var response=await Send(HttpMethod.Put,classroomPath+"/seat",3))Check(response.StatusCode==HttpStatusCode.NotFound,"foreign classroom reservation denied");
+                using(var response=await Send(HttpMethod.Put,classroomPath+"/seat",2))Check(response.StatusCode==HttpStatusCode.NoContent,"student reserves classroom");
+                using(var response=await Send(HttpMethod.Put,classroomPath+"/seat",2))Check(response.StatusCode==HttpStatusCode.NoContent,"classroom reservation retry");
+                using(var response=await Send(HttpMethod.Get,classroomPath+"/attendance",1))Check(response.StatusCode==HttpStatusCode.OK,"owner classroom roster");
+                using(var response=await Send(HttpMethod.Put,classroomPath+"/attendance/2",1,new{present=true,rowVersion=(byte[]?)null}))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"attendance before session denied");
+                using(var response=await Send(HttpMethod.Delete,classroomPath+"/seat",2))Check(response.StatusCode==HttpStatusCode.NoContent,"student releases classroom seat");
                 using(var response=await Send(HttpMethod.Put,progressPath,2,new{percent=70}))Check(response.StatusCode==HttpStatusCode.OK,"student progress saved");
                 using(var response=await Send(HttpMethod.Put,progressPath,2,new{percent=10}))
                 {

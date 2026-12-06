@@ -19,8 +19,28 @@ public sealed class LearningDbContext(DbContextOptions<LearningDbContext> option
     public DbSet<LearningOffer> Offers=>Set<LearningOffer>();
     public DbSet<LearningOrder> Orders=>Set<LearningOrder>();
     public DbSet<LearningCertificate> Certificates=>Set<LearningCertificate>();
+    public DbSet<ClassroomSession> ClassroomSessions=>Set<ClassroomSession>();
+    public DbSet<ClassroomSeat> ClassroomSeats=>Set<ClassroomSeat>();
+    public DbSet<ClassroomAttendance> ClassroomAttendance=>Set<ClassroomAttendance>();
     protected override void OnModelCreating(ModelBuilder b)
     {
+        b.Entity<ClassroomSession>(e=>{
+            e.ToTable("ClassroomSession");e.HasKey(x=>new{x.TenantId,x.CourseId,x.Id});
+            e.Property(x=>x.Title).HasMaxLength(300);e.Property(x=>x.Culture).HasMaxLength(32);
+            e.Property(x=>x.Mode).HasMaxLength(20);e.Property(x=>x.Venue).HasMaxLength(500);
+            e.Property(x=>x.Status).HasMaxLength(20);e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasOne<LearningCourse>().WithMany().HasForeignKey(x=>new{x.TenantId,Id=x.CourseId}).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<ClassroomSeat>(e=>{
+            e.ToTable("ClassroomSeat");e.HasKey(x=>new{x.TenantId,x.CourseId,x.SessionId,x.UserId});
+            e.HasOne<ClassroomSession>().WithMany().HasForeignKey(x=>new{x.TenantId,x.CourseId,Id=x.SessionId}).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<LearningEnrollment>().WithMany().HasForeignKey(x=>new{x.TenantId,x.CourseId,x.UserId}).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<ClassroomAttendance>(e=>{
+            e.ToTable("ClassroomAttendance");e.HasKey(x=>new{x.TenantId,x.CourseId,x.SessionId,x.UserId});
+            e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasOne<ClassroomSeat>().WithMany().HasForeignKey(x=>new{x.TenantId,x.CourseId,x.SessionId,x.UserId}).OnDelete(DeleteBehavior.Restrict);
+        });
         b.Entity<LearningCertificate>(e=>{
             e.ToTable("LearningCertificate");e.HasKey(x=>new{x.TenantId,x.Id});
             e.HasIndex(x=>new{x.TenantId,x.CourseId,x.UserId}).IsUnique();
