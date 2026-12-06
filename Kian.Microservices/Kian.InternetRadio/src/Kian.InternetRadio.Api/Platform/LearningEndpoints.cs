@@ -20,6 +20,7 @@ internal static class LearningEndpoints
         LearningEnrollmentEndpoints.Map(g);
         LearningCourseManagement.Map(g);
         LearningPaths.Map(g);
+        LearningCommerceEndpoints.Map(g);
     }
     internal static bool ValidTitle(string? title)=>!string.IsNullOrWhiteSpace(title)&&title.Length<=300;
     internal static async Task<LearningCourse?> Allowed(LearningDbContext db,TenantAccess access,ClaimsPrincipal user,Guid tenant,Guid course,bool owner,CancellationToken ct)

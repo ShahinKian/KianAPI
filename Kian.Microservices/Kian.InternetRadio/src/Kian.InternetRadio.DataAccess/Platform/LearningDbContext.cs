@@ -16,8 +16,24 @@ public sealed class LearningDbContext(DbContextOptions<LearningDbContext> option
     public DbSet<LearningPathCourse> PathCourses=>Set<LearningPathCourse>();
     public DbSet<LearningRelease> Releases=>Set<LearningRelease>();
     public DbSet<LearningCompletion> Completions=>Set<LearningCompletion>();
+    public DbSet<LearningOffer> Offers=>Set<LearningOffer>();
+    public DbSet<LearningOrder> Orders=>Set<LearningOrder>();
     protected override void OnModelCreating(ModelBuilder b)
     {
+        b.Entity<LearningOffer>(e=>{
+            e.ToTable("LearningOffer");e.HasKey(x=>new{x.TenantId,x.CourseId,x.Currency});
+            e.Property(x=>x.Currency).HasMaxLength(3);e.Property(x=>x.Amount).HasPrecision(19,4);
+            e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasOne<LearningCourse>().WithMany().HasForeignKey(x=>new{x.TenantId,Id=x.CourseId}).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<LearningOrder>(e=>{
+            e.ToTable("LearningOrder");e.HasKey(x=>new{x.TenantId,x.Id});
+            e.Property(x=>x.Currency).HasMaxLength(3);e.Property(x=>x.Amount).HasPrecision(19,4);
+            e.Property(x=>x.Status).HasMaxLength(20);e.Property(x=>x.PaymentReference).HasMaxLength(150);
+            e.HasIndex(x=>x.PaymentReference).IsUnique().HasFilter("[PaymentReference] IS NOT NULL");
+            e.HasIndex(x=>new{x.TenantId,x.UserId,x.CreatedUtc});
+            e.HasOne<LearningCourse>().WithMany().HasForeignKey(x=>new{x.TenantId,Id=x.CourseId}).OnDelete(DeleteBehavior.Restrict);
+        });
         b.Entity<LearningPath>(e=>{
             e.ToTable("LearningPath");e.HasKey(x=>new{x.TenantId,x.Id});e.Property(x=>x.Title).HasMaxLength(300);
             e.Property(x=>x.Culture).HasMaxLength(32);e.Property(x=>x.RowVersion).IsRowVersion();

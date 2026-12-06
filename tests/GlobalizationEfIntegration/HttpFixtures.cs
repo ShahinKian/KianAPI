@@ -998,6 +998,25 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     Check(response.StatusCode==HttpStatusCode.NoContent,"lesson release configured");
                 using(var response=await Send(HttpMethod.Put,coursePath+"/status",1,new{status="Published",rowVersion=courseVersion}))
                     Check(response.StatusCode==HttpStatusCode.OK,"publish course");
+                app.Configuration["Learning:Commerce:Enabled"]="true";
+                using(var response=await Send(HttpMethod.Put,coursePath+"/offers/EUR",1,new{amount=25m,accessDays=30,enabled=true,rowVersion=(byte[]?)null}))
+                    Check(response.StatusCode==HttpStatusCode.OK,"course offer configured");
+                var orderId=Guid.NewGuid();
+                var purchasePath=coursePath+$"/orders/{orderId:D}";
+                using(var response=await Send(HttpMethod.Put,purchasePath,2,new{currency="EUR",expectedAmount=1m,expectedAccessDays=30}))
+                    Check(response.StatusCode==HttpStatusCode.Conflict,"course price tampering denied");
+                using(var response=await Send(HttpMethod.Put,purchasePath,2,new{currency="EUR",expectedAmount=25m,expectedAccessDays=30}))
+                {
+                    Check(response.StatusCode==HttpStatusCode.OK,"paid course pending order");
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                    Check(json.RootElement.GetProperty("status").GetString()=="Pending","no enrollment before confirmation");
+                }
+                using(var response=await Send(HttpMethod.Put,purchasePath,2,new{currency="EUR",expectedAmount=25m,expectedAccessDays=30}))
+                    Check(response.StatusCode==HttpStatusCode.OK,"idempotent course order");
+                using(var response=await Send(HttpMethod.Delete,learning+$"/orders/{orderId:D}",3))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"foreign order cancellation denied");
+                using(var response=await Send(HttpMethod.Delete,learning+$"/orders/{orderId:D}",2))
+                    Check(response.StatusCode==HttpStatusCode.NoContent,"buyer cancels pending order");
                 var progressPath=coursePath+$"/lessons/{lessonId:D}/progress";
                 using(var response=await Send(HttpMethod.Put,progressPath,2,new{percent=100}))Check(response.StatusCode==HttpStatusCode.NotFound,"unenrolled progress denied");
                 var enrollment=new{startsUtc=DateTimeOffset.UtcNow.AddMinutes(-1),endsUtc=DateTimeOffset.UtcNow.AddDays(1),rowVersion=(byte[]?)null};
