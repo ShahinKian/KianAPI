@@ -69,9 +69,16 @@ internal static class ClassroomCaptureImport
         {
             if(capture.ImportRecordingId.HasValue&&capture.ImportRecordingId!=recording)return Results.Conflict();
             var existing=await assets.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==capture.Id,ct);
+            var durable=streaming && length>Limit && config.GetValue<bool>("Learning:Interactive:CaptureMultipartEnabled") &&
+                config.GetValue<bool>("Learning:Interactive:CaptureDurableMultipartEnabled");
             if(existing is not null)
-                return capture.ImportRecordingId==recording&&existing.TenantId==tenant&&existing.ContentId==row.ContentId&&existing.SizeBytes==length&&existing.Status is ("Uploaded" or "Ready")
-                    ?Results.Ok(new{existing.Id,existing.Status,publicationAvailable=false}):Results.Conflict("Import requires reconciliation.");
+            {
+                if(capture.ImportRecordingId!=recording || existing.TenantId!=tenant || existing.ContentId!=row.ContentId || existing.SizeBytes!=length)
+                    return Results.Conflict("Import requires reconciliation.");
+                if(existing.Status is "Uploaded" or "Ready")return Results.Ok(new{existing.Id,existing.Status,publicationAvailable=false});
+                if(!durable || existing.Status!="Pending" || !await assets.MultipartUploads.AnyAsync(x=>x.TenantId==tenant && x.AssetId==capture.Id && x.ServerSourceSha256!=null,ct))
+                    return Results.Conflict("Import requires reconciliation.");
+            }
             var path=SourcePath(config["Learning:Interactive:CaptureImportRoot"],tenant,course,session,capture.Id);
             if(path is null)return Results.StatusCode(503);
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromMinutes(30));
@@ -88,7 +95,8 @@ internal static class ClassroomCaptureImport
                 if(!await recordings.AnyAsync(x=>x.RetainUntilUtc>DateTimeOffset.UtcNow,ct))return Results.NotFound();
                 var changed=await captures.Where(x=>x.Id==capture.Id&&x.TerminalStatus==3&&x.ImportRecordingId==null)
                     .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.ImportRecordingId,(Guid?)recording).SetProperty(x=>x.ImportReservedUtc,(DateTimeOffset?)DateTimeOffset.UtcNow),ct);
-                if(changed!=1)return Results.Conflict("Import already reserved; reconcile before retry.");
+                if(changed!=1 && (!durable || !await captures.AnyAsync(x=>x.Id==capture.Id && x.TerminalStatus==3 && x.ImportRecordingId==recording,ct)))
+                    return Results.Conflict("Import already reserved; reconcile before retry.");
                 await tx.CommitAsync(ct);
             }
             if(!await library.Contents.AnyAsync(x=>x.TenantId==tenant&&x.Id==row.ContentId&&x.ClassroomPrivate&&x.Status=="Draft",ct))return Results.Conflict();

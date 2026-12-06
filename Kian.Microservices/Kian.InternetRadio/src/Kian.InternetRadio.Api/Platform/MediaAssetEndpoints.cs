@@ -40,6 +40,8 @@ public static class MediaAssetEndpoints
         if(!await permissions.AllowsAsync(user,tenant,TenantPermissions.MediaUpload,null,ct) ||
             !await library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==content && x.Status=="Draft",ct))return Results.NotFound();
         if(length<=0 || length>maxLength || maxLength>ClassroomCaptureImport.StreamingLimit || !AllowedTypes.Contains(mediaType) || string.IsNullOrWhiteSpace(name) || name.Length>255)return Results.BadRequest();
+        if(serverMultipart && configuration.GetValue<bool>("Learning:Interactive:CaptureDurableMultipartEnabled") && sourceSha256 is not null)
+            return await DurableCaptureMultipart.Transfer(tenant,content,assetId,name,mediaType,length,stream,sourceSha256,db,library,router,quota,configuration,ct);
         var row = new MediaAsset { Id=assetId,TenantId = tenant, ContentId = content, Name = name,
             SizeBytes = length, ContentType = mediaType, CreatedUtc = DateTimeOffset.UtcNow };
         var limit=await quota.LimitAsync(tenant,ct);

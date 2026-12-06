@@ -8,5 +8,6 @@ public sealed class MediaMultipartUpload
     public long PartSizeBytes { get; set; }
     public DateTimeOffset ExpiresUtc { get; set; }
     public long CreatedBy { get; set; }
+    public string? ServerSourceSha256 { get; set; }
     public byte[] RowVersion { get; set; } = [];
 }

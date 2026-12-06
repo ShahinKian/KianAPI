@@ -22,7 +22,7 @@ public sealed class ExpiredMultipartWorker(IServiceScopeFactory scopes, MediaSto
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<MediaAssetDbContext>();
         var cutoff = DateTimeOffset.UtcNow.AddMinutes(-10);
-        var candidates = await db.MultipartUploads.AsNoTracking().Where(x => x.ExpiresUtc < cutoff)
+        var candidates = await db.MultipartUploads.AsNoTracking().Where(x => x.ExpiresUtc < cutoff && x.ServerSourceSha256==null)
             .OrderBy(x => x.ExpiresUtc).Take(100).Select(x => new { x.TenantId, x.AssetId }).ToListAsync(ct);
         foreach (var candidate in candidates)
         {
@@ -34,7 +34,7 @@ public sealed class ExpiredMultipartWorker(IServiceScopeFactory scopes, MediaSto
                 var token = timeout.Token;
                 await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, token);
                 var upload = await db.MultipartUploads.SingleOrDefaultAsync(x => x.TenantId == candidate.TenantId &&
-                    x.AssetId == candidate.AssetId && x.ExpiresUtc < cutoff, token);
+                    x.AssetId == candidate.AssetId && x.ExpiresUtc < cutoff && x.ServerSourceSha256==null, token);
                 if (upload is null) continue;
                 var asset = await db.Assets.SingleOrDefaultAsync(x => x.TenantId == upload.TenantId &&
                     x.Id == upload.AssetId && x.Status == "Pending", token);

@@ -62,3 +62,17 @@ BEGIN CATCH
  IF ERROR_NUMBER() NOT IN (2601,2627) THROW;
 END CATCH;
 PRINT 'CDN route isolation passed';
+
+DECLARE @captureTenant uniqueidentifier=NEWID(),@captureAsset uniqueidentifier=NEWID();
+INSERT dbo.MediaAsset(Id,TenantId,ContentId,Name,ContentType,SizeBytes,Status,StorageKey,CreatedUtc)
+VALUES(@captureAsset,@captureTenant,NEWID(),N'capture',N'video/mp4',33554432,N'Pending',N'fixture',SYSDATETIMEOFFSET());
+INSERT dbo.MediaMultipartUpload(TenantId,AssetId,UploadId,PartSizeBytes,ExpiresUtc,CreatedBy,ServerSourceSha256)
+VALUES(@captureTenant,@captureAsset,N'',16777216,DATEADD(day,1,SYSDATETIMEOFFSET()),0,REPLICATE('a',64));
+BEGIN TRY
+ UPDATE dbo.MediaMultipartUpload SET ServerSourceSha256=REPLICATE('z',64) WHERE AssetId=@captureAsset;
+ THROW 51023,'Invalid server digest accepted',1;
+END TRY
+BEGIN CATCH
+ IF ERROR_NUMBER()<>547 THROW;
+END CATCH;
+PRINT 'Durable capture journal constraints passed';

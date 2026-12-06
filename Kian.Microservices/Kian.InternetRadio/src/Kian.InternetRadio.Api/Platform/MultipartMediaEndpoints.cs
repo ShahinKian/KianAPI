@@ -68,7 +68,7 @@ public static class MultipartMediaEndpoints
         MediaAssetDbContext db, ClaimsPrincipal user,CancellationToken ct)
     {
         var upload = await db.MultipartUploads.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.AssetId==asset &&
-            x.CreatedBy==Actor(user),ct);
+            x.CreatedBy==Actor(user) && x.ServerSourceSha256==null,ct);
         if (upload is null) return (null,null);
         var row=await db.Assets.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==asset && x.Status=="Pending",ct);
         return (row,upload);

@@ -63,6 +63,44 @@ public sealed class MultipartMediaStore(IAmazonS3 client, PrivateMediaOptions op
         }
     }
 
+    // Persisted upload ID is server-owned. S3 is authoritative for completed parts.
+    internal async Task ResumeServerAsync(Guid tenant,Guid asset,string id,Stream source,long length,CancellationToken ct)
+    {
+        if(!source.CanSeek || source.Length!=length || length<=0 || length>2L*1024*1024*1024)throw new ArgumentException("Invalid capture stream.");
+        var parts=await PartsAsync(tenant,asset,id,ct);
+        if(!ValidServerParts(parts,length))throw new InvalidDataException("Invalid persisted multipart parts.");
+        var completed=parts.ToDictionary(x=>x.Number);
+        var buffer=new byte[ServerPartSize];
+        for(int number=1;number<=(length+ServerPartSize-1)/ServerPartSize;number++)
+        {
+            if(completed.ContainsKey(number))continue;
+            var count=(int)ExpectedPart(length,number);
+            source.Position=(number-1L)*ServerPartSize;
+            await source.ReadExactlyAsync(buffer.AsMemory(0,count),ct);
+            for(int attempt=0;;attempt++)
+            {
+                using var part=new MemoryStream(buffer,0,count,false);
+                try
+                {
+                    var response=await client.UploadPartAsync(new UploadPartRequest
+                    {BucketName=options.Bucket,Key=Key(tenant,asset),UploadId=id,PartNumber=number,PartSize=count,InputStream=part},ct);
+                    if(string.IsNullOrWhiteSpace(response.ETag))throw new InvalidDataException("Missing part ETag.");
+                    parts.Add(new(number,response.ETag,count));break;
+                }
+                catch(AmazonS3Exception ex) when(attempt<2 && ((int)ex.StatusCode>=500 || (int)ex.StatusCode==429))
+                {await Task.Delay(TimeSpan.FromSeconds(attempt+1),ct);}
+            }
+        }
+        await CompleteAsync(tenant,asset,id,parts,ct);
+    }
+    internal static bool ValidServerParts(List<UploadedMediaPart> parts,long length)
+    {
+        if(length<=0 || length>2L*1024*1024*1024 || parts.Count>128)return false;
+        var count=(length+ServerPartSize-1)/ServerPartSize;
+        return parts.Select(p=>p.Number).Distinct().Count()==parts.Count &&
+            parts.All(p=>p.Number>=1 && p.Number<=count && !string.IsNullOrWhiteSpace(p.ETag) && p.Size==ExpectedPart(length,p.Number));
+    }
+
     public string PartUrl(Guid tenant, Guid asset, string uploadId, int number) =>
         client.GetPreSignedURL(new GetPreSignedUrlRequest
         {
