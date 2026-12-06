@@ -35,7 +35,7 @@ public static class MediaAssetEndpoints
 
     internal static async Task<IResult> UploadStream(Guid tenant,Guid content,Guid assetId,string name,string mediaType,long length,Stream stream,
         MediaAssetDbContext db,LibraryDbContext library,MediaStorageRouter router,MediaStorageQuota quota,IConfiguration configuration,
-        TenantPermissionService permissions,ClaimsPrincipal user,CancellationToken ct,long maxLength=20*1024*1024,string? sourceSha256=null)
+        TenantPermissionService permissions,ClaimsPrincipal user,CancellationToken ct,long maxLength=20*1024*1024,string? sourceSha256=null,bool serverMultipart=false)
     {
         if(!await permissions.AllowsAsync(user,tenant,TenantPermissions.MediaUpload,null,ct) ||
             !await library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==content && x.Status=="Draft",ct))return Results.NotFound();
@@ -56,7 +56,12 @@ public static class MediaAssetEndpoints
         }
         var target=router.Resolve(row.StorageLocationCode);
         var storage=new S3MediaStore(target.Client,target.Options);
-        row.StorageKey = await storage.UploadAsync(tenant, row.Id, stream, mediaType, ct);
+        if(serverMultipart)
+        {
+            if(sourceSha256 is null)throw new InvalidOperationException("Capture digest required.");
+            await new MultipartMediaStore(target.Client,target.Options).UploadServerAsync(tenant,row.Id,mediaType,stream,length,ct);
+        }
+        else row.StorageKey = await storage.UploadAsync(tenant, row.Id, stream, mediaType, ct);
         if(sourceSha256 is not null)
         {
             // Verify stored bytes, not ETag (multipart/S3-compatible ETags need not be hashes).

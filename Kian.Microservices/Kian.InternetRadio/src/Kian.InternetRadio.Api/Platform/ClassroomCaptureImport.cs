@@ -92,7 +92,7 @@ internal static class ClassroomCaptureImport
                 await tx.CommitAsync(ct);
             }
             if(!await library.Contents.AnyAsync(x=>x.TenantId==tenant&&x.Id==row.ContentId&&x.ClassroomPrivate&&x.Status=="Draft",ct))return Results.Conflict();
-            return await MediaAssetEndpoints.UploadStream(tenant,row.ContentId,capture.Id,"classroom-recording.mp4","video/mp4",length,stream,assets,library,router,quota,config,permissions,user,transfer,streaming?StreamingLimit:Limit,digest);
+            return await MediaAssetEndpoints.UploadStream(tenant,row.ContentId,capture.Id,"classroom-recording.mp4","video/mp4",length,stream,assets,library,router,quota,config,permissions,user,transfer,streaming?StreamingLimit:Limit,digest,streaming && length>Limit && config.GetValue<bool>("Learning:Interactive:CaptureMultipartEnabled"));
         }
         finally{Slots.Release();}
     }

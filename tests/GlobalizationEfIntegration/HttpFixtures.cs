@@ -1171,6 +1171,9 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                         Check(captureStream is not null && captureStream.Position==0,"streaming capture source rewound");
                     }
                     Check(await ClassroomCaptureImport.OpenSource(importPath,ClassroomCaptureImport.StreamingLimit+1,ct)==null,"streaming capture limit");
+                    Check(MultipartMediaStore.ExpectedPart(16L*1024*1024+1,1)==16L*1024*1024 &&
+                        MultipartMediaStore.ExpectedPart(16L*1024*1024+1,2)==1,"server multipart exact final part");
+                    Check(MultipartMediaStore.ExpectedPart(2L*1024*1024*1024,128)==16L*1024*1024,"server multipart maximum boundary");
                     await using(var largeCapture=new FileStream(importPath,FileMode.Open,FileAccess.Write,FileShare.None))
                         largeCapture.SetLength(ClassroomCaptureImport.Limit+1L);
                     await using(var largeRead=await ClassroomCaptureImport.OpenSource(importPath,ClassroomCaptureImport.Limit+1L,ct))

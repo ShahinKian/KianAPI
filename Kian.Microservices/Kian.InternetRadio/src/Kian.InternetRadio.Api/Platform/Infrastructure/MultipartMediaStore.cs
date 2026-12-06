@@ -15,6 +15,54 @@ public sealed class MultipartMediaStore(IAmazonS3 client, PrivateMediaOptions op
         return response.UploadId;
     }
 
+    internal const int ServerPartSize=16*1024*1024;
+    internal static long ExpectedPart(long length,int number)
+    {
+        if(length<=0 || length>2L*1024*1024*1024 || number<1 || number>(length+ServerPartSize-1)/ServerPartSize)
+            throw new ArgumentOutOfRangeException(nameof(number));
+        return Math.Min(ServerPartSize,length-(number-1L)*ServerPartSize);
+    }
+    // Server-owned multipart upload, never exposed through the client signing API.
+    // Retry a part only inside the same upload; final integrity is verified by full readback.
+    internal async Task UploadServerAsync(Guid tenant,Guid asset,string type,Stream source,long length,CancellationToken ct)
+    {
+        if(!source.CanSeek || source.Length!=length || length<=0 || length>2L*1024*1024*1024)throw new ArgumentException("Invalid capture stream.");
+        source.Position=0;
+        var id=await StartAsync(tenant,asset,type,ct);
+        var parts=new List<UploadedMediaPart>();
+        var buffer=new byte[ServerPartSize];
+        try
+        {
+            for(int number=1;number<=(length+ServerPartSize-1)/ServerPartSize;number++)
+            {
+                var count=(int)ExpectedPart(length,number);
+                await source.ReadExactlyAsync(buffer.AsMemory(0,count),ct);
+                for(int attempt=0;;attempt++)
+                {
+                    using var part=new MemoryStream(buffer,0,count,false);
+                    try
+                    {
+                        var response=await client.UploadPartAsync(new UploadPartRequest
+                        {BucketName=options.Bucket,Key=Key(tenant,asset),UploadId=id,PartNumber=number,PartSize=count,InputStream=part},ct);
+                        if(string.IsNullOrWhiteSpace(response.ETag))throw new InvalidDataException("Missing part ETag.");
+                        parts.Add(new(number,response.ETag,count));break;
+                    }
+                    catch(AmazonS3Exception ex) when(attempt<2 && ((int)ex.StatusCode>=500 || (int)ex.StatusCode==429))
+                    {await Task.Delay(TimeSpan.FromSeconds(attempt+1),ct);}
+                }
+            }
+            if(source.ReadByte()!=-1)throw new InvalidDataException("Capture length changed.");
+            await CompleteAsync(tenant,asset,id,parts,ct);
+        }
+        catch
+        {
+            // Complete may have succeeded despite a lost response. Never delete an original.
+            using var cleanup=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            try{await AbortAsync(tenant,asset,id,cleanup.Token);}catch{/* bucket lifecycle expires incomplete uploads */}
+            throw;
+        }
+    }
+
     public string PartUrl(Guid tenant, Guid asset, string uploadId, int number) =>
         client.GetPreSignedURL(new GetPreSignedUrlRequest
         {
