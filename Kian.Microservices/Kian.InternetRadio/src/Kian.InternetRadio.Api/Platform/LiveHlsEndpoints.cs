@@ -40,8 +40,14 @@ internal static partial class LiveHlsEndpoints
                     "#EXT-X-ENDLIST" or "#EXT-X-PLAYLIST-TYPE" or "#EXTINF" or "#EXT-X-PROGRAM-DATE-TIME" or
                     "#EXT-X-MAP" or "#EXT-X-MEDIA" or "#EXT-X-STREAM-INF" or "#EXT-X-GAP"))return null;
                 // Blocking reload and delta updates require a separate bounded transport implementation.
-                if(tag=="#EXT-X-SERVER-CONTROL" && ((!blockingReload && line.Contains("CAN-BLOCK-RELOAD=YES",StringComparison.Ordinal)) ||
-                    line.Contains("CAN-SKIP-",StringComparison.Ordinal)))return null;
+                if(tag=="#EXT-X-SERVER-CONTROL")
+                {
+                    if(!blockingReload && line.Contains("CAN-BLOCK-RELOAD=YES",StringComparison.Ordinal))return null;
+                    // Do not advertise delta updates: the gateway does not forward _HLS_skip.
+                    var attributes=line[(colon+1)..].Split(',');
+                    if(colon<0 || attributes.Any(x=>x.Contains('"')))return null;
+                    line=tag+":"+string.Join(",",attributes.Where(x=>!x.StartsWith("CAN-SKIP-",StringComparison.Ordinal)));
+                }
                 if(llTag && (line.Contains("BYTERANGE",StringComparison.OrdinalIgnoreCase) || line.Contains("URI=",StringComparison.OrdinalIgnoreCase) && tag is not ("#EXT-X-PART" or "#EXT-X-PRELOAD-HINT")))return null;
                 if(tag is "#EXT-X-MAP" or "#EXT-X-MEDIA" or "#EXT-X-PART" or "#EXT-X-PRELOAD-HINT")
                 {

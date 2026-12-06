@@ -79,7 +79,8 @@ else
 fi
 grep -q '^#EXTM3U' "$tmp/media"
 stage=segment
-segment="$(first_uri "$tmp/media")"
+# GAP entries are deliberately unavailable; select the newest complete non-gap segment.
+segment="$(awk '{ sub(/\r$/, "") } /^#EXT-X-GAP$/ { gap=1; next } NF && $0 !~ /^#/ { if (!gap) last=$0; gap=0 } END { if (last!="") print last }' "$tmp/media")"
 [[ "$segment" =~ ^[A-Za-z0-9_-]+\.(mp4|m4s|ts)$ ]] || { echo "Unsupported segment URI: $segment"; exit 1; }
 reader_curl --max-time 8 -fsS -u kian-reader:fixture-read "$base/$segment" > "$tmp/segment"
 [[ -s "$tmp/segment" ]]

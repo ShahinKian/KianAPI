@@ -856,6 +856,8 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 Check(LiveHlsEndpoints.Rewrite(lowLatencyManifest) is null,"LL-HLS disabled by default");
                 Check(LiveHlsEndpoints.Rewrite(lowLatencyManifest,true) is not null,"relative LL-HLS parts accepted by pilot parser");
                 Check(LiveHlsEndpoints.Rewrite("#EXTM3U\n#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES\n",true,true) is not null,"blocking reload advertisement accepted only when enabled");
+                var originControl=LiveHlsEndpoints.Rewrite("#EXTM3U\n#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES,PART-HOLD-BACK=0.50000,CAN-SKIP-UNTIL=6.00000\n",true,true);
+                Check(originControl is not null && originControl.Contains("CAN-BLOCK-RELOAD=YES,PART-HOLD-BACK=0.50000") && !originControl.Contains("CAN-SKIP-"),"origin delta advertisement removed without enabling delta requests");
                 var reload=Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery("?_HLS_msn=12&_HLS_part=2");
                 var reloadQuery=new Microsoft.AspNetCore.Http.QueryCollection(reload);
                 Check(LiveHlsEndpoints.ReloadQuery(reloadQuery,true,true)=="_HLS_msn=12&_HLS_part=2","canonical blocking reload");

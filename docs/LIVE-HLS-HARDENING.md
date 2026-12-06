@@ -11,3 +11,5 @@ Adds independent opt-in `LiveStreaming:Hls:LowLatencyEnabled` and `BlockingReloa
 
 ## Real LL-HLS origin smoke
 The media CI now runs the same authenticated FFmpeg/MediaMTX fixture in standard fMP4 and lowLatency modes. The latter requires advertised partial segments, blocking reload capability, nonempty partial bytes and a successful canonical `_HLS_msn`/`_HLS_part` request for an already advertised part. Invalid credentials remain tested separately. The reload check is protocol compatibility, not a blocking duration or latency benchmark. This is direct HTTP origin testing with mock authorization; full KianAPI/private TLS E2E and capacity validation remain open. No production configuration changes or migration. CI pending.
+
+LL-HLS smoke #11 reached real media playlists but selected an unavailable EXT-X-GAP placeholder. Select the newest complete non-gap segment instead. Actual MediaMTX also advertises CAN-SKIP-UNTIL alongside blocking reload; remove delta capability from the client-facing SERVER-CONTROL line while continuing to reject _HLS_skip and delta playlists. Regression fixture covers the observed server-control combination. CI pending.
