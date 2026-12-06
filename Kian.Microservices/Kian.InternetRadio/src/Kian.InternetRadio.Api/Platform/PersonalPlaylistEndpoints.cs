@@ -42,7 +42,8 @@ public static class PersonalPlaylistEndpoints
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await Own(db,tenant,center,actor).AsNoTracking().SingleOrDefaultAsync(x=>x.Id==id,ct);
         if(row is null) return Results.NotFound();
-        var available=OnDemandCatalogEndpoints.Available(db,tenant,center,DateTimeOffset.UtcNow,PlaybackAccess.Region(http,http.RequestServices.GetRequiredService<IConfiguration>()));
+        var now=DateTimeOffset.UtcNow;
+        var available=OnDemandCatalogEndpoints.Available(db,tenant,center,now,PlaybackAccess.Region(http,http.RequestServices.GetRequiredService<IConfiguration>()));
         var localized=LocalizedContent.Project(db,available,http);
         var items=await (from entry in Items(db,tenant,center,actor,id).AsNoTracking()
             join content in available on entry.ContentId equals content.Id into matches
@@ -50,9 +51,10 @@ public static class PersonalPlaylistEndpoints
             orderby entry.Position
             select new {entry.Position,entry.ContentId,available=content!=null,
                 title=content==null?null:localized.Where(c=>c.Id==entry.ContentId).Select(c=>c.Title).FirstOrDefault(),mediaKind=content==null?null:content.MediaKind}).ToListAsync(ct);
+        var statuses=await AudienceEntitlement.ReadAsync(db,tenant,actor,items.Where(x=>x.available).Select(x=>x.ContentId),now,ct);
         await tx.CommitAsync(ct);
         http.Response.Headers.CacheControl="private, no-store";
-        return Results.Ok(new {row.Id,row.Title,row.RowVersion,row.UpdatedUtc,items});
+        return Results.Ok(new {row.Id,row.Title,row.RowVersion,row.UpdatedUtc,items=items.Select(x=>new {x.Position,x.ContentId,x.available,x.title,x.mediaKind,access=x.available?statuses.GetValueOrDefault(x.ContentId):null})});
     }
     public sealed record SaveRequest(string Title,Guid[] ContentIds,byte[] RowVersion);
     private static async Task<IResult> Save(Guid tenant,Guid center,Guid id,SaveRequest input,LibraryDbContext db,TenantAccess access,

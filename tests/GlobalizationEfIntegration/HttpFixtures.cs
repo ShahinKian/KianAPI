@@ -395,6 +395,26 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
             }
             using(var r=await Send(HttpMethod.Get,accessPath+"/audit",3))
                 Check(r.StatusCode==HttpStatusCode.NotFound,"foreign audit denied");
+            using(var r=await Send(HttpMethod.Get,catalog+"/"+content.ToString("D")+"/my-access",2))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK && r.Headers.CacheControl?.NoStore==true,"personal entitlement no-store");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                Check(json.RootElement.GetProperty("access").GetProperty("state").GetString()=="Granted","own active grant visible");
+            }
+            using(var r=await Send(HttpMethod.Get,catalog,1))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK,"owner catalog");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                Check(json.RootElement.GetProperty("items")[0].GetProperty("access").GetProperty("state").GetString()=="Locked","other user's grant not disclosed");
+            }
+            using(var r=await Send(HttpMethod.Get,catalog+"/"+content.ToString("D")+"/my-access",3))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"foreign personal access denied");
+            using(var r=await Send(HttpMethod.Get,$"/api/v1/tenants/{tenant:D}/library/centers/{center:D}/me/entitlements",2))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK,"personal grant inventory");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                Check(json.RootElement.GetProperty("items").GetArrayLength()==1,"only own grant returned");
+            }
             var entitled=await Start();
             using(var r=await Send(HttpMethod.Delete,grantPath,1))
                 Check(r.StatusCode==HttpStatusCode.NoContent,"revoke grant");

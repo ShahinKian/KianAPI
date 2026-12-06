@@ -25,6 +25,7 @@ public static class OnDemandDiscoveryEndpoints
     {
         if(!await Allowed(access,user,tenant,center,ct)) return Results.NotFound();
         if(limit is <1 or >30) return Results.BadRequest();
+        var actor=AudienceEntitlement.Actor(user);if(actor<=0)return Results.NotFound();
         var now=DateTimeOffset.UtcNow;
         var available=LocalizedContent.Project(db,OnDemandCatalogEndpoints.Available(db,tenant,center,now,PlaybackAccess.Region(http,http.RequestServices.GetRequiredService<IConfiguration>())),http);
         var recent=await Cards(from c in available join p in db.Publications.AsNoTracking()
@@ -44,7 +45,9 @@ public static class OnDemandDiscoveryEndpoints
         var audio=await Cards(available.Where(x=>x.MediaKind=="Audio").OrderByDescending(x=>x.CreatedUtc).ThenBy(x=>x.Id)).Take(limit).ToListAsync(ct);
         var video=await Cards(available.Where(x=>x.MediaKind=="Video").OrderByDescending(x=>x.CreatedUtc).ThenBy(x=>x.Id)).Take(limit).ToListAsync(ct);
         http.Response.Headers.CacheControl="private, no-store";
-        return Results.Ok(new {featured,recent,popular,audio,video});
+        var statuses=await AudienceEntitlement.ReadAsync(db,tenant,actor,featured.Concat(recent).Concat(popular).Concat(audio).Concat(video).Select(x=>x.Id),now,ct);
+        object Describe(Card x)=>new {x.Id,x.Title,x.Kind,x.Structure,x.MediaKind,x.Language,x.DurationMilliseconds,x.TranslationCulture,access=statuses.GetValueOrDefault(x.Id)};
+        return Results.Ok(new {featured=featured.Select(Describe),recent=recent.Select(Describe),popular=popular.Select(Describe),audio=audio.Select(Describe),video=video.Select(Describe)});
     }
     private static async Task<IResult> Categories(Guid tenant,Guid center,LibraryDbContext db,TenantAccess access,
         ClaimsPrincipal user,HttpContext http,CancellationToken ct,int page=1,int size=50)
@@ -64,11 +67,15 @@ public static class OnDemandDiscoveryEndpoints
     {
         if(!await Allowed(access,user,tenant,center,ct)) return Results.NotFound();
         if(page is <1 or >1000 || size is <1 or >100) return Results.BadRequest();
-        var available=OnDemandCatalogEndpoints.Available(db,tenant,center,DateTimeOffset.UtcNow,PlaybackAccess.Region(http,http.RequestServices.GetRequiredService<IConfiguration>()));
+        var actor=AudienceEntitlement.Actor(user);if(actor<=0)return Results.NotFound();
+        var now=DateTimeOffset.UtcNow;
+        var available=OnDemandCatalogEndpoints.Available(db,tenant,center,now,PlaybackAccess.Region(http,http.RequestServices.GetRequiredService<IConfiguration>()));
         var query=LocalizedContent.Project(db,available.Where(c=>db.CategoryLinks.Any(l=>l.TenantId==tenant && l.CategoryId==category && l.ContentId==c.Id)),http);
         var rows=await Cards(query.OrderByDescending(x=>x.CreatedUtc).ThenBy(x=>x.Id)).Skip((page-1)*size).Take(size+1).ToListAsync(ct);
         http.Response.Headers.CacheControl="private, no-store";
-        return Results.Ok(new {page,size,hasMore=rows.Count>size,items=rows.Take(size)});
+        var visible=rows.Take(size).ToArray();
+        var statuses=await AudienceEntitlement.ReadAsync(db,tenant,actor,visible.Select(x=>x.Id),now,ct);
+        return Results.Ok(new {page,size,hasMore=rows.Count>size,items=visible.Select(x=>new {x.Id,x.Title,x.Kind,x.Structure,x.MediaKind,x.Language,x.DurationMilliseconds,x.TranslationCulture,access=statuses.GetValueOrDefault(x.Id)})});
     }
     public sealed record FeaturedRequest(Guid[] ContentIds);
     private static async Task<IResult> SaveFeatured(Guid tenant,Guid center,FeaturedRequest input,LibraryDbContext db,

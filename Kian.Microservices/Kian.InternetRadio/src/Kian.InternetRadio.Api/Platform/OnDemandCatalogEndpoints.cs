@@ -11,6 +11,7 @@ public static class OnDemandCatalogEndpoints
 {
     public static void Map(RouteGroupBuilder group)
     {
+        AudienceEntitlement.Map(group);
         PersonalLibraryEndpoints.Map(group);
         PersonalPlaylistEndpoints.Map(group);
         OnDemandStructureEndpoints.Map(group);
@@ -58,7 +59,9 @@ public static class OnDemandCatalogEndpoints
         if(!await access.Centers(user,tenant).AnyAsync(x=>x.PublicId==center,ct)) return Results.NotFound();
         if(page is <1 or >1000 || size is <1 or >100 || (mediaKind is not null && mediaKind is not ("Audio" or "Video")) ||
             q?.Length>100) return Results.BadRequest();
-        var query=LocalizedContent.Project(db,Available(db,tenant,center,DateTimeOffset.UtcNow,PlaybackAccess.Region(http,http.RequestServices.GetRequiredService<IConfiguration>())),http);
+        var actor=AudienceEntitlement.Actor(user);if(actor<=0)return Results.NotFound();
+        var now=DateTimeOffset.UtcNow;
+        var query=LocalizedContent.Project(db,Available(db,tenant,center,now,PlaybackAccess.Region(http,http.RequestServices.GetRequiredService<IConfiguration>())),http);
         if(mediaKind is not null) query=query.Where(x=>x.MediaKind==mediaKind);
         if(!string.IsNullOrWhiteSpace(q))
         {
@@ -70,18 +73,23 @@ public static class OnDemandCatalogEndpoints
             .Select(x=>new {x.Id,x.Title,x.Description,x.Kind,x.Structure,x.MediaKind,x.Language,x.DurationMilliseconds,x.CreatedUtc,x.TranslationCulture})
             .ToListAsync(ct);
         http.Response.Headers.CacheControl="private, no-store";
-        return Results.Ok(new {page,size,hasMore=rows.Count>size,items=rows.Take(size)});
+        var visible=rows.Take(size).ToArray();
+        var statuses=await AudienceEntitlement.ReadAsync(db,tenant,actor,visible.Select(x=>x.Id),now,ct);
+        return Results.Ok(new {page,size,hasMore=rows.Count>size,items=visible.Select(x=>new {x.Id,x.Title,x.Description,x.Kind,x.Structure,x.MediaKind,x.Language,x.DurationMilliseconds,x.CreatedUtc,x.TranslationCulture,access=statuses.GetValueOrDefault(x.Id)})});
     }
 
     private static async Task<IResult> Detail(Guid tenant,Guid center,Guid content,LibraryDbContext db,TenantAccess access,
         ClaimsPrincipal user,HttpContext http,CancellationToken ct)
     {
         if(!await access.Centers(user,tenant).AnyAsync(x=>x.PublicId==center,ct)) return Results.NotFound();
-        var row=await LocalizedContent.Project(db,Available(db,tenant,center,DateTimeOffset.UtcNow,PlaybackAccess.Region(http,http.RequestServices.GetRequiredService<IConfiguration>())).Where(x=>x.Id==content),http)
+        var actor=AudienceEntitlement.Actor(user);if(actor<=0)return Results.NotFound();
+        var now=DateTimeOffset.UtcNow;
+        var row=await LocalizedContent.Project(db,Available(db,tenant,center,now,PlaybackAccess.Region(http,http.RequestServices.GetRequiredService<IConfiguration>())).Where(x=>x.Id==content),http)
             .Select(x=>new {x.Id,x.Title,x.Description,x.Kind,x.Structure,x.MediaKind,x.Language,x.DurationMilliseconds,x.CreatedUtc,x.TranslationCulture})
             .SingleOrDefaultAsync(ct);
         if(row is null) return Results.NotFound();
         http.Response.Headers.CacheControl="private, no-store";
-        return Results.Ok(row);
+        var statuses=await AudienceEntitlement.ReadAsync(db,tenant,actor,new[]{row.Id},now,ct);
+        return Results.Ok(new {row.Id,row.Title,row.Description,row.Kind,row.Structure,row.MediaKind,row.Language,row.DurationMilliseconds,row.CreatedUtc,row.TranslationCulture,access=statuses.GetValueOrDefault(row.Id)});
     }
 }
