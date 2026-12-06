@@ -9,10 +9,10 @@ namespace Kian.InternetRadio.Api.Platform;
 // Internal control-plane foundation. A reservation is not proof of running media.
 internal sealed class LiveTranscodingAdmission(StreamingDbContext db)
 {
-    internal async Task<Guid?> ClaimAsync(Guid tenant,Guid channel,Guid publisher,Guid worker,int units,int globalLimit,int tenantLimit,CancellationToken ct)
+    internal async Task<Guid?> ClaimAsync(Guid tenant,Guid channel,Guid publisher,Guid worker,int units,int globalLimit,int tenantLimit,CancellationToken ct,int windowSeconds=10)
     {
         if(tenant==Guid.Empty || channel==Guid.Empty || publisher==Guid.Empty || worker==Guid.Empty ||
-            units is <1 or >64 || globalLimit is <1 or >4096 || tenantLimit<1 || tenantLimit>globalLimit)return null;
+            windowSeconds is not (10 or 25) || units is <1 or >64 || globalLimit is <1 or >4096 || tenantLimit<1 || tenantLimit>globalLimit)return null;
         await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
         // All workers sharing this database serialize global admission using a fixed resource.
         await using var command=db.Database.GetDbConnection().CreateCommand();
@@ -24,7 +24,7 @@ internal sealed class LiveTranscodingAdmission(StreamingDbContext db)
         var ready=await LiveRuntimeEndpoints.ReadyLeases(db,tenant,now)
             .SingleOrDefaultAsync(x=>x.ChannelId==channel && x.Id==publisher,ct);
         if(ready is null)return null;
-        var expires=now.AddSeconds(10);
+        var expires=now.AddSeconds(windowSeconds);
         if(expires>ready.ExpiresUtc)expires=ready.ExpiresUtc;
         if(expires<=now)return null;
         var open=db.LiveTranscodingLeases.Where(x=>x.EndedUtc==null);
@@ -40,8 +40,9 @@ internal sealed class LiveTranscodingAdmission(StreamingDbContext db)
     }
 
     // Renew only an existing live claim; no resurrection and no extension beyond publisher expiry.
-    internal async Task<DateTimeOffset?> RenewAsync(Guid tenant,Guid channel,Guid publisher,Guid lease,Guid worker,Guid source,CancellationToken ct)
+    internal async Task<DateTimeOffset?> RenewAsync(Guid tenant,Guid channel,Guid publisher,Guid lease,Guid worker,Guid source,CancellationToken ct,int windowSeconds=10)
     {
+        if(windowSeconds is not (10 or 25))return null;
         await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
         var now=DateTimeOffset.UtcNow;
         var ready=await LiveRuntimeEndpoints.ReadyLeases(db,tenant,now)

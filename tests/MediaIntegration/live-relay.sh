@@ -28,7 +28,7 @@ class Handler(BaseHTTPRequestHandler):
         read=valid and data.get('action')=='read' and data.get('user')==USER and data.get('password')=='a'*64
         if not (publish or read):
             self.send_response(403);self.end_headers();return
-        body=json.dumps({'expireAt':(datetime.now(timezone.utc)+timedelta(seconds=45 if publish else 10)).isoformat()}).encode()
+        body=json.dumps({'expireAt':(datetime.now(timezone.utc)+timedelta(seconds=45 if publish else 25)).isoformat()}).encode()
         self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
 HTTPServer(('127.0.0.1',19876),Handler).serve_forever()
 PY
@@ -50,4 +50,17 @@ probe(){
 if probe invalid; then echo "Invalid relay secret accepted"; exit 1;fi
 kill -0 "$pub"
 probe "$secret"
-echo "MediaMTX authenticated RTMP diagnostic encoder smoke passed"
+mkdir "$tmp/rolling"
+(
+  cd "$tmp/rolling"
+  timeout 22s ffmpeg -hide_banner -loglevel error -nostdin -protocol_whitelist rtmp,tcp -rw_timeout 5000000 -i "rtmp://127.0.0.1:1935/$path?user=$user&pass=$secret" \
+    -map 0:a:0 -map 0:a:0 -vn -c:a aac -b:a:0 64k -b:a:1 128k -threads:a 1 -t 12 \
+    -f hls -hls_time 1 -hls_list_size 3 -hls_flags temp_file+independent_segments+delete_segments \
+    -hls_delete_threshold 1 -master_pl_name master.m3u8 -var_stream_map 'a:0 a:1' -hls_segment_filename 'a%v_seg%06d.ts' 'a%v_index.m3u8'
+  for i in 0 1; do
+    grep -q '^#EXT-X-ENDLIST' "a${i}_index.m3u8"
+    [[ "$(grep -c '^#EXTINF:' "a${i}_index.m3u8")" == 3 ]]
+  done
+  [[ "$(grep -c '^#EXT-X-STREAM-INF:' master.m3u8)" == 2 ]]
+)
+echo "MediaMTX authenticated RTMP diagnostic encoder and rolling HLS smoke passed"

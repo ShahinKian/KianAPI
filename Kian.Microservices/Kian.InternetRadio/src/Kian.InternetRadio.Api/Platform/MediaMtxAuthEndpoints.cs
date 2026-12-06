@@ -72,7 +72,9 @@ internal static class MediaMtxAuthEndpoints
                     !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(secret),Encoding.UTF8.GetBytes(input.Password)) ||
                     !ParsePath(input.Path,out var t,out var ch,out var src))return Results.StatusCode(403);
                 var deadline=await new LiveTranscodingAdmission(db).RelayDeadlineAsync(t,ch,src,lease,worker,ct);
-                return deadline is null?Results.StatusCode(403):Results.Ok(new {expireAt=deadline.Value});
+                if(deadline is null)return Results.StatusCode(403);
+                var cap=DateTimeOffset.UtcNow.AddSeconds(config.GetValue<bool>("LiveStreaming:Transcoding:RollingProbeEnabled")?25:10);
+                return Results.Ok(new {expireAt=deadline.Value<cap?deadline.Value:cap});
             }
             var readSecret=config["LiveStreaming:Hls:OriginSecret"];
             if(!config.GetValue<bool>("LiveStreaming:Hls:Enabled") || input.Protocol!="hls" || input.User!="kian-reader" ||

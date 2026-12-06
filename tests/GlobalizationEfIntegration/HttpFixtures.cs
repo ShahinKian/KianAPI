@@ -856,6 +856,14 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 var replacementLease=await encoderAdmission.ClaimAsync(tenant,liveChannelId,pilotLease.Value,replacementEncoder,3,4,3,ct);
                 Check(replacementLease.HasValue,"replacement encoder capacity recovered");
                 Check(await encoderAdmission.ReleaseAsync(tenant,replacementLease.Value,replacementEncoder,ct,"Failed"),"replacement failure recorded");
+                Check(await encoderAdmission.ClaimAsync(tenant,liveChannelId,pilotLease.Value,Guid.NewGuid(),2,4,3,ct,60) is null,"unbounded transport window rejected");
+                var rollingWorker=Guid.NewGuid();
+                var rollingLease=await encoderAdmission.ClaimAsync(tenant,liveChannelId,pilotLease.Value,rollingWorker,2,4,3,ct,25);
+                Check(rollingLease.HasValue,"bounded rolling reservation");
+                var rollingDeadline=await encoderAdmission.RelayDeadlineAsync(tenant,liveChannelId,sourceId,rollingLease.Value,rollingWorker,ct);
+                var publisherDeadline=await db.LivePublisherLeases.AsNoTracking().Where(x=>x.Id==pilotLease.Value).Select(x=>x.ExpiresUtc).SingleAsync(ct);
+                Check(rollingDeadline.HasValue && rollingDeadline.Value<=publisherDeadline && rollingDeadline.Value<=DateTimeOffset.UtcNow.AddSeconds(25),"rolling deadline bounded by publisher");
+                Check(await encoderAdmission.ReleaseAsync(tenant,rollingLease.Value,rollingWorker,ct),"rolling reservation released");
 
                 using(var output=LiveRenditionOutput.Create(Guid.NewGuid()))
                 {

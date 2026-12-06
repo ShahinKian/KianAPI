@@ -1,4 +1,4 @@
-# Linux-only diagnostic deployment, intentionally opt-in. Rolling output remains offline-test-only. Host network is needed for loopback RTMP.
+# Linux-only diagnostic deployment, intentionally opt-in. Rolling output remains opt-in. Host network is needed for loopback RTMP.
 services:
   live-transcoding-probe:
     profiles: [diagnostic]
@@ -22,6 +22,7 @@ services:
       ConnectionStrings__Streaming: "${KIAN_STREAMING_DB:?Set Streaming connection string}"
       LiveStreaming__Transcoding__ProbeEnabled: "true"
       LiveStreaming__Transcoding__OutputProbeEnabled: "false"
+      LiveStreaming__Transcoding__RollingProbeEnabled: "false"
       LiveStreaming__Transcoding__RelaySecret: "${KIAN_RELAY_SECRET:?Set dedicated relay secret}"
       LiveStreaming__Transcoding__GlobalUnits: "4"
       LiveStreaming__Transcoding__TenantUnits: "2"
