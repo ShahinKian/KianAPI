@@ -72,8 +72,16 @@ internal static class ClassroomRecordingEndpoints
     {
         http.Response.Headers.CacheControl="private, no-store";
         if(await LearningEndpoints.Allowed(db,access,user,tenant,course,true,ct) is null)return Results.NotFound();
+        var now=DateTimeOffset.UtcNow;
+        var actor=AudienceEntitlement.Actor(user);
+        if(actor<=0)return Results.NotFound();
+        // Cancel closes access and schedules private-content archival, preserving any earlier withdrawal audit.
         var changed=await Rows(db,tenant,course,session).Where(x=>x.Id==recording && x.Status=="Requested")
-            .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,"Cancelled"),ct);
+            .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,"Cancelled")
+                .SetProperty(x=>x.WithdrawnBy,x=>x.WithdrawnUtc==null?(long?)actor:x.WithdrawnBy)
+                .SetProperty(x=>x.WithdrawalReason,x=>x.WithdrawnUtc==null?"Recording cancelled":x.WithdrawalReason)
+                .SetProperty(x=>x.CleanupCheckUtc,x=>x.WithdrawnUtc==null?(DateTimeOffset?)now:x.CleanupCheckUtc)
+                .SetProperty(x=>x.WithdrawnUtc,x=>x.WithdrawnUtc??now),ct);
         return changed==1?Results.NoContent():Results.NotFound();
     }
 }

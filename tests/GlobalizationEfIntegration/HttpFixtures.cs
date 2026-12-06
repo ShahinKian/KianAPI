@@ -1224,6 +1224,14 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     Check(await Webhook(captureEvent,true)==HttpStatusCode.NoContent,"stale unknown capture recovered from exact signed evidence");
                     Check(await unknownQuery.AnyAsync(x=>x.ProviderId=="EG_fixture" && x.State=="Accepted" && x.TerminalStatus==3 && x.ReportedBytes==100,ct),"recovered identity and evidence persisted");
                     Check(await Webhook(captureEvent,true)==HttpStatusCode.NoContent,"recovered evidence replay idempotent");
+                    using(var response=await Send(HttpMethod.Get,classroomPath+"/interactive/recordings/lifecycle",1))
+                    {
+                        Check(response.StatusCode==HttpStatusCode.OK,"owner recording lifecycle report");
+                        var report=await response.Content.ReadAsStringAsync(ct);
+                        Check(!report.Contains("EG_fixture") && !report.Contains("uploadId"),"lifecycle report hides provider identifiers");
+                    }
+                    using(var response=await Send(HttpMethod.Get,classroomPath+"/interactive/recordings/lifecycle",3))
+                        Check(response.StatusCode==HttpStatusCode.NotFound,"foreign lifecycle report denied");
                     app.Configuration["Learning:Interactive:CaptureUnknownRecoveryEnabled"]="false";
                 }
                 app.Configuration["Learning:Interactive:CaptureEvidenceEnabled"]="false";

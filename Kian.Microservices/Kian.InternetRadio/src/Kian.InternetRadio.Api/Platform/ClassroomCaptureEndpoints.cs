@@ -106,9 +106,10 @@ internal static class ClassroomCaptureEndpoints
         if(row?.ProviderId is null)return Results.NotFound();
         if(row.TerminalEvidenceUtc!=null)return Results.NoContent();
         if(row.State=="StopAccepted")return Results.NoContent();
-        if(await query.Where(x=>x.TerminalEvidenceUtc==null && (x.State=="Accepted" || x.State=="StopUncertain")).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.State,"Stopping").SetProperty(x=>x.UpdatedUtc,DateTimeOffset.UtcNow),ct)!=1)return Results.Conflict();
+        var stamp=DateTimeOffset.UtcNow;
+        if(await query.Where(x=>x.Id==row.Id && x.UpdatedUtc==row.UpdatedUtc && x.TerminalEvidenceUtc==null && (x.State=="Accepted" || x.State=="StopUncertain")).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.State,"Stopping").SetProperty(x=>x.UpdatedUtc,stamp),ct)!=1)return Results.Conflict();
         var id=await Call(p,"StopEgress",new{egress_id=row.ProviderId},$"kian-{tenant:N}-{course:N}-{session:N}",row.ProviderId,ct);
-        await query.Where(x=>x.State=="Stopping").ExecuteUpdateAsync(s=>s.SetProperty(x=>x.State,id==null?"StopUncertain":"StopAccepted").SetProperty(x=>x.UpdatedUtc,DateTimeOffset.UtcNow),ct);
+        await query.Where(x=>x.Id==row.Id && x.State=="Stopping" && x.UpdatedUtc==stamp && x.TerminalEvidenceUtc==null).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.State,id==null?"StopUncertain":"StopAccepted").SetProperty(x=>x.UpdatedUtc,DateTimeOffset.UtcNow),ct);
         return id is null?Results.StatusCode(502):Results.NoContent();
     }
     private static async Task<IResult> Read(Guid tenant,Guid course,Guid session,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct)

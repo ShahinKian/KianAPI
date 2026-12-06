@@ -11,6 +11,7 @@ internal static class ClassroomRecordingLifecycle
     {
         room.MapPost("/recordings/{recording:guid}/withdraw",Withdraw);
         room.MapGet("/recordings/cleanup-candidates",Candidates);
+        room.MapGet("/recordings/lifecycle",Report);
     }
     public sealed record Withdrawal(string Reason);
     private static async Task<IResult> Withdraw(Guid tenant,Guid course,Guid session,Guid recording,Withdrawal input,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct)
@@ -35,6 +36,30 @@ internal static class ClassroomRecordingLifecycle
             (x.WithdrawnUtc!=null || x.RetainUntilUtc<=now)).OrderBy(x=>x.RequestedUtc).Take(5)
             .Select(x=>new{x.Id,x.ContentId,x.AssetId,x.WithdrawnUtc,x.WithdrawnBy,x.WithdrawalReason,x.ArchivedUtc,x.CleanupCheckUtc}).ToListAsync(ct);
         return Results.Ok(new{items=rows,physicalDeletionVerified=false});
+    }
+    private static async Task<IResult> Report(Guid tenant,Guid course,Guid session,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl="private, no-store";
+        if(await LearningEndpoints.Allowed(db,access,user,tenant,course,true,ct) is null ||
+            !await db.ClassroomSessions.AnyAsync(x=>x.TenantId==tenant && x.CourseId==course && x.Id==session,ct))return Results.NotFound();
+        var now=DateTimeOffset.UtcNow;
+        var rows=await db.ClassroomRecordings.AsNoTracking().Where(x=>x.TenantId==tenant && x.CourseId==course && x.SessionId==session)
+            .OrderBy(x=>x.RequestedUtc).Take(5).ToListAsync(ct);
+        var capture=await db.ClassroomCaptures.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.CourseId==course && x.SessionId==session,ct);
+        var media=http.RequestServices.GetService<MediaAssetDbContext>();
+        var asset=capture is null || media is null?null:await media.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==capture.Id,ct);
+        var journal=asset is null || media is null?null:await media.MultipartUploads.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.AssetId==asset.Id && x.ServerSourceSha256!=null,ct);
+        // Never disclose provider ID, upload ID, storage paths, digest or credentials.
+        return Results.Ok(new{asOfUtc=now,mediaAvailable=media!=null,
+            items=rows.Select(x=>new{x.Id,x.Status,x.RetainUntilUtc,x.WithdrawnUtc,x.ArchivedUtc,
+                accessClosed=x.Status=="Cancelled" || x.WithdrawnUtc!=null || x.RetainUntilUtc<=now,
+                archivePending=x.WithdrawnUtc!=null && x.ArchivedUtc==null}),
+            capture=capture is null?null:new{capture.Id,capture.State,capture.TerminalStatus,capture.ImportRecordingId,
+                requiresProviderReconciliation=capture.TerminalEvidenceUtc==null && (capture.ProviderId==null || capture.AutomaticStopAttempts>=12 || capture.State=="StopAccepted"),
+                assetStatus=asset?.Status,transferExpired=journal!=null && journal.ExpiresUtc<=now,
+                recoveryAttempts=journal?.RecoveryAttempts,nextRecoveryUtc=journal?.NextRecoveryUtc,
+                requiresTransferReconciliation=asset?.Status=="Pending" && (journal is null || journal.ExpiresUtc<=now || journal.RecoveryAttempts>=8)},
+            physicalDeletionVerified=false});
     }
     internal static async Task Sweep(LearningDbContext db,LibraryDbContext library,DateTimeOffset now,CancellationToken ct)
     {
