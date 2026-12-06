@@ -4,6 +4,8 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 
 public sealed class CommercialDbContext(DbContextOptions<CommercialDbContext> options) : DbContext(options)
 {
+    public DbSet<InvoicePriceSnapshot> PriceSnapshots => Set<InvoicePriceSnapshot>();
+    public DbSet<ExchangeRate> ExchangeRates => Set<ExchangeRate>();
     public DbSet<RegionalPlanPrice> RegionalPrices => Set<RegionalPlanPrice>();
     public DbSet<ServicePlan> Plans => Set<ServicePlan>();
     public DbSet<TenantSubscription> Subscriptions => Set<TenantSubscription>();
@@ -12,6 +14,27 @@ public sealed class CommercialDbContext(DbContextOptions<CommercialDbContext> op
 
     protected override void OnModelCreating(ModelBuilder model)
     {
+        model.Entity<InvoicePriceSnapshot>(e=>
+        {
+            e.ToTable("InvoicePriceSnapshot"); e.HasKey(x=>new {x.TenantId,x.InvoiceId});
+            e.Property(x=>x.Country).HasMaxLength(2).IsUnicode(false);
+            e.Property(x=>x.Currency).HasMaxLength(3).IsUnicode(false);
+            e.Property(x=>x.MonthlyPrice).HasPrecision(19,4);
+            e.Property(x=>x.Total).HasPrecision(19,4);
+            e.HasOne<TenantInvoice>().WithMany().HasForeignKey(x=>new {x.TenantId,x.InvoiceId})
+                .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<ServicePlan>().WithMany().HasForeignKey(x=>x.PlanId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<RegionalPlanPrice>().WithMany().HasForeignKey(x=>x.RegionalPriceId).OnDelete(DeleteBehavior.Restrict);
+        });
+        model.Entity<ExchangeRate>(e=>
+        {
+            e.ToTable("ExchangeRate"); e.HasKey(x=>x.Id);
+            e.Property(x=>x.BaseCurrency).HasMaxLength(3).IsUnicode(false);
+            e.Property(x=>x.QuoteCurrency).HasMaxLength(3).IsUnicode(false);
+            e.Property(x=>x.Rate).HasPrecision(28,12);
+            e.Property(x=>x.Source).HasMaxLength(100);
+            e.HasIndex(x=>new {x.BaseCurrency,x.QuoteCurrency,x.Source,x.EffectiveUtc}).IsUnique();
+        });
         model.Entity<RegionalPlanPrice>(e=>
         {
             e.ToTable("RegionalPlanPrice"); e.HasKey(x=>x.Id);

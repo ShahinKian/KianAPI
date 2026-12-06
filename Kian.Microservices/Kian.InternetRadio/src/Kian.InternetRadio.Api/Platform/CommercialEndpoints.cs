@@ -13,6 +13,7 @@ public static class CommercialEndpoints
     {
         var g = app.MapGroup("/api/v1/tenants/{tenant:guid}/commercial").RequireAuthorization().RequireRateLimiting("tenant-api");
         RegionalPriceEndpoints.Map(g);
+        FinancialReferenceEndpoints.Map(g);
         g.MapPost("/plans", CreatePlan).RequireAuthorization("PlatformAdmin");
         g.MapGet("/plans", ListPlans);
         g.MapPost("/subscriptions", Subscribe).RequireAuthorization("PlatformAdmin");
@@ -52,6 +53,8 @@ public static class CommercialEndpoints
         var plan = await db.Plans.AsNoTracking().SingleOrDefaultAsync(x => x.Id == input.PlanId && x.Active, ct);
         if (plan is null) return Results.NotFound();
         var start = input.StartsUtc.ToUniversalTime(); var end = start.AddMonths(input.Months);
+        if(!long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor) || actor<=0) return Results.BadRequest();
+        string? country=null;
         var currency=plan.Currency;
         var monthly=plan.MonthlyPrice;
         if(input.PriceId is Guid priceId)
@@ -61,7 +64,7 @@ public static class CommercialEndpoints
                 x.StartsUtc<=now && (x.EndsUtc==null || x.EndsUtc>now),ct);
             if(price is null) return Results.NotFound();
             // PlatformAdmin explicitly selects a price; no untrusted buyer-country inference.
-            currency=price.Currency; monthly=price.MonthlyPrice;
+            country=price.Country; currency=price.Currency; monthly=price.MonthlyPrice;
             if(input.ExpectedAmount is null || input.ExpectedCurrency!=currency || input.ExpectedAmount!=monthly*input.Months)
                 return Results.Conflict("Price changed.");
         }
@@ -74,6 +77,9 @@ public static class CommercialEndpoints
         var invoice = new TenantInvoice { TenantId = tenant, SubscriptionId = subscription.Id, Amount = amount,
             Currency = currency, IssuedUtc = DateTimeOffset.UtcNow, DueUtc = start, Status = amount == 0 ? "Paid" : "Issued" };
         db.Subscriptions.Add(subscription); db.Invoices.Add(invoice);
+        db.PriceSnapshots.Add(new InvoicePriceSnapshot{TenantId=tenant,InvoiceId=invoice.Id,PlanId=plan.Id,
+            RegionalPriceId=input.PriceId,Country=country,Currency=currency,MonthlyPrice=monthly,Months=input.Months,
+            Total=amount,RecordedUtc=invoice.IssuedUtc,ActorId=actor});
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return Results.Ok(new { subscription.Id, invoiceId = invoice.Id, amount, Currency=currency });
     }

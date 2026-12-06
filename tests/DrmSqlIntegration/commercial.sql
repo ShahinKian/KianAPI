@@ -10,3 +10,24 @@ BEGIN CATCH
  IF ERROR_NUMBER() NOT IN (2601,2627) THROW;
 END CATCH;
 PRINT 'Regional price fixtures passed';
+
+DECLARE @tenant uniqueidentifier=NEWID(), @subscription uniqueidentifier=NEWID(), @invoice uniqueidentifier=NEWID();
+INSERT dbo.TenantSubscription VALUES(@subscription,@tenant,@plan,@now,DATEADD(month,2,@now),20,N'EUR',N'Active');
+INSERT dbo.TenantInvoice VALUES(@invoice,@tenant,@subscription,20,N'EUR',N'Issued',@now,@now);
+INSERT dbo.InvoicePriceSnapshot VALUES(@tenant,@invoice,@plan,NULL,NULL,'EUR',10,2,20,@now,1);
+BEGIN TRY
+ INSERT dbo.InvoicePriceSnapshot VALUES(NEWID(),@invoice,@plan,NULL,NULL,'EUR',10,2,20,@now,1);
+ THROW 51001,'Cross tenant snapshot accepted',1;
+END TRY
+BEGIN CATCH
+ IF ERROR_NUMBER()<>547 THROW;
+END CATCH;
+INSERT dbo.ExchangeRate VALUES(NEWID(),'EUR','USD',1.123456789012,N'fixture',@now,@now,1);
+BEGIN TRY
+ INSERT dbo.ExchangeRate VALUES(NEWID(),'EUR','EUR',1,N'fixture',@now,@now,1);
+ THROW 51002,'Invalid currency pair accepted',1;
+END TRY
+BEGIN CATCH
+ IF ERROR_NUMBER()<>547 THROW;
+END CATCH;
+PRINT 'Financial snapshot and exchange rate fixtures passed';
