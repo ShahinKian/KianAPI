@@ -10,6 +10,7 @@ CREATE TABLE dbo.LearningRelease(TenantId uniqueidentifier NOT NULL,CourseId uni
 DelayDays int NOT NULL CHECK(DelayDays BETWEEN 0 AND 365),PRIMARY KEY(TenantId,CourseId,LessonId),
 FOREIGN KEY(TenantId,CourseId,LessonId) REFERENCES dbo.LearningLesson(TenantId,CourseId,Id));
 CREATE TABLE dbo.LearningCompletion(TenantId uniqueidentifier NOT NULL,CourseId uniqueidentifier NOT NULL,UserId bigint NOT NULL,
-VerifiedBy bigint NOT NULL CHECK(VerifiedBy>0 AND VerifiedBy<>UserId),VerifiedUtc datetimeoffset NOT NULL,PRIMARY KEY(TenantId,CourseId,UserId),
+VerifiedBy bigint NOT NULL,VerifiedUtc datetimeoffset NOT NULL,PRIMARY KEY(TenantId,CourseId,UserId),
+CONSTRAINT CK_LearningCompletion_Verifier CHECK(VerifiedBy>0 AND VerifiedBy<>UserId),
 FOREIGN KEY(TenantId,CourseId,UserId) REFERENCES dbo.LearningEnrollment(TenantId,CourseId,UserId));
 COMMIT;
