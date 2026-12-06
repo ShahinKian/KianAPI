@@ -996,6 +996,11 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                         Check(response.StatusCode==HttpStatusCode.NotFound,"foreign recording catalog denied");
                     Check(!await LiveRecordingArchive.RegisterAsync(db,deliveryRoot,other,liveChannelId,pilotLease.Value,generation,67108864,ct),"foreign archive registration denied");
                     Check(!await LiveRecordingArchive.RegisterAsync(db,deliveryRoot,tenant,liveChannelId,pilotLease.Value,generation,1,ct),"invalid archive budget denied");
+                    using(var response=await Send(HttpMethod.Get,recordingPath+$"/{Guid.NewGuid():D}/preview/master.m3u8",1))
+                        Check(response.StatusCode==HttpStatusCode.NotFound,"recording preview disabled");
+                    using(var response=await Send(HttpMethod.Post,recordingPath+$"/{Guid.NewGuid():D}/convert",1))
+                        Check(response.StatusCode==HttpStatusCode.NotFound,"recording conversion disabled");
+                    Check(LiveRecordingConversion.Arguments(false).Contains("a1_index.m3u8") && LiveRecordingConversion.Arguments(true).Contains("v1_index.m3u8"),"fixed archive conversion inputs");
 
                     var discovery=audiencePath+$"/sessions/{audienceId:D}/renditions";
                     var master=discovery+$"/{generation:D}/master.m3u8";

@@ -22,6 +22,8 @@ public static class StreamingEndpoints
         LiveTranscodingStatus.Map(group);
         LiveRenditionDelivery.Map(group);
         LiveRecordingEndpoints.Map(group);
+        LiveRecordingPlayback.Map(group);
+        LiveRecordingConversion.Map(group);
         MediaMtxAuthEndpoints.Map(app);
         group.MapPost("/centers/{center:guid}/channels", Create);
         group.MapPost("/channels/{channel:guid}/sources", AddSource).RequireAuthorization("PlatformAdmin");

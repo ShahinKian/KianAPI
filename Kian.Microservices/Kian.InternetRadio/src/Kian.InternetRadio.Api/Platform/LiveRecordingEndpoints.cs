@@ -15,7 +15,7 @@ internal static class LiveRecordingEndpoints
         group.MapGet("/channels/{channel:guid}/catchup",Catchup);
         group.MapPost("/channels/{channel:guid}/recordings/{recording:guid}/export-intent",Export);
     }
-    private static async Task<LiveChannel?> Allowed(Guid tenant,Guid channel,StreamingDbContext db,TenantAccess access,ClaimsPrincipal user,CancellationToken ct)
+    internal static async Task<LiveChannel?> Allowed(Guid tenant,Guid channel,StreamingDbContext db,TenantAccess access,ClaimsPrincipal user,CancellationToken ct)
     {
         var row=await db.LiveChannelRows.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==channel,ct);
         return row is not null && await access.Centers(user,tenant,true).AnyAsync(x=>x.PublicId==row.CenterId,ct)?row:null;

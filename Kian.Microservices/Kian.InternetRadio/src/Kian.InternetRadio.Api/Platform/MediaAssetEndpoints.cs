@@ -29,11 +29,23 @@ public static class MediaAssetEndpoints
         var name = Path.GetFileName(file.FileName);
         var mediaType = file.ContentType.ToLowerInvariant();
         if (name.Length > 255) return Results.BadRequest();
-        var row = new MediaAsset { TenantId = tenant, ContentId = content, Name = name,
-            SizeBytes = file.Length, ContentType = mediaType, CreatedUtc = DateTimeOffset.UtcNow };
+        await using var stream = file.OpenReadStream();
+        return await UploadStream(tenant,content,Guid.NewGuid(),name,mediaType,file.Length,stream,db,library,router,quota,configuration,permissions,user,ct);
+    }
+
+    internal static async Task<IResult> UploadStream(Guid tenant,Guid content,Guid assetId,string name,string mediaType,long length,Stream stream,
+        MediaAssetDbContext db,LibraryDbContext library,MediaStorageRouter router,MediaStorageQuota quota,IConfiguration configuration,
+        TenantPermissionService permissions,ClaimsPrincipal user,CancellationToken ct)
+    {
+        if(!await permissions.AllowsAsync(user,tenant,TenantPermissions.MediaUpload,null,ct) ||
+            !await library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==content && x.Status=="Draft",ct))return Results.NotFound();
+        if(length<=0 || length>20*1024*1024 || !AllowedTypes.Contains(mediaType) || string.IsNullOrWhiteSpace(name) || name.Length>255)return Results.BadRequest();
+        var row = new MediaAsset { Id=assetId,TenantId = tenant, ContentId = content, Name = name,
+            SizeBytes = length, ContentType = mediaType, CreatedUtc = DateTimeOffset.UtcNow };
         var limit=await quota.LimitAsync(tenant,ct);
         await using (var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct))
         {
+            if(await db.Assets.AnyAsync(x=>x.Id==assetId,ct))return Results.Conflict("Asset already exists.");
             if (!await quota.CanReserveAsync(db,tenant,row.SizeBytes,limit,ct))
                 return Results.Conflict("Storage quota exceeded or no paid active subscription.");
             var location=await StorageAdmission.SelectAsync(db,router,tenant,row.SizeBytes,ct,configuration.GetValue<bool>("Storage:AutomaticPlacement"));
@@ -42,7 +54,6 @@ public static class MediaAssetEndpoints
             db.Assets.Add(row);
             await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         }
-        await using var stream = file.OpenReadStream();
         var target=router.Resolve(row.StorageLocationCode);
         var storage=new S3MediaStore(target.Client,target.Options);
         row.StorageKey = await storage.UploadAsync(tenant, row.Id, stream, mediaType, ct);

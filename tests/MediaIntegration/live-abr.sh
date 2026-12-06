@@ -112,3 +112,9 @@ for i, size in enumerate([(640,360),(852,480)]):
 assert sum(x.stat().st_size for x in Path('.').iterdir())<=8*1024*1024
 print('Flat multi-rendition video diagnostic output verified')
 PY
+
+# Remux a closed, locally validated video HLS rendition to a draft upload input.
+timeout 20s ffmpeg -nostdin -v error -protocol_whitelist file -i v1_index.m3u8 -map_metadata -1 -map_chapters -1 -map 0:v:0 -map 0:a:0 -c copy -t 15 -fs 16777216 -movflags +faststart recording.mp4
+test -s recording.mp4
+ffprobe -v error -show_entries stream=codec_name -of csv=p=0 recording.mp4 | grep -q h264
+ffprobe -v error -show_entries stream=codec_name -of csv=p=0 recording.mp4 | grep -q aac
