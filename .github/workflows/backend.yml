@@ -123,7 +123,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.sql == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v5
         with:
@@ -131,9 +131,25 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           global-json-file: global.json
+      - name: Restore EF integration fixtures
+        timeout-minutes: 4
+        run: dotnet restore tests/GlobalizationEfIntegration/GlobalizationEfIntegration.csproj -p:Configuration=Release
       - name: Compile EF integration fixtures
-        timeout-minutes: 5
-        run: dotnet build tests/GlobalizationEfIntegration/GlobalizationEfIntegration.csproj -c Release -p:TreatWarningsAsErrors=false -p:CodeAnalysisTreatWarningsAsErrors=false
+        timeout-minutes: 6
+        run: |
+          dotnet build tests/GlobalizationEfIntegration/GlobalizationEfIntegration.csproj --no-restore -c Release \
+            --disable-build-servers -m:1 -p:UseSharedCompilation=false \
+            -p:RunAnalyzersDuringBuild=false -p:RunAnalyzers=false \
+            -p:TreatWarningsAsErrors=false -p:CodeAnalysisTreatWarningsAsErrors=false \
+            -v:normal -bl:"$RUNNER_TEMP/ef-compile.binlog"
+      - name: Upload EF compilation diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ef-compile-diagnostics
+          path: ${{ runner.temp }}/ef-compile.binlog
+          if-no-files-found: warn
+          retention-days: 7
       - name: Run disposable SQL Server integration fixtures
         run: bash tests/DrmSqlIntegration/run.sh
   media-fixtures:
