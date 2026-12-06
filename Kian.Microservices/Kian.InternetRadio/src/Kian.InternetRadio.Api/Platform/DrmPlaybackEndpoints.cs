@@ -99,6 +99,7 @@ public static class DrmPlaybackEndpoints
         var row=await db.PlaybackSessions.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==session &&
             x.UserId==uid && x.DrmPackageId!=null && x.EndedUtc==null && x.ExpiresUtc>now,ct);
         if(row is null || !await access.Centers(user,tenant).AnyAsync(x=>x.PublicId==row.CenterId,ct)) return Results.NotFound();
+        if(!await PlaybackAdmission.DeliveryAllowedAsync(db,http,config,tenant,DateTimeOffset.UtcNow,ct))return Results.StatusCode(403);
         var package=await AuthorizedPackageAsync(db,media,row,config,ct);
         if(package is null) return Results.StatusCode(410);
         var lifetime=Math.Min(60,(int)Math.Floor((row.ExpiresUtc-DateTimeOffset.UtcNow).TotalSeconds)-5);
@@ -113,7 +114,7 @@ public static class DrmPlaybackEndpoints
             x.UserId==uid && x.EndedUtc==null && x.ExpiresUtc>DateTimeOffset.UtcNow,ct);
         if(current is null || grant.ExpiresUtc<=DateTimeOffset.UtcNow || grant.ExpiresUtc>current.ExpiresUtc ||
             !await access.Centers(user,tenant).AnyAsync(x=>x.PublicId==current.CenterId,ct) ||
-            await AuthorizedPackageAsync(db,media,current,config,ct) is null) return Results.StatusCode(410);
+            !await PlaybackAdmission.DeliveryAllowedAsync(db,http,config,tenant,DateTimeOffset.UtcNow,ct) || await AuthorizedPackageAsync(db,media,current,config,ct) is null) return Results.StatusCode(410);
         return Results.Ok(new {manifestUrl=grant.Url,grant.Format,grant.ExpiresUtc});
     }
     private static async Task<IResult> License(Guid tenant,Guid session,LibraryDbContext db,MediaAssetDbContext media,
@@ -125,6 +126,7 @@ public static class DrmPlaybackEndpoints
         var row=await db.PlaybackSessions.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==session &&
             x.UserId==uid && x.DrmPackageId!=null && x.EndedUtc==null && x.ExpiresUtc>now,ct);
         if(uid<=0 || row is null || !await access.Centers(user,tenant).AnyAsync(x=>x.PublicId==row.CenterId,ct)) return Results.NotFound();
+        if(!await PlaybackAdmission.DeliveryAllowedAsync(db,http,config,tenant,DateTimeOffset.UtcNow,ct))return Results.StatusCode(403);
         var package=await AuthorizedPackageAsync(db,media,row,config,ct);
         if(package is null) return Results.StatusCode(410);
         if(http.Request.ContentType!="application/octet-stream" || http.Request.ContentLength is >65536 or 0) return Results.BadRequest();
@@ -149,7 +151,7 @@ public static class DrmPlaybackEndpoints
             var current=await db.PlaybackSessions.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==session && x.TenantId==tenant &&
                 x.UserId==uid && x.EndedUtc==null && x.ExpiresUtc>DateTimeOffset.UtcNow,ct);
             if(current is null || !await access.Centers(user,tenant).AnyAsync(x=>x.PublicId==row.CenterId,ct) ||
-                await AuthorizedPackageAsync(db,media,current,config,ct) is null) return Results.StatusCode(410);
+                !await PlaybackAdmission.DeliveryAllowedAsync(db,http,config,tenant,DateTimeOffset.UtcNow,ct) || await AuthorizedPackageAsync(db,media,current,config,ct) is null) return Results.StatusCode(410);
             // IResult owns and clears the response bytes even on disconnect.
             var result=new HlsKeyResponse(license); license=null; return result;
         }

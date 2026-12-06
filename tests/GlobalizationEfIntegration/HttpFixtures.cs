@@ -68,6 +68,7 @@ internal static class HttpFixtures
         RegionalRightsEndpoints.Map(group);
         ContentAccessEndpoints.Map(group);
         PlaybackEndpoints.Map(app);
+        MediaTrackEndpoints.Map(app);
         var asset=Guid.NewGuid();var variant=Guid.NewGuid();
         byte[] version;
         await using(var scope=app.Services.CreateAsyncScope())
@@ -647,6 +648,43 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     "retention preserves recent events");
             }
 
+            var home=catalog+"/discovery/home";
+            using(var r=await Send(HttpMethod.Get,home,2))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK,"discovery home");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                Check(json.RootElement.GetProperty("video")[0].GetProperty("access").GetProperty("state").GetString()=="Free","discovery access metadata");
+            }
+            var personal=$"/api/v1/tenants/{tenant:D}/library/centers/{center:D}/me";
+            using(var r=await Send(HttpMethod.Put,personal+$"/library/favorites/{content:D}",2))
+                Check(r.StatusCode==HttpStatusCode.NoContent,"save favorite");
+            using(var r=await Send(HttpMethod.Get,personal+"/library/favorites",2))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK,"read favorites");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                Check(json.RootElement.GetProperty("items")[0].GetProperty("access").GetProperty("state").GetString()=="Free","favorite access metadata");
+            }
+            var playlist=personal+"/playlists/"+Guid.NewGuid().ToString("D");
+            using(var r=await Send(HttpMethod.Put,playlist,2,new {title="Fixture playlist",contentIds=new[]{content},rowVersion=""}))
+                Check(r.StatusCode==HttpStatusCode.OK,"create personal playlist");
+            using(var r=await Send(HttpMethod.Get,playlist,2))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK,"read personal playlist");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                Check(json.RootElement.GetProperty("items")[0].GetProperty("access").GetProperty("state").GetString()=="Free","playlist access metadata");
+            }
+            using(var r=await Send(HttpMethod.Get,playlist,1))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"other member playlist denied");
+            var deliverySession=await Start();
+            var tracksPath=$"/api/v1/tenants/{tenant:D}/media-assets/{asset:D}/tracks?sessionId={deliverySession:D}";
+            using(var r=await Send(HttpMethod.Get,tracksPath,2))
+                Check(r.StatusCode==HttpStatusCode.OK,"authorized track metadata");
+            app.Configuration["PlaybackQuota:Enforce"]="true";
+            using(var r=await Send(HttpMethod.Get,tracksPath,2))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"expired tenant subscription denies track delivery");
+            app.Configuration["PlaybackQuota:Enforce"]="false";
+            using(var r=await Send(HttpMethod.Delete,Session(deliverySession),2))
+                Check(r.StatusCode==HttpStatusCode.NoContent,"close delivery test session");
             // Newly restricted content invalidates an unpinned existing session.
             var regionalSession=await Start();
             await using(var scope=app.Services.CreateAsyncScope())

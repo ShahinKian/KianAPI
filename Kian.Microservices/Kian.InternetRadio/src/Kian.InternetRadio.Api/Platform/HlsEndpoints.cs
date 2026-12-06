@@ -40,6 +40,7 @@ public static partial class HlsEndpoints
         if (!centers.Contains(session.CenterId)) return Results.NotFound();
         var now = DateTimeOffset.UtcNow;
         if (!await PlaybackAccess.HlsAuthorizedAsync(library,session,http,configuration,now,ct)) return Results.NotFound();
+        if(!await PlaybackAdmission.DeliveryAllowedAsync(library,http,configuration,tenant,now,ct))return Results.StatusCode(403);
         if(session.HlsVariantId is null || (version.HasValue && version!=session.HlsVariantId)) return Results.Conflict("Restart playback for pinned variant.");
         var variant = await db.Variants.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant &&
             x.AssetId == asset && x.Format == "HLS" && x.Id==session.HlsVariantId, ct);
@@ -194,7 +195,7 @@ public static partial class HlsEndpoints
     private static async Task<bool> StillAuthorized(LibraryDbContext db,PlaybackSession session,IConfiguration config,HttpContext http,CancellationToken ct)
     {
         var now=DateTimeOffset.UtcNow;
-        return !await DrmProtection.IsRequiredAsync(db,session.TenantId,ct) && await db.PlaybackSessions.AnyAsync(x=>x.Id==session.Id && x.TenantId==session.TenantId &&
+        return await PlaybackAdmission.DeliveryAllowedAsync(db,http,config,session.TenantId,now,ct) && !await DrmProtection.IsRequiredAsync(db,session.TenantId,ct) && await db.PlaybackSessions.AnyAsync(x=>x.Id==session.Id && x.TenantId==session.TenantId &&
             x.UserId==session.UserId && x.EndedUtc==null && x.ExpiresUtc>now,ct) &&
             (session.HlsKeyVersion is null || await HlsKeyLifecycle.CanDeliverAsync(db,session.HlsKeyVersion,config,ct)) &&
             await PlaybackWatermark.IsCurrentAsync(db,session,ct) &&

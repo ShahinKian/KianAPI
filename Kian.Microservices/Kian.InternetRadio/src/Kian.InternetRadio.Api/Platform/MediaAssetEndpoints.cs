@@ -56,8 +56,9 @@ public static class MediaAssetEndpoints
     }
 
     private static async Task<IResult> ReadUrl(Guid tenant, Guid asset, MediaAssetDbContext db,
-        LibraryDbContext library, MediaStorageRouter router, TenantAccess access, ClaimsPrincipal user, CancellationToken ct, Guid sessionId,IConfiguration configuration)
+        LibraryDbContext library, MediaStorageRouter router, TenantAccess access, ClaimsPrincipal user, CancellationToken ct, Guid sessionId,IConfiguration configuration,HttpContext http)
     {
+        http.Response.Headers.CacheControl="private, no-store";
         if (!await access.Companies(user).AnyAsync(x => x.PublicId == tenant, ct)) return Results.NotFound();
         var row = await db.Assets.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant && x.Id == asset && x.Status == "Ready", ct);
         if (row is null || !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var uid)) return Results.NotFound();
@@ -77,6 +78,10 @@ public static class MediaAssetEndpoints
             await db.WatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled,ct))
             return Results.Conflict("Original video delivery is disabled by watermark policy.");
         if(!await StorageRegionPolicy.AllowsAsync(db,tenant,row.StorageLocationCode,ct))return Results.NotFound();
+        if(!await PlaybackAdmission.DeliveryAllowedAsync(library,http,configuration,tenant,DateTimeOffset.UtcNow,ct))return Results.StatusCode(403);
+        if(!await library.PlaybackSessions.AnyAsync(x=>x.TenantId==tenant && x.Id==sessionId && x.UserId==uid && x.EndedUtc==null && x.ExpiresUtc>DateTimeOffset.UtcNow,ct) ||
+            !await PlaybackAccess.EntitledAsync(library,tenant,row.ContentId,uid,DateTimeOffset.UtcNow,ct) ||
+            !await PlaybackAccess.IsPublishedAsync(library,tenant,session.CenterId,row.ContentId,DateTimeOffset.UtcNow,ct))return Results.StatusCode(410);
         var lifetime=(int)Math.Floor((session.ExpiresUtc-DateTimeOffset.UtcNow).TotalSeconds)-1;
         if(lifetime<1)return Results.StatusCode(410);
         lifetime=Math.Min(lifetime,120);

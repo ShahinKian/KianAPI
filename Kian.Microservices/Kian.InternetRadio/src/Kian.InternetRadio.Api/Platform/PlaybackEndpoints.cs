@@ -52,6 +52,9 @@ public static class PlaybackEndpoints
         var selected = assets[0];
         var variant=await media.Variants.AsNoTracking().SingleOrDefaultAsync(v=>v.TenantId==tenant && v.AssetId==selected.Id && v.Format=="HLS" && v.IsActive,ct);
         if(variant is null) return Results.Conflict("No active HLS variant.");
+        if(await media.VariantDisposals.AnyAsync(x=>x.TenantId==tenant && x.VariantId==variant.Id && x.Status=="Held",ct) ||
+            !await StorageRegionPolicy.AllowsAsync(media,tenant,variant.StorageLocationCode,ct))return Results.StatusCode(410);
+        if(item.MediaKind=="Video" && await media.WatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled && (variant.WatermarkRevision==null || x.Revision!=variant.WatermarkRevision),ct))return Results.Conflict("Video requires watermark reprocessing.");
         try
         {
             await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);

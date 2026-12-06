@@ -52,6 +52,13 @@ internal static class PlaybackAdmission
         return null;
     }
 
+    internal static async Task<bool> DeliveryAllowedAsync(LibraryDbContext db,HttpContext http,IConfiguration config,Guid tenant,DateTimeOffset now,CancellationToken ct)
+    {
+        if(!Enforced(config))return true;
+        var limit=await TenantLimitAsync(http.RequestServices,tenant,now,ct);
+        return limit is not null && await TenantCountAsync(db,tenant,now,ct)<=limit.Value;
+    }
+
     internal static bool IsContention(Exception error)=>
         error is Microsoft.Data.SqlClient.SqlException sql && sql.Number is 1205 or 1222 or -2 ||
         error.InnerException is Microsoft.Data.SqlClient.SqlException inner && inner.Number is 1205 or 1222 or -2;

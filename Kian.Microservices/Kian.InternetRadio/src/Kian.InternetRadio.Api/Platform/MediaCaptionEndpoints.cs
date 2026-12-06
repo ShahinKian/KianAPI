@@ -55,7 +55,7 @@ public static class MediaCaptionEndpoints
         return Results.Ok(new { row.Id,row.Language,row.Label,row.Kind,row.RowVersion });
     }
     private static async Task<bool> CanRead(Guid tenant,Guid asset,Guid? sessionId,MediaAssetDbContext db,
-        LibraryDbContext library,TenantAccess access,TenantPermissionService permissions,ClaimsPrincipal user,IConfiguration configuration,CancellationToken ct)
+        LibraryDbContext library,TenantAccess access,TenantPermissionService permissions,ClaimsPrincipal user,IConfiguration configuration,HttpContext http,CancellationToken ct)
     {
         var row=await db.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==asset && x.Status=="Ready",ct);
         if(row is null) return false;
@@ -66,6 +66,7 @@ public static class MediaCaptionEndpoints
             x.TenantId==tenant && x.AssetId==asset && x.ContentId==row.ContentId && x.UserId==uid &&
             x.EndedUtc==null && x.ExpiresUtc>now,ct);
         if(session is null || !await access.Centers(user,tenant).AnyAsync(x=>x.PublicId==session.CenterId,ct) ||
+            !await PlaybackAdmission.DeliveryAllowedAsync(library,http,configuration,tenant,now,ct) ||
             !await PlaybackAccess.EntitledAsync(library,tenant,row.ContentId,uid,now,ct) ||
             !await PlaybackAccess.IsPublishedAsync(library,tenant,session.CenterId,row.ContentId,now,ct)) return false;
         if(session.DrmPackageId is not null)
@@ -80,7 +81,7 @@ public static class MediaCaptionEndpoints
     private static async Task<IResult> List(Guid tenant,Guid asset,MediaAssetDbContext db,LibraryDbContext library,
         TenantAccess access,TenantPermissionService permissions,ClaimsPrincipal user,HttpContext http,IConfiguration configuration,CancellationToken ct,Guid? sessionId=null)
     {
-        if(!await CanRead(tenant,asset,sessionId,db,library,access,permissions,user,configuration,ct)) return Results.NotFound();
+        if(!await CanRead(tenant,asset,sessionId,db,library,access,permissions,user,configuration,http,ct)) return Results.NotFound();
         var rows=await db.Captions.AsNoTracking().Where(x=>x.TenantId==tenant && x.AssetId==asset)
             .OrderBy(x=>x.Language).ThenBy(x=>x.Kind).Select(x=>new { x.Id,x.Language,x.Label,x.Kind,x.RowVersion }).ToListAsync(ct);
         var selected=http.Items["Kian.ResolvedCulture"] as string;
