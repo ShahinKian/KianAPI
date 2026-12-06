@@ -140,7 +140,8 @@ public static partial class HlsEndpoints
         if (response.ContentLength > 1024 * 1024) return Results.Problem("Invalid manifest.");
         using var reader = new StreamReader(response.ResponseStream);
         var content = new StringBuilder();
-        var expires = DateTime.UtcNow.AddMinutes(15);
+        var expires = session.ExpiresUtc.UtcDateTime;
+        if(expires<=DateTime.UtcNow.AddSeconds(5))return Results.StatusCode(410);
         while (await reader.ReadLineAsync(ct) is { } line)
         {
             if (line.Contains("URI=",StringComparison.OrdinalIgnoreCase))

@@ -67,7 +67,7 @@ public static class DrmPlaybackEndpoints
             x.Required && x.Revision==row.DrmPolicyRevision,ct);
         var package=await db.DrmPackages.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==row.TenantId && x.Id==row.DrmPackageId &&
             x.AssetId==row.AssetId && x.ContentId==row.ContentId && x.Status=="Verified",ct);
-        if(policy is null || package is null || !DrmStructuralEvidence.Allows(package,config) || !Supported(row.DrmSystem,policy,package) || package.SourceSha256 is null || package.PackageSha256 is null ||
+        if(policy is null || package is null || !config.GetValue<bool>($"MediaProtection:Drm:Providers:{package.ProviderCode}:Enabled") || !DrmStructuralEvidence.Allows(package,config) || !Supported(row.DrmSystem,policy,package) || package.SourceSha256 is null || package.PackageSha256 is null ||
             !await PlaybackAccess.IsPublishedAsync(db,row.TenantId,row.CenterId,row.ContentId,now,ct) ||
             !await media.Assets.AnyAsync(x=>x.TenantId==row.TenantId && x.Id==row.AssetId && x.ContentId==row.ContentId &&
                 x.Status=="Ready" && x.Sha256==package.SourceSha256,ct)) return null;

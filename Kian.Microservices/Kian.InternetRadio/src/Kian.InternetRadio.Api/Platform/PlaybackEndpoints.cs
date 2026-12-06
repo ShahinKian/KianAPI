@@ -13,6 +13,7 @@ public static class PlaybackEndpoints
         var g = app.MapGroup("/api/v1/tenants/{tenant:guid}/playback").RequireAuthorization().RequireRateLimiting("tenant-api");
         g.MapPost("/centers/{center:guid}/contents/{content:guid}/sessions", Start);
         g.MapPut("/sessions/{session:guid}/progress", Progress);
+        g.MapPut("/sessions/{session:guid}/heartbeat", Heartbeat);
         g.MapDelete("/sessions/{session:guid}", End);
         PlaybackHistoryEndpoints.Map(g);
     }
@@ -80,6 +81,7 @@ public static class PlaybackEndpoints
     private static async Task<IResult> Progress(Guid tenant, Guid session, ProgressRequest input, LibraryDbContext db,
         TenantAccess access, ClaimsPrincipal user, IConfiguration configuration,HttpContext http, CancellationToken ct)
     {
+        http.Response.Headers.CacheControl="private, no-store";
         var now = DateTimeOffset.UtcNow; var uid = Uid(user);
         var row = await db.PlaybackSessions.SingleOrDefaultAsync(x => x.TenantId == tenant && x.Id == session &&
             x.UserId == uid && x.EndedUtc == null && x.ExpiresUtc > now, ct);
@@ -87,23 +89,71 @@ public static class PlaybackEndpoints
             !(row.DrmPackageId is not null ? await Published(db,tenant,row.CenterId,row.ContentId,now,ct) :
                 await PlaybackAccess.HlsAuthorizedAsync(db,row,http,configuration,now,ct)) ||
             !await db.Contents.AnyAsync(x => x.TenantId == tenant && x.Id == row.ContentId && x.Status == "Published", ct)) return Results.NotFound();
-        if(row.DrmPackageId is not null)
-        {
-            var media=http.RequestServices.GetService<MediaAssetDbContext>();
-            if(!configuration.GetValue<bool>("MediaProtection:Drm:SessionLicenseEnabled") || media is null ||
-                await DrmPlaybackEndpoints.AuthorizedPackageAsync(db,media,row,configuration,ct) is null) return Results.StatusCode(410);
-        }
-        else if(await DrmProtection.IsRequiredAsync(db,tenant,ct)) return Results.StatusCode(410);
-        if(!await PlaybackWatermark.IsCurrentAsync(db,row,ct)) return Results.Conflict("Restart playback for current protection policy.");
-        if(row.HlsKeyVersion is not null && !await HlsKeyLifecycle.CanDeliverAsync(db,row.HlsKeyVersion,configuration,ct)) return Results.StatusCode(410);
+        var guard=await RenewalGuardAsync(db,row,configuration,http,ct);
+        if(guard is not null)return guard;
         // This is a conservative continuous-play clock, not a proof of viewing.
         if (input.PositionSeconds < row.PositionSeconds || input.PositionSeconds > row.DurationSeconds ||
             input.PositionSeconds - row.PositionSeconds > (now - row.LastSeenUtc).TotalSeconds + 2 ||
             input.PositionSeconds > (now - row.StartedUtc).TotalSeconds + 2) return Results.BadRequest();
+        if(row.ExpiresUtc<=DateTimeOffset.UtcNow)return Results.StatusCode(410);
         row.PositionSeconds = input.PositionSeconds; row.LastSeenUtc = now; row.ExpiresUtc = now.AddMinutes(2);
         try { await db.SaveChangesAsync(ct); }
         catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
         return Results.Ok(new { row.PositionSeconds, row.ExpiresUtc });
+    }
+
+    // Heartbeat renews access without crediting playback position.
+    private static async Task<IResult> Heartbeat(Guid tenant,Guid session,LibraryDbContext db,
+        TenantAccess access,ClaimsPrincipal user,IConfiguration configuration,HttpContext http,CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl="private, no-store";
+        var uid=Uid(user);var now=DateTimeOffset.UtcNow;
+        if(uid<=0)return Results.NotFound();
+        var row=await db.PlaybackSessions.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==session &&
+            x.UserId==uid && x.EndedUtc==null && x.ExpiresUtc>now,ct);
+        if(row is null || !await access.Centers(user,tenant).AnyAsync(x=>x.PublicId==row.CenterId,ct) ||
+            !(row.DrmPackageId is not null?await Published(db,tenant,row.CenterId,row.ContentId,now,ct):
+                await PlaybackAccess.HlsAuthorizedAsync(db,row,http,configuration,now,ct)))return Results.NotFound();
+        var guard=await RenewalGuardAsync(db,row,configuration,http,ct);
+        if(guard is not null)return guard;
+        if(row.ExpiresUtc<=DateTimeOffset.UtcNow)return Results.StatusCode(410);
+        row.ExpiresUtc=now.AddMinutes(2);
+        // Reset the progress clock on a heartbeat; no accumulated pause credit.
+        row.LastSeenUtc=now;
+        try{await db.SaveChangesAsync(ct);}catch(DbUpdateConcurrencyException){return Results.Conflict();}
+        return Results.Ok(new {row.PositionSeconds,row.ExpiresUtc});
+    }
+
+    private static async Task<IResult?> RenewalGuardAsync(LibraryDbContext db,PlaybackSession row,IConfiguration configuration,HttpContext http,CancellationToken ct)
+    {
+        var media=http.RequestServices.GetService<MediaAssetDbContext>();
+        if(media is null)return Results.StatusCode(503);
+        if(row.DrmPackageId is not null)
+        {
+            if(!configuration.GetValue<bool>("MediaProtection:Drm:SessionLicenseEnabled") ||
+                await DrmPlaybackEndpoints.AuthorizedPackageAsync(db,media,row,configuration,ct) is null)return Results.StatusCode(410);
+        }
+        else
+        {
+            if(await DrmProtection.IsRequiredAsync(db,row.TenantId,ct))return Results.StatusCode(410);
+            if(row.HlsVariantId is null || row.AssetId is null)return Results.StatusCode(410);
+            var asset=await media.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==row.TenantId && x.Id==row.AssetId &&
+                x.ContentId==row.ContentId && x.Status=="Ready",ct);
+            var variant=await media.Variants.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==row.TenantId && x.AssetId==row.AssetId &&
+                x.Id==row.HlsVariantId && x.Format=="HLS",ct);
+            if(asset is null || variant is null ||
+                await media.VariantDisposals.AnyAsync(x=>x.TenantId==row.TenantId && x.VariantId==variant.Id && x.Status=="Held",ct) ||
+                !await StorageRegionPolicy.AllowsAsync(media,row.TenantId,variant.StorageLocationCode,ct))return Results.StatusCode(410);
+            if(row.MediaKind=="Video" && await media.WatermarkPolicies.AnyAsync(x=>x.TenantId==row.TenantId && x.Enabled &&
+                (variant.WatermarkRevision==null || x.Revision!=variant.WatermarkRevision),ct))return Results.StatusCode(410);
+            if((HlsSessionEncryption.Enabled(configuration) && row.HlsKeyVersion is null) ||
+                (row.WatermarkCode!=null && configuration.GetValue<bool>("MediaProtection:EmbeddedSessionWatermarkEnabled") && !row.EmbeddedWatermarkRequired) ||
+                ((row.HlsKeyVersion!=null || row.EmbeddedWatermarkRequired) && !configuration.GetValue<bool>("Storage:HlsSegmentProxyEnabled")))
+                return Results.Conflict("Restart playback for current protection policy.");
+        }
+        if(!await PlaybackWatermark.IsCurrentAsync(db,row,ct))return Results.Conflict("Restart playback for current protection policy.");
+        if(row.HlsKeyVersion is not null && !await HlsKeyLifecycle.CanDeliverAsync(db,row.HlsKeyVersion,configuration,ct))return Results.StatusCode(410);
+        return null;
     }
 
     private static async Task<IResult> End(Guid tenant, Guid session, LibraryDbContext db, ClaimsPrincipal user, CancellationToken ct)
