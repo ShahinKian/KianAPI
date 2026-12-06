@@ -1,0 +1,27 @@
+#nullable enable
+using Kian.InternetRadio.DataAccess.Platform;
+using Microsoft.EntityFrameworkCore;
+
+namespace Kian.InternetRadio.Api.Platform;
+
+internal static class LiveTranscodingHost
+{
+    internal static async Task RunAsync(string[] args)
+    {
+        var builder=Host.CreateApplicationBuilder(args);
+        var config=builder.Configuration;
+        var connection=config.GetConnectionString("Streaming");
+        var secret=config["LiveStreaming:Transcoding:RelaySecret"];
+        if(!config.GetValue<bool>("LiveStreaming:Transcoding:ProbeEnabled") ||
+            string.IsNullOrWhiteSpace(connection) || secret is not {Length:64} || !secret.All(char.IsAsciiHexDigit))
+            throw new InvalidOperationException("Live probe worker requires explicit enablement, Streaming DB and dedicated relay secret.");
+        var global=config.GetValue("LiveStreaming:Transcoding:GlobalUnits",4);
+        var tenant=config.GetValue("LiveStreaming:Transcoding:TenantUnits",2);
+        if(global is <1 or >64 || tenant<1 || tenant>global)throw new InvalidOperationException("Invalid encoder limits.");
+        builder.Services.AddDbContext<StreamingDbContext>(o=>o.UseSqlServer(connection));
+        builder.Services.AddSingleton(new LiveTranscodingWorker(global,tenant));
+        builder.Services.AddHostedService<LiveTranscodingScheduler>();
+        using var host=builder.Build();
+        await host.RunAsync();
+    }
+}

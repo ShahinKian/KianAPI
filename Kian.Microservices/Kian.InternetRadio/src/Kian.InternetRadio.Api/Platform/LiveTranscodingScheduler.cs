@@ -1,0 +1,50 @@
+#nullable enable
+using Kian.InternetRadio.DataAccess.Platform;
+using Microsoft.EntityFrameworkCore;
+
+namespace Kian.InternetRadio.Api.Platform;
+
+// Opt-in, audio-only diagnostic worker. One probe per iteration; never publishes media.
+internal sealed class LiveTranscodingScheduler(IServiceScopeFactory scopes,LiveTranscodingWorker worker,
+    IConfiguration config,ILogger<LiveTranscodingScheduler> logger):BackgroundService
+{
+    private readonly Guid workerId=Guid.NewGuid();
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        while(!stoppingToken.IsCancellationRequested)
+        {
+            try{await TickAsync(stoppingToken);}
+            catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
+            catch(Exception){logger.LogWarning("Live encoder probe iteration failed; will retry.");}
+            await Task.Delay(TimeSpan.FromSeconds(5),stoppingToken);
+        }
+    }
+
+    private async Task TickAsync(CancellationToken ct)
+    {
+        if(!config.GetValue<bool>("LiveStreaming:Transcoding:ProbeEnabled"))return;
+        await using var scope=scopes.CreateAsyncScope();
+        var db=scope.ServiceProvider.GetRequiredService<StreamingDbContext>();
+        var now=DateTimeOffset.UtcNow;
+        var fresh=now.AddSeconds(-12);
+        // Only audio channels with observed publishers; per-publisher cooldown prevents tight retry loops.
+        var candidate=await (from lease in db.LivePublisherLeases.AsNoTracking()
+            join channel in db.LiveChannelRows.AsNoTracking() on new{lease.TenantId,Id=lease.ChannelId} equals new{channel.TenantId,channel.Id}
+            where channel.Enabled && channel.MediaKind=="Audio" && lease.ConnectionId!=null &&
+                lease.EndedUtc==null && lease.ExpiresUtc>now.AddSeconds(12) && lease.LastReadyUtc>=fresh &&
+                !db.LiveTranscodingLeases.Any(x=>x.PublisherLeaseId==lease.Id &&
+                    (x.EndedUtc==null && x.ExpiresUtc>now || x.StartedUtc>now.AddSeconds(-30)))
+            orderby lease.StartedUtc,lease.Id
+            select new {lease.TenantId,lease.ChannelId,lease.SourceId,lease.Id}).FirstOrDefaultAsync(ct);
+        if(candidate is null)return;
+        var admission=new LiveTranscodingAdmission(db);
+        var profile=LiveTranscodingProfiles.Select("Audio",null,null,720,1)[0];
+        var units=LiveTranscodingWorker.Cost([profile]);
+        var global=config.GetValue("LiveStreaming:Transcoding:GlobalUnits",4);
+        var tenant=config.GetValue("LiveStreaming:Transcoding:TenantUnits",2);
+        var claim=await admission.ClaimAsync(candidate.TenantId,candidate.ChannelId,candidate.Id,workerId,units,global,tenant,ct);
+        if(claim is null)return;
+        await worker.RunReservedProbeAsync(admission,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value,
+            workerId,candidate.SourceId,profile,Path.GetTempPath(),ct,config["LiveStreaming:Transcoding:RelaySecret"]);
+    }
+}

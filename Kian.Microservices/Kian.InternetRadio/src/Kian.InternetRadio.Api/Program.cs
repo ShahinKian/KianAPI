@@ -23,6 +23,13 @@ if (args.Contains("--media-worker", StringComparer.Ordinal))
     return;
 }
 
+if (args.Contains("--live-transcoding-worker", StringComparer.Ordinal))
+{
+    await Kian.InternetRadio.Api.Platform.LiveTranscodingHost.RunAsync(
+        args.Where(x => x != "--live-transcoding-worker").ToArray());
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.

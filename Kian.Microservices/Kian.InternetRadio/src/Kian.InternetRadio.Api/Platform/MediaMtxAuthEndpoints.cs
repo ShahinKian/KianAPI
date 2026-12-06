@@ -62,6 +62,18 @@ internal static class MediaMtxAuthEndpoints
         if(!config.GetValue<bool>("LiveStreaming:MediaMtx:Enabled") || !AuthenticateCallback(http,config))return Results.NotFound();
         if(input.Action=="read")
         {
+            if(input.Protocol=="rtmp" && input.User?.StartsWith("kian-transcoder-",StringComparison.Ordinal)==true)
+            {
+                var secret=config["LiveStreaming:Transcoding:RelaySecret"];
+                var parts=input.User.Split('-');
+                if(!config.GetValue<bool>("LiveStreaming:Transcoding:ProbeEnabled") || parts.Length!=4 ||
+                    !Guid.TryParseExact(parts[2],"N",out var lease) || !Guid.TryParseExact(parts[3],"N",out var worker) ||
+                    secret is not {Length:64} || !secret.All(char.IsAsciiHexDigit) || input.Password is not {Length:64} ||
+                    !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(secret),Encoding.UTF8.GetBytes(input.Password)) ||
+                    !ParsePath(input.Path,out var t,out var ch,out var src))return Results.StatusCode(403);
+                var deadline=await new LiveTranscodingAdmission(db).RelayDeadlineAsync(t,ch,src,lease,worker,ct);
+                return deadline is null?Results.StatusCode(403):Results.Ok(new {expireAt=deadline.Value});
+            }
             var readSecret=config["LiveStreaming:Hls:OriginSecret"];
             if(!config.GetValue<bool>("LiveStreaming:Hls:Enabled") || input.Protocol!="hls" || input.User!="kian-reader" ||
                 readSecret is not {Length:64} || !readSecret.All(char.IsAsciiHexDigit) || input.Password is not {Length:64} ||

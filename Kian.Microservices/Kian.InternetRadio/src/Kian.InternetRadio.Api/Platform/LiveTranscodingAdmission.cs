@@ -57,6 +57,16 @@ internal sealed class LiveTranscodingAdmission(StreamingDbContext db)
         await tx.CommitAsync(ct);return expires;
     }
 
+    internal async Task<DateTimeOffset?> RelayDeadlineAsync(Guid tenant,Guid channel,Guid source,Guid lease,Guid worker,CancellationToken ct)
+    {
+        var now=DateTimeOffset.UtcNow;
+        var ready=LiveRuntimeEndpoints.ReadyLeases(db,tenant,now);
+        return await db.LiveTranscodingLeases.AsNoTracking().Where(x=>x.TenantId==tenant && x.ChannelId==channel &&
+            x.Id==lease && x.WorkerId==worker && x.EndedUtc==null && x.ExpiresUtc>now &&
+            ready.Any(p=>p.Id==x.PublisherLeaseId && p.ChannelId==channel && p.SourceId==source))
+            .Select(x=>(DateTimeOffset?)x.ExpiresUtc).SingleOrDefaultAsync(ct);
+    }
+
     internal async Task<bool> IsCurrentAsync(Guid tenant,Guid channel,Guid publisher,Guid lease,Guid worker,CancellationToken ct,Guid? source=null)
     {
         var now=DateTimeOffset.UtcNow;

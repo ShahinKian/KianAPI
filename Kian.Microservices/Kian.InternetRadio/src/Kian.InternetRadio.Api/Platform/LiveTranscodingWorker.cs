@@ -79,7 +79,7 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
     // Run only under an existing short-lived distributed reservation, and stop on loss of readiness.
     // Probe output is discarded; a future publisher must implement destination fencing separately.
     internal async Task RunReservedProbeAsync(LiveTranscodingAdmission admission,Guid tenant,Guid channel,Guid publisher,
-        Guid lease,Guid worker,Guid source,LiveTranscodingProfiles.Profile profile,string directory,CancellationToken ct)
+        Guid lease,Guid worker,Guid source,LiveTranscodingProfiles.Profile profile,string directory,CancellationToken ct,string? relaySecret=null)
     {
         var reason="Failed";
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -91,8 +91,10 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
             var deadline=await admission.RenewAsync(tenant,channel,publisher,lease,worker,source,stop.Token);
             if(deadline is null){reason="LeaseLost";return;}
             using var watchdog=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-            watchdog.CancelAfter(TimeSpan.FromSeconds(6));
-            task=ProbeAsync(tenant,channel,source,profile,directory,watchdog.Token);
+            var initialRemaining=deadline.Value-DateTimeOffset.UtcNow;
+            if(initialRemaining<=TimeSpan.FromSeconds(1)){reason="LeaseLost";return;}
+            watchdog.CancelAfter(initialRemaining<TimeSpan.FromSeconds(6)?initialRemaining-TimeSpan.FromMilliseconds(500):TimeSpan.FromSeconds(6));
+            task=ProbeAsync(tenant,channel,source,profile,directory,watchdog.Token,relaySecret,lease,worker);
             var timer=Stopwatch.StartNew();
             while(!task.IsCompleted)
             {
@@ -131,9 +133,18 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
 
     // Bounded encoder probe only: discards output. Caller must supply a lease-linked cancellation token.
     internal async Task<bool> ProbeAsync(Guid tenant,Guid channel,Guid source,
-        LiveTranscodingProfiles.Profile profile,string workingDirectory,CancellationToken ct)
+        LiveTranscodingProfiles.Profile profile,string workingDirectory,CancellationToken ct,string? relaySecret=null,Guid? lease=null,Guid? worker=null)
     {
-        var args=Arguments(tenant,channel,source,profile);
+        var args=Arguments(tenant,channel,source,profile).ToList();
+        if(relaySecret is not null)
+        {
+            if(relaySecret.Length!=64 || !relaySecret.All(char.IsAsciiHexDigit) || lease is null || worker is null)
+                throw new ArgumentException("Invalid relay credentials.");
+            var input=args.IndexOf("-i")+1;
+            args[input]+=$"?user=kian-transcoder-{lease.Value:N}-{worker.Value:N}&pass={relaySecret}";
+        }
+        // A successful bounded probe must exit normally rather than hit the process timeout.
+        args.InsertRange(args.Count-3,["-t","5"]);
         using var reservation=TryReserve(tenant,Cost([profile]));
         if(reservation is null)return false;
         await MediaProcessRunner.RunAsync("ffmpeg",args,workingDirectory,TimeSpan.FromSeconds(15),ct);
