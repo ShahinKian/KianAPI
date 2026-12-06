@@ -911,6 +911,12 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     File.WriteAllText(Path.Combine(outputPath,"unexpected.txt"),"invalid");
                     Check(!output.Validate(),"unexpected output rejected");
                 }
+                var inspected=LiveVideoProbe.Parse("""{"streams":[{"codec_type":"video","width":1280,"height":720},{"codec_type":"audio"}]}""");
+                Check(inspected.Count==2 && LiveTranscodingWorker.Cost(inspected)<=LiveVideoProbe.MaximumUnits,"video probe bounded ladder");
+                Check(LiveVideoProbe.Parse("""{"streams":[{"codec_type":"video","width":3840,"height":2160},{"codec_type":"audio"}]}""").Count==0,"oversized video source rejected");
+                Check(LiveVideoProbe.Parse("""{"streams":[{"codec_type":"video","width":1280,"height":720}]}""").Count==0,"missing audio rejected");
+                var videoArgs=LiveVideoProbe.Arguments(tenant,liveChannelId,sourceId,Guid.NewGuid(),encoderWorker,new string('a',64),inspected);
+                Check(videoArgs.Contains("v:0,a:0 v:1,a:1") && videoArgs.Contains("v%v_index.m3u8"),"video HLS graph arguments");
                 var audioProfiles=LiveTranscodingProfiles.Select("Audio",null,null,720,3);
                 var worker=new LiveTranscodingWorker(4,3);
                 using(var reservation=worker.TryReserve(tenant,3))

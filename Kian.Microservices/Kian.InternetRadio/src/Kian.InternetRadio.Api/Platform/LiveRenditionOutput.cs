@@ -19,17 +19,17 @@ internal sealed partial class LiveRenditionOutput : IDisposable
         return new LiveRenditionOutput(directory);
     }
 
-    [GeneratedRegex(@"^a[01]_(?:index\.m3u8|seg[0-9]{6}\.ts)$",RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[av][01]_(?:index\.m3u8|seg[0-9]{6}\.ts)$",RegexOptions.CultureInvariant)]
     private static partial Regex Resource();
 
     internal static bool ValidResource(string name)=>Resource().IsMatch(name);
 
-    internal IEnumerable<string> ReferencedResources()
+    internal IEnumerable<string> ReferencedResources(bool video=false)
     {
         yield return "master.m3u8";
         for(var i=0;i<2;i++)
         {
-            var name=$"a{i}_index.m3u8";
+            var name=$"{(video?"v":"a")}{i}_index.m3u8";
             yield return name;
             foreach(var segment in File.ReadAllLines(Path.Combine(DirectoryPath,name)).Select(x=>x.Trim()).Where(x=>x.Length>0 && !x.StartsWith('#')))
                 yield return segment;
@@ -71,8 +71,9 @@ internal sealed partial class LiveRenditionOutput : IDisposable
         return true;
     }
 
-    internal bool Validate(bool rolling=false)
+    internal bool Validate(bool rolling=false,bool video=false)
     {
+        if(video && rolling)return false;
         if(!WithinBudget())return false;
         var files=new DirectoryInfo(DirectoryPath).GetFiles();
         if(files.Any(x=>x.Name!="master.m3u8" && !Resource().IsMatch(x.Name)))return false;
@@ -81,7 +82,7 @@ internal sealed partial class LiveRenditionOutput : IDisposable
         var masterText=File.ReadAllText(master);
         if(LiveHlsEndpoints.Rewrite(masterText) is null)return false;
         var children=masterText.Split('\n').Select(x=>x.Trim()).Where(x=>x.Length>0 && !x.StartsWith('#')).ToArray();
-        if(children.Length!=2 || !children.ToHashSet(StringComparer.Ordinal).SetEquals(["a0_index.m3u8","a1_index.m3u8"]))return false;
+        if(children.Length!=2 || !children.ToHashSet(StringComparer.Ordinal).SetEquals(video?new[]{"v0_index.m3u8","v1_index.m3u8"}:new[]{"a0_index.m3u8","a1_index.m3u8"}))return false;
         var expected=new HashSet<string>(StringComparer.Ordinal){"master.m3u8"};
         for(var i=0;i<2;i++)
         {
@@ -94,7 +95,7 @@ internal sealed partial class LiveRenditionOutput : IDisposable
             if(segments.Length is <3 or >6 || rolling && segments.Length!=3)return false;
             foreach(var segment in segments)
             {
-                if(!Resource().IsMatch(segment) || !segment.StartsWith($"a{i}_seg",StringComparison.Ordinal) ||
+                if(!Resource().IsMatch(segment) || !segment.StartsWith($"{(video?"v":"a")}{i}_seg",StringComparison.Ordinal) ||
                     !segment.EndsWith(".ts",StringComparison.Ordinal) || !expected.Add(segment))return false;
                 var file=new FileInfo(Path.Combine(DirectoryPath,segment));
                 if(!file.Exists || file.Length==0)return false;
@@ -110,7 +111,7 @@ internal sealed partial class LiveRenditionOutput : IDisposable
             var first=expected.Where(x=>x.StartsWith(prefix,StringComparison.Ordinal)).OrderBy(x=>x,StringComparer.Ordinal).First();
             if(retired.Any(x=>string.CompareOrdinal(x.Name,first)>=0))return false;
         }
-        return true;
+        return files.All(x=>expected.Contains(x.Name) || x.Name.StartsWith("a0_seg",StringComparison.Ordinal) || x.Name.StartsWith("a1_seg",StringComparison.Ordinal));
     }
 
     public void Dispose()=>Directory.Delete(DirectoryPath,true);

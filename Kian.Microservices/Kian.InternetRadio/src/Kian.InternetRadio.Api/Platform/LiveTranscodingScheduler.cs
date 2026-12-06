@@ -37,27 +37,30 @@ internal sealed class LiveTranscodingScheduler(IServiceScopeFactory scopes,LiveT
         if(snapshotRoot is not null)
             await LiveRenditionCleanup.SweepAsync(db,snapshotRoot,now,ct);
         var rolling=config.GetValue<bool>("LiveStreaming:Transcoding:RollingProbeEnabled") && config.GetValue<bool>("LiveStreaming:Transcoding:OutputProbeEnabled");
-        var requiredUntil=now.AddSeconds(rolling?28:12);
+        var videoEnabled=config.GetValue<bool>("LiveStreaming:Transcoding:VideoProbeEnabled") && config.GetValue<bool>("LiveStreaming:Transcoding:OutputProbeEnabled");
+        var requiredUntil=now.AddSeconds(rolling||videoEnabled?28:12);
         // Only audio channels with observed publishers; per-publisher cooldown prevents tight retry loops.
         var candidate=await (from lease in db.LivePublisherLeases.AsNoTracking()
             join channel in db.LiveChannelRows.AsNoTracking() on new{lease.TenantId,Id=lease.ChannelId} equals new{channel.TenantId,channel.Id}
-            where channel.Enabled && channel.MediaKind=="Audio" && lease.ConnectionId!=null &&
+            where channel.Enabled && (channel.MediaKind=="Audio" || videoEnabled && channel.MediaKind=="Video") && lease.ConnectionId!=null &&
                 lease.EndedUtc==null && lease.ExpiresUtc>requiredUntil && lease.LastReadyUtc>=fresh &&
                 !db.LiveTranscodingLeases.Any(x=>x.PublisherLeaseId==lease.Id &&
                     (x.EndedUtc==null && x.ExpiresUtc>now || x.StartedUtc>now.AddSeconds(-30)))
             orderby lease.StartedUtc,lease.Id
-            select new {lease.TenantId,lease.ChannelId,lease.SourceId,lease.Id}).FirstOrDefaultAsync(ct);
+            select new {lease.TenantId,lease.ChannelId,lease.SourceId,lease.Id,channel.MediaKind}).FirstOrDefaultAsync(ct);
         if(candidate is null)return;
         var admission=new LiveTranscodingAdmission(db);
         var profile=LiveTranscodingProfiles.Select("Audio",null,null,720,1)[0];
         var outputProbe=config.GetValue<bool>("LiveStreaming:Transcoding:OutputProbeEnabled");
         // Rolling probe uses a bounded longer initial transport window; never renew the transport itself.
-        var units=outputProbe?2:LiveTranscodingWorker.Cost([profile]);
+        var video=candidate.MediaKind=="Video";
+        rolling=rolling&&!video;
+        var units=video?LiveVideoProbe.MaximumUnits:outputProbe?2:LiveTranscodingWorker.Cost([profile]);
         var global=config.GetValue("LiveStreaming:Transcoding:GlobalUnits",4);
         var tenant=config.GetValue("LiveStreaming:Transcoding:TenantUnits",2);
-        var claim=await admission.ClaimAsync(candidate.TenantId,candidate.ChannelId,candidate.Id,workerId,units,global,tenant,ct,rolling?25:10);
+        var claim=await admission.ClaimAsync(candidate.TenantId,candidate.ChannelId,candidate.Id,workerId,units,global,tenant,ct,rolling||video?25:10);
         if(claim is null)return;
         await worker.RunReservedProbeAsync(admission,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value,
-            workerId,candidate.SourceId,profile,Path.GetTempPath(),ct,relaySecret,outputProbe,rolling,snapshotRoot);
+            workerId,candidate.SourceId,profile,Path.GetTempPath(),ct,relaySecret,outputProbe,rolling,snapshotRoot,video);
     }
 }

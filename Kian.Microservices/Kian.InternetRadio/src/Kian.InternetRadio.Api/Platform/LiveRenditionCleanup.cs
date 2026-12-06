@@ -12,6 +12,9 @@ internal static class LiveRenditionCleanup
     {
         if(!Path.IsPathFullyQualified(root) || !LiveRenditionSnapshot.SafeDirectory(root))return 0;
         var cutoff=now.AddMinutes(-2);
+        // Reclaim abandoned leases even when no new publisher is available for admission.
+        await db.LiveTranscodingLeases.Where(x=>x.EndedUtc==null && x.ExpiresUtc<=now)
+            .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.EndedUtc,(DateTimeOffset?)now).SetProperty(x=>x.EndReason,"Expired"),ct);
         var batch=await db.LiveTranscodingLeases.AsNoTracking().Where(x=>x.EndedUtc<cutoff &&
             x.SnapshotCleanedUtc==null && (x.SnapshotCleanupRetryUtc==null || x.SnapshotCleanupRetryUtc<=now))
             .OrderBy(x=>x.EndedUtc).ThenBy(x=>x.Id)

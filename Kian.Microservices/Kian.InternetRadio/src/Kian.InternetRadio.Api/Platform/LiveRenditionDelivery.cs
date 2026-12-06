@@ -21,6 +21,7 @@ internal static class LiveRenditionDelivery
     {
         http.Response.Headers.CacheControl="private, no-store";
         if(!config.GetValue<bool>("LiveStreaming:Transcoding:SnapshotDeliveryEnabled"))return Results.NotFound();
+        if(http.Request.Query.Count!=0 || http.Request.Headers.ContainsKey("Range"))return Results.BadRequest();
         var grant=await LiveAudienceEndpoints.AuthorizeAsync(tenant,channel,session,db,access,user,http,ct);
         if(grant is null)return Results.NotFound();
         var now=DateTimeOffset.UtcNow;

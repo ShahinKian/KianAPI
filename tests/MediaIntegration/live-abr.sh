@@ -84,3 +84,31 @@ for i in range(2):
     assert len(retired)<=1 and all(x<segments[0] for x in retired)
 print('Rolling audio HLS retention verified')
 PY
+
+# Flat video output uses the same profile geometry and naming as the bounded worker.
+mkdir -p ../video-flat
+cd ../video-flat
+timeout 35s ffmpeg -hide_banner -loglevel error -nostdin -f lavfi -i testsrc2=size=1280x720:rate=30 -f lavfi -i sine=frequency=440:sample_rate=44100 \
+ -filter_complex_threads 1 -filter_complex '[0:v]split=2[x0][x1];[x0]scale=640:360,setsar=1,fps=30[v0];[x1]scale=852:480,setsar=1,fps=30[v1]' \
+ -map '[v0]' -map 1:a -map '[v1]' -map 1:a -c:v libx264 -preset ultrafast -threads:v 2 -pix_fmt yuv420p \
+ -b:v:0 600k -b:v:1 1000k -g 60 -keyint_min 60 -sc_threshold 0 -flags +cgop -c:a aac -b:a 128k -threads:a 1 -t 6 \
+ -f hls -hls_time 2 -hls_list_size 6 -hls_flags temp_file+independent_segments -master_pl_name master.m3u8 \
+ -var_stream_map 'v:0,a:0 v:1,a:1' -hls_segment_filename 'v%v_seg%06d.ts' 'v%v_index.m3u8'
+python3 - <<'PY'
+from pathlib import Path
+import json, subprocess
+assert Path('master.m3u8').read_text().count('#EXT-X-STREAM-INF:')==2
+for i, size in enumerate([(640,360),(852,480)]):
+    lines=Path(f'v{i}_index.m3u8').read_text().splitlines()
+    assert '#EXT-X-ENDLIST' in lines
+    segments=[x for x in lines if x and not x.startswith('#')]
+    assert len(segments)==3
+    for name in segments:
+        assert name.startswith(f'v{i}_seg') and Path(name).stat().st_size>0
+        data=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_entries','stream=codec_type,codec_name,width,height','-of','json',name]))
+        video=next(x for x in data['streams'] if x['codec_type']=='video')
+        assert video['codec_name']=='h264' and (video['width'],video['height'])==size
+        assert any(x['codec_type']=='audio' and x['codec_name']=='aac' for x in data['streams'])
+assert sum(x.stat().st_size for x in Path('.').iterdir())<=8*1024*1024
+print('Flat multi-rendition video diagnostic output verified')
+PY

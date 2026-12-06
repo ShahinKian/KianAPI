@@ -66,9 +66,9 @@ internal static class LiveRenditionSnapshot
 
     // Only closed, validated graphs can be copied. Publish atomically using a sibling staging directory.
     // The calling operator must provide a private, already provisioned parent directory.
-    internal static async Task<bool> PublishAsync(LiveRenditionOutput output,string target,bool rolling,CancellationToken ct)
+    internal static async Task<bool> PublishAsync(LiveRenditionOutput output,string target,bool rolling,CancellationToken ct,bool video=false)
     {
-        if(!output.Validate(rolling))return false;
+        if(!output.Validate(rolling,video))return false;
         var parent=Path.GetDirectoryName(target);
         if(parent is null || !SafeDirectory(parent) || Directory.Exists(target))return false;
         var staging=Path.Combine(parent,".stage-"+Guid.NewGuid().ToString("N"));
@@ -77,7 +77,7 @@ internal static class LiveRenditionSnapshot
         else Directory.CreateDirectory(staging);
         try
         {
-            foreach(var name in output.ReferencedResources())
+            foreach(var name in output.ReferencedResources(video))
             {
                 ct.ThrowIfCancellationRequested();
                 var bytes=await ReadAsync(output.DirectoryPath,name,ct);
