@@ -15,6 +15,7 @@ public static class StreamingEndpoints
         LiveIngestManagement.Map(group);
         LivePublisherEndpoints.Map(group);
         LiveRuntimeEndpoints.Map(group);
+        LiveAudienceEndpoints.Map(group);
         MediaMtxAuthEndpoints.Map(app);
         group.MapPost("/centers/{center:guid}/channels", Create);
         group.MapPost("/channels/{channel:guid}/sources", AddSource).RequireAuthorization("PlatformAdmin");

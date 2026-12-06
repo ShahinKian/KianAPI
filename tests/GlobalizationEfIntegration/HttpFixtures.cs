@@ -819,6 +819,29 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     using var runtimeJson=JsonDocument.Parse(await runtimeResponse.Content.ReadAsStringAsync(ct));
                     Check(runtimeJson.RootElement.GetProperty("status").GetString()=="Online" && !runtimeJson.RootElement.GetProperty("deliveryAvailable").GetBoolean(),"runtime not delivery authorization");
                 }
+                var audiencePath=streaming+$"/channels/{liveChannelId:D}/audience";
+                using(var audienceResponse=await Send(HttpMethod.Post,audiencePath+"/sessions",3))
+                    Check(audienceResponse.StatusCode==HttpStatusCode.NotFound,"foreign audience admission denied");
+                Guid audienceId;
+                using(var audienceResponse=await Send(HttpMethod.Post,audiencePath+"/sessions",2))
+                {
+                    Check(audienceResponse.StatusCode==HttpStatusCode.OK,"member audience reservation");
+                    using var audienceJson=JsonDocument.Parse(await audienceResponse.Content.ReadAsStringAsync(ct));
+                    audienceId=audienceJson.RootElement.GetProperty("id").GetGuid();
+                    Check(!audienceJson.RootElement.GetProperty("deliveryAvailable").GetBoolean(),"reservation not media authorization");
+                }
+                using(var audienceResponse=await Send(HttpMethod.Put,audiencePath+$"/sessions/{audienceId:D}/heartbeat",1))
+                    Check(audienceResponse.StatusCode==HttpStatusCode.NotFound,"other user heartbeat denied");
+                using(var audienceResponse=await Send(HttpMethod.Put,audiencePath+$"/sessions/{audienceId:D}/heartbeat",2))
+                    Check(audienceResponse.StatusCode==HttpStatusCode.OK,"own audience heartbeat");
+                using(var audienceResponse=await Send(HttpMethod.Get,audiencePath+"/summary",1))
+                {
+                    Check(audienceResponse.StatusCode==HttpStatusCode.OK,"owner audience summary");
+                    using var audienceJson=JsonDocument.Parse(await audienceResponse.Content.ReadAsStringAsync(ct));
+                    Check(audienceJson.RootElement.GetProperty("activeSessions").GetInt32()==1,"one active reservation");
+                }
+                using(var audienceResponse=await Send(HttpMethod.Delete,audiencePath+$"/sessions/{audienceId:D}",2))
+                    Check(audienceResponse.StatusCode==HttpStatusCode.NoContent,"audience reservation ended");
                 using(var runtimeResponse=await Send(HttpMethod.Get,streaming+$"/channels/{liveChannelId:D}/runtime",3))
                     Check(runtimeResponse.StatusCode==HttpStatusCode.NotFound,"foreign runtime denied");
                 await db.LivePublisherLeases.Where(x=>x.Id==pilotLease.Value).ExecuteUpdateAsync(x=>x.SetProperty(y=>y.LastReadyUtc,(DateTimeOffset?)DateTimeOffset.UtcNow.AddSeconds(-13)),ct);
