@@ -1000,6 +1000,10 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                         Check(response.StatusCode==HttpStatusCode.NotFound,"recording preview disabled");
                     using(var response=await Send(HttpMethod.Post,recordingPath+$"/{Guid.NewGuid():D}/convert",1))
                         Check(response.StatusCode==HttpStatusCode.NotFound,"recording conversion disabled");
+                    app.Configuration["LiveStreaming:Recording:ConversionEnabled"]="true";
+                    using(var response=await Send(HttpMethod.Post,recordingPath+$"/{Guid.NewGuid():D}/convert",3))
+                        Check(response.StatusCode==HttpStatusCode.NotFound,"foreign conversion denied even without storage services");
+                    app.Configuration["LiveStreaming:Recording:ConversionEnabled"]="false";
                     Check(LiveRecordingConversion.Arguments(false).Contains("a1_index.m3u8") && LiveRecordingConversion.Arguments(true).Contains("v1_index.m3u8"),"fixed archive conversion inputs");
 
                     var discovery=audiencePath+$"/sessions/{audienceId:D}/renditions";

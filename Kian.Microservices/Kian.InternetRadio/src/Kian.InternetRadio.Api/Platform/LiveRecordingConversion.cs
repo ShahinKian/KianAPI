@@ -22,7 +22,7 @@ internal static class LiveRecordingConversion
         "-movflags","+faststart",video?"recording.mp4":"recording.m4a"];
 
     private static async Task<IResult> Convert(Guid tenant,Guid channel,Guid recording,StreamingDbContext db,LibraryDbContext library,
-        MediaAssetDbContext assets,MediaStorageRouter router,MediaStorageQuota quota,TenantPermissionService permissions,
+        MediaAssetDbContext assets,TenantPermissionService permissions,
         TenantAccess access,ClaimsPrincipal user,HttpContext http,IConfiguration config,CancellationToken ct)
     {
         http.Response.Headers.CacheControl="private, no-store";
@@ -36,6 +36,10 @@ internal static class LiveRecordingConversion
             var row=await LiveRecordingPlayback.Eligible(db,tenant,channel,recording,DateTimeOffset.UtcNow).SingleOrDefaultAsync(ct);
             if(row?.ExportContentId is not Guid content)return Results.NotFound();
             if(!await library.Contents.AsNoTracking().AnyAsync(x=>x.Id==content && x.TenantId==tenant && x.Status=="Draft" && x.MediaKind==policy.MediaKind,ct))return Results.NotFound();
+            // Optional storage services must not be inferred as request-body parameters in a storage-free host.
+            var router=http.RequestServices.GetService<MediaStorageRouter>();
+            var quota=http.RequestServices.GetService<MediaStorageQuota>();
+            if(router is null || quota is null)return Results.StatusCode(503);
             // The recording ID is a deterministic asset ID, so a retry never creates a second asset.
             var existing=await assets.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==recording,ct);
             if(existing is not null)
