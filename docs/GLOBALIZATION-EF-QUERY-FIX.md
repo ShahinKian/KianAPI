@@ -1,0 +1,2 @@
+# CI 194 translation correction
+Real SQL integration exposed a positional record constructor projection that EF could not compose with a downstream Where. Replace content and category projections with member initializers; preserve scalar values, tenant and rights predicates, language fallback and server-side filtering. No client evaluation or fixture removal. Existing SQL integration remains mandatory on this fix; new run must confirm translation. Other composed projections remain subject to runtime coverage.

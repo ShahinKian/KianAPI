@@ -8,8 +8,19 @@ namespace Kian.InternetRadio.Api.Platform;
 // Apply only to an already authorized content query. Never use as an access gate.
 internal static class LocalizedContent
 {
-    internal sealed record View(Guid Id,string Title,string Description,string Kind,string Structure,
-        string MediaKind,string Language,long? DurationMilliseconds,DateTimeOffset CreatedUtc,string? TranslationCulture);
+    internal sealed class View
+    {
+        public Guid Id {get;init;}
+        public string Title {get;init;}="";
+        public string Description {get;init;}="";
+        public string Kind {get;init;}="";
+        public string Structure {get;init;}="";
+        public string MediaKind {get;init;}="";
+        public string Language {get;init;}="";
+        public long? DurationMilliseconds {get;init;}
+        public DateTimeOffset CreatedUtc {get;init;}
+        public string? TranslationCulture {get;init;}
+    }
     private static string[] Candidates(HttpContext http)
     {
         if(http.Items["Kian.ResolvedCulture"] is not string selected) return [];
@@ -30,9 +41,14 @@ internal static class LocalizedContent
             let translation=db.ContentTranslations.AsNoTracking()
                 .Where(t=>t.TenantId==c.TenantId && t.ContentId==c.Id && candidates.Contains(t.Culture))
                 .OrderByDescending(t=>t.Culture.Length).ThenBy(t=>t.Culture).FirstOrDefault()
-            select new View(c.Id,translation==null?c.Title:translation.Title,
-                translation==null?c.Description:translation.Description,c.Kind,c.Structure,c.MediaKind,
-                c.Language,c.DurationMilliseconds,c.CreatedUtc,translation==null?null:translation.Culture);
+            select new View
+            {
+                Id=c.Id,Title=translation==null?c.Title:translation.Title,
+                Description=translation==null?c.Description:translation.Description,
+                Kind=c.Kind,Structure=c.Structure,MediaKind=c.MediaKind,Language=c.Language,
+                DurationMilliseconds=c.DurationMilliseconds,CreatedUtc=c.CreatedUtc,
+                TranslationCulture=translation==null?null:translation.Culture
+            };
     }
     internal static IQueryable<CategoryView> Categories(LibraryDbContext db,IQueryable<ContentCategory> authorized,HttpContext http)
     {
@@ -41,8 +57,17 @@ internal static class LocalizedContent
             let translation=db.CategoryTranslations.AsNoTracking()
                 .Where(t=>t.TenantId==c.TenantId && t.CategoryId==c.Id && candidates.Contains(t.Culture))
                 .OrderByDescending(t=>t.Culture.Length).ThenBy(t=>t.Culture).FirstOrDefault()
-            select new CategoryView(c.Id,translation==null?c.Name:translation.Name,c.Slug,
-                translation==null?null:translation.Culture);
+            select new CategoryView
+            {
+                Id=c.Id,Name=translation==null?c.Name:translation.Name,Slug=c.Slug,
+                TranslationCulture=translation==null?null:translation.Culture
+            };
     }
-    internal sealed record CategoryView(Guid Id,string Name,string Slug,string? TranslationCulture);
+    internal sealed class CategoryView
+    {
+        public Guid Id {get;init;}
+        public string Name {get;init;}="";
+        public string Slug {get;init;}="";
+        public string? TranslationCulture {get;init;}
+    }
 }
