@@ -23,8 +23,19 @@ public sealed class LearningDbContext(DbContextOptions<LearningDbContext> option
     public DbSet<ClassroomSeat> ClassroomSeats=>Set<ClassroomSeat>();
     public DbSet<ClassroomAttendance> ClassroomAttendance=>Set<ClassroomAttendance>();
     public DbSet<ClassroomLiveLink> ClassroomLiveLinks=>Set<ClassroomLiveLink>();
+    public DbSet<ClassroomInteractivePolicy> ClassroomInteractivePolicies=>Set<ClassroomInteractivePolicy>();
+    public DbSet<ClassroomParticipation> ClassroomParticipations=>Set<ClassroomParticipation>();
     protected override void OnModelCreating(ModelBuilder b)
     {
+        b.Entity<ClassroomInteractivePolicy>(e=>{
+            e.ToTable("ClassroomInteractivePolicy");e.HasKey(x=>new{x.TenantId,x.CourseId,x.SessionId});
+            e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasOne<ClassroomSession>().WithMany().HasForeignKey(x=>new{x.TenantId,x.CourseId,Id=x.SessionId}).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<ClassroomParticipation>(e=>{
+            e.ToTable("ClassroomParticipation");e.HasKey(x=>new{x.TenantId,x.CourseId,x.SessionId,x.UserId});
+            e.HasOne<ClassroomSession>().WithMany().HasForeignKey(x=>new{x.TenantId,x.CourseId,Id=x.SessionId}).OnDelete(DeleteBehavior.Restrict);
+        });
         b.Entity<ClassroomLiveLink>(e=>{
             e.ToTable("ClassroomLiveLink");e.HasKey(x=>new{x.TenantId,x.CourseId,x.SessionId});
             e.HasIndex(x=>new{x.TenantId,x.ChannelId}).IsUnique();

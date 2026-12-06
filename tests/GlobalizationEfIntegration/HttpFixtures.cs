@@ -1056,7 +1056,51 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 using(var response=await Send(HttpMethod.Get,classroomPath+"/attendance",1))Check(response.StatusCode==HttpStatusCode.OK,"owner classroom roster");
                 using(var response=await Send(HttpMethod.Put,classroomPath+"/attendance/2",1,new{present=true,rowVersion=(byte[]?)null}))
                     Check(response.StatusCode==HttpStatusCode.NotFound,"attendance before session denied");
-                using(var response=await Send(HttpMethod.Delete,classroomPath+"/seat",2))Check(response.StatusCode==HttpStatusCode.NoContent,"student releases classroom seat");
+                var interactive=classroomPath+"/interactive";
+                using(var response=await Send(HttpMethod.Put,interactive+"/policy",2,new{enabled=true,studentPublish=false,rowVersion=(byte[]?)null}))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"student cannot configure interactive room");
+                using(var response=await Send(HttpMethod.Put,interactive+"/policy",1,new{enabled=true,studentPublish=false,rowVersion=(byte[]?)null}))
+                    Check(response.StatusCode==HttpStatusCode.OK,"owner configures interactive room");
+                app.Configuration["Learning:Interactive:Enabled"]="true";
+                app.Configuration["Learning:Interactive:ApiKey"]="fixture-key";
+                app.Configuration["Learning:Interactive:ApiSecret"]="fixture-secret-32-bytes-minimum-123456";
+                app.Configuration["Learning:Interactive:Url"]="wss://fixture.invalid";
+                using(var response=await Send(HttpMethod.Post,interactive+"/join",2))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"early interactive grant denied");
+                await using(var roomScope=app.Services.CreateAsyncScope())
+                {
+                    var learningDb=roomScope.ServiceProvider.GetRequiredService<LearningDbContext>();
+                    var scheduled=await learningDb.ClassroomSessions.SingleAsync(x=>x.TenantId==tenant && x.CourseId==courseId && x.Id==classroomId,ct);
+                    scheduled.StartsUtc=DateTimeOffset.UtcNow.AddMinutes(-1);scheduled.EndsUtc=DateTimeOffset.UtcNow.AddMinutes(10);
+                    await learningDb.SaveChangesAsync(ct);
+                }
+                using(var response=await Send(HttpMethod.Post,interactive+"/join",3))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"foreign interactive grant denied");
+                using(var response=await Send(HttpMethod.Post,interactive+"/join",2))
+                {
+                    Check(response.StatusCode==HttpStatusCode.OK,"reserved student interactive grant");
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                    Check(!json.RootElement.GetProperty("canPublish").GetBoolean(),"student publishing disabled");
+                    var jwt=new JsonWebTokenHandler().ReadJsonWebToken(json.RootElement.GetProperty("token").GetString()!);
+                    Check(jwt.Subject=="2" && jwt.Issuer=="fixture-key","interactive token identity");
+                }
+                using(var response=await Send(HttpMethod.Post,interactive+"/join",1))
+                {
+                    Check(response.StatusCode==HttpStatusCode.OK,"host interactive grant");
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                    Check(json.RootElement.GetProperty("canShareScreen").GetBoolean(),"host screen permission");
+                }
+                using(var response=await Send(HttpMethod.Put,interactive+"/hand",2,new{raised=true}))
+                    Check(response.StatusCode==HttpStatusCode.NoContent,"student requests speaking");
+                using(var response=await Send(HttpMethod.Get,interactive+"/participants",1))
+                    Check(response.StatusCode==HttpStatusCode.OK,"reviewer reads grant evidence");
+                using(var response=await Send(HttpMethod.Get,classroomPath+"/live",2))
+                    Check(response.StatusCode==HttpStatusCode.OK,"active private classroom join");
+                using(var response=await Send(HttpMethod.Put,classroomPath+"/attendance/2",1,new{present=true,rowVersion=(byte[]?)null}))
+                    Check(response.StatusCode==HttpStatusCode.OK,"manual attendance recorded");
+                // Seat release after start must be denied; preserve participation evidence.
+                using(var response=await Send(HttpMethod.Delete,classroomPath+"/seat",2))
+                    Check(response.StatusCode==HttpStatusCode.Conflict,"seat release after start denied");
                 using(var response=await Send(HttpMethod.Put,progressPath,2,new{percent=70}))Check(response.StatusCode==HttpStatusCode.OK,"student progress saved");
                 using(var response=await Send(HttpMethod.Put,progressPath,2,new{percent=10}))
                 {
