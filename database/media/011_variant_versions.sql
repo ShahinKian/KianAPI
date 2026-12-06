@@ -1,6 +1,7 @@
 SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 ALTER TABLE dbo.MediaVariant ADD IsActive bit NOT NULL CONSTRAINT DF_MediaVariant_IsActive DEFAULT 1, RetiredUtc datetimeoffset NULL;
+GO
 DECLARE @constraint sysname;
 SELECT @constraint=kc.name FROM sys.key_constraints kc
 JOIN sys.index_columns a ON a.object_id=kc.parent_object_id AND a.index_id=kc.unique_index_id AND a.key_ordinal=1
@@ -15,5 +16,6 @@ DECLARE @sql nvarchar(600)=N'ALTER TABLE dbo.MediaVariant DROP CONSTRAINT '+QUOT
 EXEC sys.sp_executesql @sql;
 CREATE UNIQUE INDEX IX_MediaVariant_Active ON dbo.MediaVariant(TenantId,AssetId,Format) WHERE IsActive=1;
 ALTER TABLE dbo.MediaAsset ADD ReprocessRequested bit NOT NULL CONSTRAINT DF_MediaAsset_ReprocessRequested DEFAULT 0, RequestedMaxHeight int NULL;
+GO
 ALTER TABLE dbo.MediaAsset ADD CONSTRAINT CK_MediaAsset_RequestedMaxHeight CHECK(RequestedMaxHeight IS NULL OR RequestedMaxHeight IN (360,480,720,1080));
 COMMIT;
