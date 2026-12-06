@@ -1,5 +1,6 @@
 #nullable enable
 using System.Security.Claims;
+using System.Text.Json;
 using Kian.InternetRadio.Api.Tenancy;
 using Kian.InternetRadio.DataAccess.Context;
 using Kian.InternetRadio.DataAccess.Platform;
@@ -14,6 +15,7 @@ public static class AudiencePackageEndpoints
         group.MapGet("/audience/packages/{id:guid}",Read);
         group.MapPut("/audience/packages/{id:guid}",Save);
         group.MapGet("/audience/packages/{id:guid}/members",Members);
+        group.MapGet("/audience/packages/{id:guid}/audit",Audit);
         group.MapPut("/audience/packages/{id:guid}/members/{actor:long}",Assign);
         group.MapGet("/me/audience-packages",Mine);
     }
@@ -53,6 +55,9 @@ public static class AudiencePackageEndpoints
         var ids=input.ContentIds;
         if(await db.Rights.CountAsync(x=>x.TenantId==tenant && ids.Contains(x.ContentId),ct)!=ids.Length)return Results.NotFound();
         var row=await db.AudiencePackages.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
+        var before=row is null?null:JsonSerializer.Serialize(new {row.Name,row.Enabled,
+            ContentIds=await db.AudiencePackageContents.AsNoTracking().Where(x=>x.TenantId==tenant && x.PackageId==id)
+                .OrderBy(x=>x.ContentId).Select(x=>x.ContentId).Take(200).ToArrayAsync(ct)});
         if(row is null)
         {
             if(input.RowVersion is not null)return Results.Conflict();
@@ -65,6 +70,8 @@ public static class AudiencePackageEndpoints
         {
             await db.AudiencePackageContents.Where(x=>x.TenantId==tenant && x.PackageId==id).ExecuteDeleteAsync(ct);
             db.AudiencePackageContents.AddRange(ids.Select(x=>new AudiencePackageContent{TenantId=tenant,PackageId=id,ContentId=x}));
+            db.AudiencePackageAudits.Add(new AudiencePackageAudit{TenantId=tenant,PackageId=id,ActorId=issuer,
+                Action=before is null?"Create":"Update",BeforeJson=before,AfterJson=JsonSerializer.Serialize(new {row.Name,row.Enabled,ContentIds=ids.OrderBy(x=>x).ToArray()}),CreatedUtc=DateTimeOffset.UtcNow});
             await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);
         }
         catch(DbUpdateException){return Results.Conflict();}
@@ -94,6 +101,7 @@ public static class AudiencePackageEndpoints
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         if(!await db.AudiencePackages.AnyAsync(x=>x.TenantId==tenant && x.Id==id && (x.Enabled || input.Revoked),ct))return Results.NotFound();
         var row=await db.AudiencePackageMemberships.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.PackageId==id && x.UserId==actor,ct);
+        var before=row is null?null:JsonSerializer.Serialize(new {row.StartsUtc,row.EndsUtc,row.Revoked});
         if(row is null)
         {
             if(input.Revoked)return Results.NotFound();
@@ -104,8 +112,22 @@ public static class AudiencePackageEndpoints
         if(!input.Revoked)
         {row.StartsUtc=input.StartsUtc.ToUniversalTime();row.EndsUtc=input.EndsUtc.ToUniversalTime();}
         row.Revoked=input.Revoked;row.ActorId=issuer;
+        db.AudiencePackageAudits.Add(new AudiencePackageAudit{TenantId=tenant,PackageId=id,ActorId=issuer,UserId=actor,
+            Action=input.Revoked?"Revoke":before is null?"Assign":"Renew",BeforeJson=before,
+            AfterJson=JsonSerializer.Serialize(new {row.StartsUtc,row.EndsUtc,row.Revoked}),CreatedUtc=DateTimeOffset.UtcNow});
         try{await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);}catch(DbUpdateException){return Results.Conflict();}
         return Results.Ok(new {row.PackageId,row.UserId,row.StartsUtc,row.EndsUtc,row.Revoked,row.RowVersion});
+    }
+    private static async Task<IResult> Audit(Guid tenant,Guid id,LibraryDbContext db,TenantPermissionService permissions,
+        ClaimsPrincipal user,HttpContext http,CancellationToken ct,int page=1,int size=50)
+    {
+        http.Response.Headers.CacheControl="private, no-store";
+        if(!await Allowed(permissions,user,tenant,ct))return Results.NotFound();
+        if(!ValidPage(page,size))return Results.BadRequest();
+        if(!await db.AudiencePackages.AnyAsync(x=>x.TenantId==tenant && x.Id==id,ct))return Results.NotFound();
+        var rows=await db.AudiencePackageAudits.AsNoTracking().Where(x=>x.TenantId==tenant && x.PackageId==id)
+            .OrderByDescending(x=>x.CreatedUtc).ThenBy(x=>x.Id).Skip((page-1)*size).Take(size+1).ToListAsync(ct);
+        return Results.Ok(new {page,size,hasMore=rows.Count>size,items=rows.Take(size)});
     }
     private static async Task<IResult> Mine(Guid tenant,LibraryDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct,int page=1,int size=50)
     {

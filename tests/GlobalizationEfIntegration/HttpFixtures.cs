@@ -443,6 +443,93 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
                 Check(json.RootElement.GetProperty("items").GetArrayLength()==6,"audit contains successful changes only");
             }
+            // Exercise package entitlements independently of the expired direct grant.
+            using(var r=await Send(HttpMethod.Get,accessPath,1))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK,"read current content policy");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                policyVersion=json.RootElement.GetProperty("rowVersion").GetString()!;
+            }
+            using(var r=await Send(HttpMethod.Put,accessPath,1,new {mode="GrantRequired",rowVersion=policyVersion}))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK,"restrict content for package tests");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                policyVersion=json.RootElement.GetProperty("rowVersion").GetString()!;
+            }
+            var packages=$"/api/v1/tenants/{tenant:D}/library/audience/packages";
+            var packageOne=packages+"/"+Guid.NewGuid().ToString("D");
+            var packageTwo=packages+"/"+Guid.NewGuid().ToString("D");
+            async Task<string> PackageWrite(string path,Guid[] ids,bool enabled=true,string? rowVersion=null)
+            {
+                using var r=await Send(HttpMethod.Put,path,1,new {name="Fixture package",enabled,contentIds=ids,rowVersion});
+                Check(r.StatusCode==HttpStatusCode.OK,"package saved");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                return json.RootElement.GetProperty("rowVersion").GetString()!;
+            }
+            async Task<string> PackageMember(string path,bool revoked=false,string? rowVersion=null)
+            {
+                using var r=await Send(HttpMethod.Put,path+"/members/2",1,new {startsUtc=grantNow.AddMinutes(-1),endsUtc=grantNow.AddHours(1),revoked,rowVersion});
+                Check(r.StatusCode==HttpStatusCode.OK,"package membership saved");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                return json.RootElement.GetProperty("rowVersion").GetString()!;
+            }
+            var packageVersion=await PackageWrite(packageOne,[content]);
+            var packageVersionTwo=await PackageWrite(packageTwo,[content]);
+            using(var r=await Send(HttpMethod.Put,packageOne,2,new {name="Unauthorized",enabled=true,contentIds=new[]{content},rowVersion=packageVersion}))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"viewer cannot edit package");
+            using(var r=await Send(HttpMethod.Put,packageOne+"/members/3",1,new {startsUtc=grantNow.AddMinutes(-1),endsUtc=grantNow.AddHours(1),revoked=false}))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"foreign package member denied");
+            var memberVersion=await PackageMember(packageOne);
+            var memberVersionTwo=await PackageMember(packageTwo);
+            var packageSession=await Start();
+            using(var r=await Send(HttpMethod.Get,catalog+"/"+content.ToString("D")+"/my-access",2))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK,"package entitlement visible");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                Check(json.RootElement.GetProperty("access").GetProperty("state").GetString()=="Package","expired direct grant replaced by active package access");
+            }
+            using(var r=await Send(HttpMethod.Get,$"/api/v1/tenants/{tenant:D}/library/me/audience-packages",2))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK && r.Headers.CacheControl?.NoStore==true,"own package inventory");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                Check(json.RootElement.GetProperty("items").GetArrayLength()==2,"both memberships visible");
+            }
+            _=await PackageMember(packageOne,true,memberVersion);
+            using(var r=await Send(HttpMethod.Put,Session(packageSession)+"/heartbeat",2))
+                Check(r.StatusCode==HttpStatusCode.OK,"overlapping package preserves access");
+            using(var r=await Send(HttpMethod.Put,packageOne+"/members/2",1,new {startsUtc=grantNow.AddMinutes(-1),endsUtc=grantNow.AddHours(1),revoked=false,rowVersion=memberVersion}))
+                Check(r.StatusCode==HttpStatusCode.Conflict,"stale membership cannot restore access");
+            packageVersionTwo=await PackageWrite(packageTwo,[],true,packageVersionTwo);
+            using(var r=await Send(HttpMethod.Put,Session(packageSession)+"/heartbeat",2))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"content removed from final package denies renewal");
+            packageVersionTwo=await PackageWrite(packageTwo,[content],true,packageVersionTwo);
+            using(var r=await Send(HttpMethod.Put,Session(packageSession)+"/heartbeat",2))
+                Check(r.StatusCode==HttpStatusCode.OK,"restored package content allows renewal");
+            packageVersionTwo=await PackageWrite(packageTwo,[content],false,packageVersionTwo);
+            using(var r=await Send(HttpMethod.Put,Session(packageSession)+"/heartbeat",2))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"disabled package denies renewal");
+            packageVersionTwo=await PackageWrite(packageTwo,[content],true,packageVersionTwo);
+            // Expiry is derived from the membership window, without sleeping or altering application time.
+            await using(var scope=app.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
+                await db.AudiencePackageMemberships.Where(x=>x.TenantId==tenant && x.UserId==2 && !x.Revoked)
+                    .ExecuteUpdateAsync(x=>x.SetProperty(y=>y.EndsUtc,grantNow.AddSeconds(-1)),ct);
+            }
+            using(var r=await Send(HttpMethod.Put,Session(packageSession)+"/heartbeat",2))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"expired package denies renewal");
+            using(var r=await Send(HttpMethod.Delete,Session(packageSession),2))
+                Check(r.StatusCode==HttpStatusCode.NoContent,"package session can close");
+            using(var r=await Send(HttpMethod.Get,packageOne+"/audit",1))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK && r.Headers.CacheControl?.NoStore==true,"package audit no-store");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                Check(json.RootElement.GetProperty("items").GetArrayLength()==3,"audit only successful create assign revoke");
+            }
+            using(var r=await Send(HttpMethod.Get,packageOne+"/audit",3))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"foreign package audit denied");
+            using(var r=await Send(HttpMethod.Put,accessPath,1,new {mode="Free",rowVersion=policyVersion}))
+                Check(r.StatusCode==HttpStatusCode.OK,"restore free policy after package tests");
             // Newly restricted content invalidates an unpinned existing session.
             var regionalSession=await Start();
             await using(var scope=app.Services.CreateAsyncScope())

@@ -16,6 +16,7 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
     public DbSet<DrmPolicyAudit> DrmPolicyAudits => Set<DrmPolicyAudit>();
     public DbSet<HlsKeyVersion> HlsKeyVersions => Set<HlsKeyVersion>();
     public DbSet<HlsKeyLifecycleAudit> HlsKeyLifecycleAudits => Set<HlsKeyLifecycleAudit>();
+    public DbSet<AudiencePackageAudit> AudiencePackageAudits => Set<AudiencePackageAudit>();
     public DbSet<AudiencePackage> AudiencePackages => Set<AudiencePackage>();
     public DbSet<AudiencePackageContent> AudiencePackageContents => Set<AudiencePackageContent>();
     public DbSet<AudiencePackageMembership> AudiencePackageMemberships => Set<AudiencePackageMembership>();
@@ -210,6 +211,13 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
             e.Property(x=>x.Version).HasMaxLength(32).IsUnicode(false);
             e.Property(x=>x.Action).HasMaxLength(20);
             e.HasIndex(x=>new { x.Version,x.CreatedUtc });
+        });
+        model.Entity<AudiencePackageAudit>(e=>
+        {
+            e.ToTable("AudiencePackageAudit");e.HasKey(x=>x.Id);
+            e.Property(x=>x.Action).HasMaxLength(20).IsUnicode(false);
+            e.HasOne<AudiencePackage>().WithMany().HasForeignKey(x=>new {x.TenantId,x.PackageId}).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x=>new {x.TenantId,x.PackageId,x.CreatedUtc,x.Id});
         });
         model.Entity<AudiencePackage>(e=>
         {
