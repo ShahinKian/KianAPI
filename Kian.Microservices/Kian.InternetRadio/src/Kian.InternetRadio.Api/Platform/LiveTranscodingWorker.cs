@@ -107,7 +107,7 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
                 {reason="LeaseLost";break;}
                 if(timer.Elapsed>=TimeSpan.FromSeconds(2))
                 {
-                    deadline=await admission.RenewAsync(tenant,channel,publisher,lease,worker,source,watchdog.Token,rollingProbe?25:10);
+                    deadline=await admission.RenewAsync(tenant,channel,publisher,lease,worker,source,watchdog.Token,rollingProbe||videoProbe?25:10);
                     if(deadline is null){reason="LeaseLost";break;}
                     var remaining=deadline.Value-DateTimeOffset.UtcNow;
                     if(remaining<=TimeSpan.FromSeconds(1)){reason="LeaseLost";break;}

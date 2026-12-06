@@ -34,6 +34,10 @@ internal sealed class LiveTranscodingScheduler(IServiceScopeFactory scopes,LiveT
         if(config.GetValue<bool>("LiveStreaming:Transcoding:SnapshotPublishingEnabled") &&
             (string.IsNullOrWhiteSpace(snapshotRoot) || !Path.IsPathFullyQualified(snapshotRoot) ||
              !LiveRenditionSnapshot.SafeDirectory(snapshotRoot)))return;
+        var archiveRoot=config.GetValue<bool>("LiveStreaming:Recording:Enabled")?config["LiveStreaming:Recording:Root"]:null;
+        if(archiveRoot is not null && (!Path.IsPathFullyQualified(archiveRoot) || !LiveRenditionSnapshot.SafeDirectory(archiveRoot) ||
+            snapshotRoot is null || Path.GetFullPath(archiveRoot).TrimEnd(Path.DirectorySeparatorChar).Equals(Path.GetFullPath(snapshotRoot).TrimEnd(Path.DirectorySeparatorChar),StringComparison.OrdinalIgnoreCase)))return;
+        if(archiveRoot is not null)await LiveRecordingArchive.SweepAsync(db,archiveRoot,now,ct);
         if(snapshotRoot is not null)
             await LiveRenditionCleanup.SweepAsync(db,snapshotRoot,now,ct);
         var rolling=config.GetValue<bool>("LiveStreaming:Transcoding:RollingProbeEnabled") && config.GetValue<bool>("LiveStreaming:Transcoding:OutputProbeEnabled");
@@ -64,5 +68,30 @@ internal sealed class LiveTranscodingScheduler(IServiceScopeFactory scopes,LiveT
         if(claim is null)return;
         await worker.RunReservedProbeAsync(admission,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value,
             workerId,candidate.SourceId,profile,Path.GetTempPath(),ct,relaySecret,outputProbe,rolling,snapshotRoot,video);
+        if(archiveRoot is not null && snapshotRoot is not null &&
+            await db.LiveChannelRows.AsNoTracking().AnyAsync(x=>x.TenantId==candidate.TenantId && x.Id==candidate.ChannelId && x.RecordingEnabled,ct))
+        {
+            var sourcePath=LiveRenditionSnapshot.DirectoryFor(snapshotRoot,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value);
+            if(sourcePath is not null && LiveRenditionSnapshot.SafeDirectory(sourcePath))
+            {
+                var target=LiveRenditionSnapshot.Provision(archiveRoot,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value);
+                if(target is not null && !Directory.Exists(target))
+                {
+                    using var copy=LiveRenditionOutput.Create(claim.Value);
+                    foreach(var file in new DirectoryInfo(sourcePath).EnumerateFiles().Take(41))
+                    {
+                        var bytes=await LiveRenditionSnapshot.ReadAsync(sourcePath,file.Name,ct);
+                        if(bytes is null)break;
+                        await File.WriteAllBytesAsync(Path.Combine(copy.DirectoryPath,file.Name),bytes,ct);
+                    }
+                    if(await LiveRenditionSnapshot.PublishAsync(copy,target,rolling,ct,video))
+                    {
+                        if(!await LiveRecordingArchive.RegisterAsync(db,archiveRoot,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value,
+                            config.GetValue<long>("LiveStreaming:Recording:TenantBytes",67108864),ct))
+                            LiveRenditionSnapshot.DeleteGeneration(archiveRoot,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value);
+                    }
+                }
+            }
+        }
     }
 }

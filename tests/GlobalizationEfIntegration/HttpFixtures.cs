@@ -989,6 +989,14 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                         Check(await LiveRenditionSnapshot.PublishAsync(output,target,false,ct),"delivery fixture published");
                     }
                     Check(await encoderAdmission.ReleaseAsync(tenant,generation,deliveryWorker,ct,"Completed"),"delivery fixture completed");
+                    var recordingPath=streaming+$"/channels/{liveChannelId:D}/recordings";
+                    using(var response=await Send(HttpMethod.Get,recordingPath,1))
+                        Check(response.StatusCode==HttpStatusCode.OK,"owner recording catalog");
+                    using(var response=await Send(HttpMethod.Get,recordingPath,3))
+                        Check(response.StatusCode==HttpStatusCode.NotFound,"foreign recording catalog denied");
+                    Check(!await LiveRecordingArchive.RegisterAsync(db,deliveryRoot,other,liveChannelId,pilotLease.Value,generation,67108864,ct),"foreign archive registration denied");
+                    Check(!await LiveRecordingArchive.RegisterAsync(db,deliveryRoot,tenant,liveChannelId,pilotLease.Value,generation,1,ct),"invalid archive budget denied");
+
                     var discovery=audiencePath+$"/sessions/{audienceId:D}/renditions";
                     var master=discovery+$"/{generation:D}/master.m3u8";
                     var segment=discovery+$"/{generation:D}/a0_seg000000.ts";

@@ -70,6 +70,12 @@ public sealed class LiveHealth
 
 public sealed class LiveRecording
 {
+    public Guid? TenantId {get;set;}
+    public Guid? PublisherLeaseId {get;set;}
+    public Guid? GenerationId {get;set;}
+    public DateTimeOffset? RetainUntilUtc {get;set;}
+    public long SizeBytes {get;set;}
+    public Guid? ExportContentId {get;set;}
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid ChannelId { get; set; }
     public DateTimeOffset StartedUtc { get; set; }
