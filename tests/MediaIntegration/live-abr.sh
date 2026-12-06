@@ -38,3 +38,28 @@ assert len(durations[0])==len(durations[1])
 assert all(abs(a-b)<0.05 for a,b in zip(*durations)),durations
 print('Synthetic multi-rendition FFmpeg HLS ladder verified')
 PY
+
+# Audio-only two-rendition output matches the diagnostic worker's flat resource names.
+mkdir -p audio
+cd audio
+timeout 20s ffmpeg -hide_banner -loglevel error -nostdin -f lavfi -i sine=frequency=440:sample_rate=44100 \
+ -map 0:a:0 -map 0:a:0 -c:a aac -b:a:0 64k -b:a:1 128k -threads:a 1 -t 5 \
+ -f hls -hls_time 1 -hls_list_size 6 -hls_flags temp_file+independent_segments \
+ -master_pl_name master.m3u8 -var_stream_map 'a:0 a:1' -hls_segment_filename 'a%v_seg%06d.ts' 'a%v_index.m3u8'
+python3 - <<'PY'
+from pathlib import Path
+import subprocess
+master=Path('master.m3u8').read_text()
+assert master.count('#EXT-X-STREAM-INF:')==2
+for i in range(2):
+    text=Path(f'a{i}_index.m3u8').read_text()
+    assert '#EXT-X-ENDLIST' in text
+    segments=[x for x in text.splitlines() if x and not x.startswith('#')]
+    assert 3<=len(segments)<=6
+    for name in segments:
+        assert name.startswith(f'a{i}_seg') and Path(name).stat().st_size>0
+        codec=subprocess.check_output(['ffprobe','-v','error','-select_streams','a:0','-show_entries','stream=codec_name','-of','csv=p=0',name],text=True)
+        assert 'aac' in codec
+assert sum(x.stat().st_size for x in Path('.').iterdir())<=8*1024*1024
+print('Audio multi-rendition HLS diagnostic output verified')
+PY

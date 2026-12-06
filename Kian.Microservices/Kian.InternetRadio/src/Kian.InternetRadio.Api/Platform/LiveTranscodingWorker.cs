@@ -79,7 +79,7 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
     // Run only under an existing short-lived distributed reservation, and stop on loss of readiness.
     // Probe output is discarded; a future publisher must implement destination fencing separately.
     internal async Task RunReservedProbeAsync(LiveTranscodingAdmission admission,Guid tenant,Guid channel,Guid publisher,
-        Guid lease,Guid worker,Guid source,LiveTranscodingProfiles.Profile profile,string directory,CancellationToken ct,string? relaySecret=null)
+        Guid lease,Guid worker,Guid source,LiveTranscodingProfiles.Profile profile,string directory,CancellationToken ct,string? relaySecret=null,bool outputProbe=false)
     {
         var reason="Failed";
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -94,7 +94,9 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
             var initialRemaining=deadline.Value-DateTimeOffset.UtcNow;
             if(initialRemaining<=TimeSpan.FromSeconds(1)){reason="LeaseLost";return;}
             watchdog.CancelAfter(initialRemaining<TimeSpan.FromSeconds(6)?initialRemaining-TimeSpan.FromMilliseconds(500):TimeSpan.FromSeconds(6));
-            task=ProbeAsync(tenant,channel,source,profile,directory,watchdog.Token,relaySecret,lease,worker);
+            task=outputProbe
+                ? OutputProbeAsync(tenant,channel,source,lease,worker,relaySecret!,watchdog.Token)
+                : ProbeAsync(tenant,channel,source,profile,directory,watchdog.Token,relaySecret,lease,worker);
             var timer=Stopwatch.StartNew();
             while(!task.IsCompleted)
             {
@@ -128,6 +130,32 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
                 using var cleanup=new CancellationTokenSource(TimeSpan.FromSeconds(3));
                 await admission.ReleaseAsync(tenant,lease,worker,cleanup.Token,reason);
             }
+        }
+    }
+
+    private async Task<bool> OutputProbeAsync(Guid tenant,Guid channel,Guid source,Guid lease,Guid worker,string secret,CancellationToken ct)
+    {
+        var args=LiveRenditionOutput.Arguments(tenant,channel,source,lease,worker,secret);
+        using var reservation=TryReserve(tenant,2);
+        if(reservation is null)return false;
+        using var output=LiveRenditionOutput.Create(lease);
+        using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var task=MediaProcessRunner.RunAsync("ffmpeg",args,output.DirectoryPath,TimeSpan.FromSeconds(15),stop.Token);
+        try
+        {
+            while(!task.IsCompleted)
+            {
+                await Task.WhenAny(task,Task.Delay(250,stop.Token));
+                if(!output.WithinBudget())throw new InvalidDataException("Live diagnostic output exceeds budget.");
+                stop.Token.ThrowIfCancellationRequested();
+            }
+            await task;
+            return output.Validate();
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            try{await task;}catch(OperationCanceledException) when(stop.IsCancellationRequested){}
         }
     }
 

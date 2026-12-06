@@ -41,12 +41,13 @@ internal sealed class LiveTranscodingScheduler(IServiceScopeFactory scopes,LiveT
         if(candidate is null)return;
         var admission=new LiveTranscodingAdmission(db);
         var profile=LiveTranscodingProfiles.Select("Audio",null,null,720,1)[0];
-        var units=LiveTranscodingWorker.Cost([profile]);
+        var outputProbe=config.GetValue<bool>("LiveStreaming:Transcoding:OutputProbeEnabled");
+        var units=outputProbe?2:LiveTranscodingWorker.Cost([profile]);
         var global=config.GetValue("LiveStreaming:Transcoding:GlobalUnits",4);
         var tenant=config.GetValue("LiveStreaming:Transcoding:TenantUnits",2);
         var claim=await admission.ClaimAsync(candidate.TenantId,candidate.ChannelId,candidate.Id,workerId,units,global,tenant,ct);
         if(claim is null)return;
         await worker.RunReservedProbeAsync(admission,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value,
-            workerId,candidate.SourceId,profile,Path.GetTempPath(),ct,relaySecret);
+            workerId,candidate.SourceId,profile,Path.GetTempPath(),ct,relaySecret,outputProbe);
     }
 }

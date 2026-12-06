@@ -21,6 +21,7 @@ services:
     environment:
       ConnectionStrings__Streaming: "${KIAN_STREAMING_DB:?Set Streaming connection string}"
       LiveStreaming__Transcoding__ProbeEnabled: "true"
+      LiveStreaming__Transcoding__OutputProbeEnabled: "false"
       LiveStreaming__Transcoding__RelaySecret: "${KIAN_RELAY_SECRET:?Set dedicated relay secret}"
       LiveStreaming__Transcoding__GlobalUnits: "4"
       LiveStreaming__Transcoding__TenantUnits: "2"

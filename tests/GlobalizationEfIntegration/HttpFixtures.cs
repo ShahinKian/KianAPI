@@ -857,6 +857,30 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 Check(replacementLease.HasValue,"replacement encoder capacity recovered");
                 Check(await encoderAdmission.ReleaseAsync(tenant,replacementLease.Value,replacementEncoder,ct,"Failed"),"replacement failure recorded");
 
+                using(var output=LiveRenditionOutput.Create(Guid.NewGuid()))
+                {
+                    var outputPath=output.DirectoryPath;
+                    var outputArgs=LiveRenditionOutput.Arguments(tenant,liveChannelId,sourceId,Guid.NewGuid(),encoderWorker,new string('a',64));
+                    Check(outputArgs.Contains("64k") && outputArgs.Contains("128k") && outputArgs.Contains("a%v_index.m3u8"),"bounded audio ladder arguments");
+                    Check(!output.Validate(),"missing output rejected");
+                    File.WriteAllText(Path.Combine(outputPath,"master.m3u8"),"#EXTM3U\nhttps://evil.invalid/index.m3u8\n");
+                    Check(!output.Validate(),"external output playlist rejected");
+                    File.WriteAllText(Path.Combine(outputPath,"master.m3u8"),"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=80000\na0_index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=160000\na1_index.m3u8\n");
+                    for(var rendition=0;rendition<2;rendition++)
+                    {
+                        var manifest="#EXTM3U\n#EXT-X-TARGETDURATION:1\n";
+                        for(var segmentIndex=0;segmentIndex<3;segmentIndex++)
+                        {
+                            var segmentName=$"a{rendition}_seg{segmentIndex:D6}.ts";
+                            manifest+="#EXTINF:1,\n"+segmentName+"\n";
+                            File.WriteAllBytes(Path.Combine(outputPath,segmentName),[1,2,3]);
+                        }
+                        File.WriteAllText(Path.Combine(outputPath,$"a{rendition}_index.m3u8"),manifest+"#EXT-X-ENDLIST\n");
+                    }
+                    Check(output.Validate(),"private output manifest graph validated");
+                    File.WriteAllText(Path.Combine(outputPath,"unexpected.txt"),"invalid");
+                    Check(!output.Validate(),"unexpected output rejected");
+                }
                 var audioProfiles=LiveTranscodingProfiles.Select("Audio",null,null,720,3);
                 var worker=new LiveTranscodingWorker(4,3);
                 using(var reservation=worker.TryReserve(tenant,3))
