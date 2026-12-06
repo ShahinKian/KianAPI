@@ -14,8 +14,9 @@ internal interface ILiveStreamingEngine
 internal sealed class LiveStreamingEngine(StreamingDbContext db):ILiveStreamingEngine
 {
     public Task<Guid?> AdmitAsync(Guid tenant,Guid channel,Guid source,long engine,string key,CancellationToken ct)=>AdmitAsync(tenant,channel,source,engine,key,ct,null);
-    internal async Task<Guid?> AdmitAsync(Guid tenant,Guid channel,Guid source,long engine,string key,CancellationToken ct,Guid? connectionId)
+    internal async Task<Guid?> AdmitAsync(Guid tenant,Guid channel,Guid source,long engine,string key,CancellationToken ct,Guid? connectionId,int windowSeconds=30)
     {
+        if(windowSeconds is <30 or >300 || (connectionId is null && windowSeconds!=30))return null;
         if(engine<=0 || key is null || key.Length!=64)return null;
         byte[] raw;
         try{raw=Convert.FromHexString(key);}catch(FormatException){return null;}
@@ -28,11 +29,11 @@ internal sealed class LiveStreamingEngine(StreamingDbContext db):ILiveStreamingE
             if(credential is null || !CryptographicOperations.FixedTimeEquals(credential.Digest,SHA256.HashData(raw)) ||
                 !await Enabled(tenant,channel,source,ct))return null;
             var open=db.LivePublisherLeases.Where(x=>x.TenantId==tenant && x.ChannelId==channel && x.EndedUtc==null);
-            await open.Where(x=>x.ExpiresUtc<=now || !db.LiveIngestCredentials.Any(c=>c.Id==x.CredentialId && c.RevokedUtc==null && c.ExpiresUtc>now))
+            await open.Where(x=>x.ExpiresUtc<=now || (x.ConnectionId==null && !db.LiveIngestCredentials.Any(c=>c.Id==x.CredentialId && c.RevokedUtc==null && c.ExpiresUtc>now)))
                 .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.EndedUtc,(DateTimeOffset?)now),ct);
             if(await open.AnyAsync(ct))return null;
             var row=new LivePublisherLease{TenantId=tenant,ChannelId=channel,SourceId=source,CredentialId=credential.Id,
-                EngineActorId=engine,ConnectionId=connectionId,StartedUtc=now,ExpiresUtc=now.AddSeconds(30)};
+                EngineActorId=engine,ConnectionId=connectionId,StartedUtc=now,ExpiresUtc=now.AddSeconds(windowSeconds)};
             if(row.ExpiresUtc>credential.ExpiresUtc)row.ExpiresUtc=credential.ExpiresUtc;
             db.LivePublisherLeases.Add(row);await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);return row.Id;
         }
