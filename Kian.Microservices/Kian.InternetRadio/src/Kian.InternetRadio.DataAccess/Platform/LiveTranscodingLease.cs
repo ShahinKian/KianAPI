@@ -14,5 +14,7 @@ public sealed class LiveTranscodingLease
     public DateTimeOffset? HeartbeatUtc {get;set;}
     public string? EndReason {get;set;}
     public DateTimeOffset? EndedUtc {get;set;}
+    public DateTimeOffset? SnapshotCleanedUtc {get;set;}
+    public DateTimeOffset? SnapshotCleanupRetryUtc {get;set;}
     public byte[] RowVersion {get;set;}=[];
 }

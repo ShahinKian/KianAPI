@@ -955,6 +955,68 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     Check(audienceResponse.StatusCode==HttpStatusCode.NotFound,"other user heartbeat denied");
                 using(var audienceResponse=await Send(HttpMethod.Put,audiencePath+$"/sessions/{audienceId:D}/heartbeat",2))
                     Check(audienceResponse.StatusCode==HttpStatusCode.OK,"own audience heartbeat");
+                // Exercise delivery through the actual API and SQL authorization, using synthetic snapshot bytes.
+                var deliveryRoot=Path.Combine(Path.GetTempPath(),"kian-delivery-fixture-"+Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(deliveryRoot);
+                try
+                {
+                    await db.LivePublisherLeases.Where(x=>x.Id==pilotLease.Value).ExecuteUpdateAsync(x=>x.SetProperty(y=>y.LastReadyUtc,(DateTimeOffset?)DateTimeOffset.UtcNow),ct);
+                    var deliveryWorker=Guid.NewGuid();
+                    var deliveryLease=await encoderAdmission.ClaimAsync(tenant,liveChannelId,pilotLease.Value,deliveryWorker,2,4,3,ct);
+                    Check(deliveryLease.HasValue,"snapshot delivery fixture claim");
+                    var generation=deliveryLease.Value;
+                    var target=LiveRenditionSnapshot.Provision(deliveryRoot,tenant,liveChannelId,pilotLease.Value,generation)!;
+                    using(var output=LiveRenditionOutput.Create(generation))
+                    {
+                        File.WriteAllText(Path.Combine(output.DirectoryPath,"master.m3u8"),"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=80000\na0_index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=160000\na1_index.m3u8\n");
+                        for(var i=0;i<2;i++)
+                        {
+                            var manifest="#EXTM3U\n#EXT-X-TARGETDURATION:1\n";
+                            for(var n=0;n<3;n++)
+                            {
+                                var name=$"a{i}_seg{n:D6}.ts";
+                                File.WriteAllBytes(Path.Combine(output.DirectoryPath,name),[1,2,3]);
+                                manifest+="#EXTINF:1,\n"+name+"\n";
+                            }
+                            File.WriteAllText(Path.Combine(output.DirectoryPath,$"a{i}_index.m3u8"),manifest+"#EXT-X-ENDLIST\n");
+                        }
+                        Check(await LiveRenditionSnapshot.PublishAsync(output,target,false,ct),"delivery fixture published");
+                    }
+                    Check(await encoderAdmission.ReleaseAsync(tenant,generation,deliveryWorker,ct,"Completed"),"delivery fixture completed");
+                    var discovery=audiencePath+$"/sessions/{audienceId:D}/renditions";
+                    var master=discovery+$"/{generation:D}/master.m3u8";
+                    var segment=discovery+$"/{generation:D}/a0_seg000000.ts";
+                    app.Configuration["LiveStreaming:Transcoding:SnapshotRoot"]=deliveryRoot;
+                    using(var response=await Send(HttpMethod.Get,master,2))
+                        Check(response.StatusCode==HttpStatusCode.NotFound,"snapshot delivery disabled by default");
+                    app.Configuration["LiveStreaming:Transcoding:SnapshotDeliveryEnabled"]="true";
+                    using(var response=await Send(HttpMethod.Get,discovery,2))
+                    {
+                        Check(response.StatusCode==HttpStatusCode.OK,"authorized snapshot discovery");
+                        using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                        Check(json.RootElement.GetProperty("generation").GetGuid()==generation,"discovered correct generation");
+                    }
+                    using(var response=await Send(HttpMethod.Get,master,2))
+                        Check(response.StatusCode==HttpStatusCode.OK,"authorized master delivery");
+                    using(var response=await Send(HttpMethod.Get,segment,2))
+                        Check(response.StatusCode==HttpStatusCode.OK && (await response.Content.ReadAsByteArrayAsync(ct)).Length==3,"authorized segment delivery");
+                    using(var response=await Send(HttpMethod.Get,master,1))
+                        Check(response.StatusCode==HttpStatusCode.NotFound,"other user snapshot denied");
+                    using(var response=await Send(HttpMethod.Get,discovery,3))
+                        Check(response.StatusCode==HttpStatusCode.NotFound,"foreign snapshot discovery denied");
+                    await db.LiveTranscodingLeases.Where(x=>x.Id==generation).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.EndedUtc,(DateTimeOffset?)DateTimeOffset.UtcNow.AddMinutes(-3)),ct);
+                    using(var response=await Send(HttpMethod.Get,master,2))
+                        Check(response.StatusCode==HttpStatusCode.NotFound,"expired generation denied");
+                    await LiveRenditionCleanup.SweepAsync(db,deliveryRoot,DateTimeOffset.UtcNow,ct);
+                    Check(!Directory.Exists(target),"expired snapshot removed");
+                    Check(await db.LiveTranscodingLeases.AsNoTracking().AnyAsync(x=>x.Id==generation && x.SnapshotCleanedUtc!=null,ct),"cleanup progress persisted");
+                }
+                finally
+                {
+                    app.Configuration["LiveStreaming:Transcoding:SnapshotDeliveryEnabled"]="false";
+                    if(Directory.Exists(deliveryRoot))Directory.Delete(deliveryRoot,true);
+                }
+                await db.LivePublisherLeases.Where(x=>x.Id==pilotLease.Value).ExecuteUpdateAsync(x=>x.SetProperty(y=>y.LastReadyUtc,(DateTimeOffset?)DateTimeOffset.UtcNow),ct);
                 var hlsPath=audiencePath+$"/sessions/{audienceId:D}/hls/index.m3u8";
                 using(var mediaResponse=await Send(HttpMethod.Get,hlsPath,2))
                     Check(mediaResponse.StatusCode==HttpStatusCode.NotFound,"live delivery disabled by default");

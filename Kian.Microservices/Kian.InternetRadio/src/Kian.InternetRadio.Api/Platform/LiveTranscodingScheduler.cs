@@ -35,15 +35,7 @@ internal sealed class LiveTranscodingScheduler(IServiceScopeFactory scopes,LiveT
             (string.IsNullOrWhiteSpace(snapshotRoot) || !Path.IsPathFullyQualified(snapshotRoot) ||
              !LiveRenditionSnapshot.SafeDirectory(snapshotRoot)))return;
         if(snapshotRoot is not null)
-        {
-            // Bounded cleanup, driven by expired SQL generations. No traversal of unknown directories.
-            var cutoff=now.AddMinutes(-2);
-            var old=await db.LiveTranscodingLeases.AsNoTracking().Where(x=>x.EndedUtc<cutoff)
-                .OrderByDescending(x=>x.EndedUtc).Select(x=>new{x.TenantId,x.ChannelId,x.PublisherLeaseId,x.Id})
-                .Take(64).ToListAsync(ct);
-            foreach(var item in old)
-                LiveRenditionSnapshot.DeleteGeneration(snapshotRoot,item.TenantId,item.ChannelId,item.PublisherLeaseId,item.Id);
-        }
+            await LiveRenditionCleanup.SweepAsync(db,snapshotRoot,now,ct);
         var rolling=config.GetValue<bool>("LiveStreaming:Transcoding:RollingProbeEnabled") && config.GetValue<bool>("LiveStreaming:Transcoding:OutputProbeEnabled");
         var requiredUntil=now.AddSeconds(rolling?28:12);
         // Only audio channels with observed publishers; per-publisher cooldown prevents tight retry loops.

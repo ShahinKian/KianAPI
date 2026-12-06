@@ -25,7 +25,7 @@ internal static class LiveRenditionDelivery
         if(grant is null)return Results.NotFound();
         var now=DateTimeOffset.UtcNow;
         var recent=await db.LiveTranscodingLeases.AsNoTracking().Where(x=>x.TenantId==tenant && x.ChannelId==channel &&
-            x.PublisherLeaseId==grant.PublisherId && x.EndReason=="Completed" && x.EndedUtc>=now.AddSeconds(-20) && x.EndedUtc<=now)
+            x.PublisherLeaseId==grant.PublisherId && x.SnapshotCleanedUtc==null && x.EndReason=="Completed" && x.EndedUtc>=now.AddSeconds(-20) && x.EndedUtc<=now)
             .OrderByDescending(x=>x.EndedUtc).Select(x=>x.Id).Take(4).ToListAsync(ct);
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(3));
@@ -77,7 +77,7 @@ internal static class LiveRenditionDelivery
     {
         var now=DateTimeOffset.UtcNow;
         return await db.LiveTranscodingLeases.AsNoTracking().AnyAsync(x=>x.Id==generation && x.TenantId==tenant &&
-            x.ChannelId==channel && x.PublisherLeaseId==publisher && x.EndReason=="Completed" &&
+            x.ChannelId==channel && x.PublisherLeaseId==publisher && x.SnapshotCleanedUtc==null && x.EndReason=="Completed" &&
             x.EndedUtc!=null && x.EndedUtc>=now.AddSeconds(-20) && x.EndedUtc<=now,ct);
     }
 

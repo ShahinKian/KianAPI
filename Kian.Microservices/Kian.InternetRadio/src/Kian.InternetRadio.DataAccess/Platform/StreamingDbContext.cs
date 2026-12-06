@@ -25,6 +25,7 @@ public sealed class StreamingDbContext(DbContextOptions<StreamingDbContext> opti
         {
             e.ToTable("LiveTranscodingLease");e.HasKey(x=>x.Id);
             e.Property(x=>x.EndReason).HasMaxLength(20);
+            e.HasIndex(x=>new{x.SnapshotCleanupRetryUtc,x.EndedUtc}).HasFilter("[SnapshotCleanedUtc] IS NULL AND [EndedUtc] IS NOT NULL");
             e.Property(x=>x.RowVersion).IsRowVersion();
             e.HasOne<LivePublisherLease>().WithMany().HasForeignKey(x=>new{x.TenantId,x.ChannelId,x.PublisherLeaseId})
                 .HasPrincipalKey(x=>new{x.TenantId,x.ChannelId,x.Id}).OnDelete(DeleteBehavior.Restrict);
