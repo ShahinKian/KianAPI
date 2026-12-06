@@ -1029,6 +1029,33 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));Check(json.RootElement.GetProperty("percent").GetInt32()==70,"monotonic progress");
                 }
                 using(var response=await Send(HttpMethod.Get,coursePath+"/progress",3))Check(response.StatusCode==HttpStatusCode.NotFound,"foreign progress denied");
+                using(var response=await Send(HttpMethod.Get,coursePath+"/analytics",2))
+                {
+                    Check(response.StatusCode==HttpStatusCode.OK,"assigned instructor analytics");
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                    Check(json.RootElement.GetProperty("selfReportedAverage").GetDecimal()==70m,"learning average includes missing progress");
+                }
+                using(var response=await Send(HttpMethod.Get,coursePath+"/analytics",3))Check(response.StatusCode==HttpStatusCode.NotFound,"foreign analytics denied");
+                using(var response=await Send(HttpMethod.Put,coursePath+"/offers/USD",1,new{amount=0m,accessDays=7,enabled=true,rowVersion=(byte[]?)null}))
+                    Check(response.StatusCode==HttpStatusCode.OK,"free course offer configured");
+                var freeOrderPath=coursePath+$"/orders/{Guid.NewGuid():D}";
+                using(var response=await Send(HttpMethod.Put,freeOrderPath,2,new{currency="USD",expectedAmount=0m,expectedAccessDays=7}))
+                {
+                    Check(response.StatusCode==HttpStatusCode.OK,"free course fulfillment");
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));Check(json.RootElement.GetProperty("status").GetString()=="Fulfilled","free order fulfilled");
+                }
+                using(var response=await Send(HttpMethod.Put,freeOrderPath,2,new{currency="USD",expectedAmount=0m,expectedAccessDays=7}))
+                    Check(response.StatusCode==HttpStatusCode.OK,"free order retry");
+                using(var response=await Send(HttpMethod.Put,coursePath+$"/orders/{Guid.NewGuid():D}",2,new{currency="USD",expectedAmount=0m,expectedAccessDays=7}))
+                    Check(response.StatusCode==HttpStatusCode.Conflict,"repeated free grant denied");
+                using(var response=await Send(HttpMethod.Get,learning+$"/centers/{center:D}/commerce-report",1))
+                {
+                    Check(response.StatusCode==HttpStatusCode.OK,"owner commerce report");
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));Check(json.RootElement.GetProperty("items").GetArrayLength()==1,"currency reporting of fulfilled free order");
+                }
+                using(var response=await Send(HttpMethod.Get,learning+$"/centers/{center:D}/commerce-report",2))Check(response.StatusCode==HttpStatusCode.NotFound,"student cannot view commerce report");
+                using(var response=await Send(HttpMethod.Put,learning+$"/orders/{orderId:D}/confirm",2,new{amount=25m,currency="EUR",reference="fixture"}))
+                    Check(response.StatusCode==HttpStatusCode.Forbidden,"student cannot confirm payment");
                 using(var response=await Send(HttpMethod.Delete,coursePath+"/enrollments/2",1))Check(response.StatusCode==HttpStatusCode.NoContent,"revoke enrollment");
                 using(var response=await Send(HttpMethod.Put,progressPath,2,new{percent=100}))Check(response.StatusCode==HttpStatusCode.NotFound,"revoked progress denied");
                 var audiencePath=streaming+$"/channels/{liveChannelId:D}/audience";

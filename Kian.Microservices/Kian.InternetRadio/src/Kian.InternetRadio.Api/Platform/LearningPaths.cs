@@ -98,7 +98,7 @@ internal static class LearningPaths
         try{await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);}catch(DbUpdateException){return Results.Conflict();}
         return Results.NoContent();
     }
-    private static async Task<bool> Reviewer(Guid tenant,Guid course,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,bool verify,CancellationToken ct)
+    internal static async Task<bool> Reviewer(Guid tenant,Guid course,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,bool verify,CancellationToken ct)
     {
         var row=await LearningEndpoints.Allowed(db,access,user,tenant,course,false,ct);
         if(row is not {Status:"Published"})return false;

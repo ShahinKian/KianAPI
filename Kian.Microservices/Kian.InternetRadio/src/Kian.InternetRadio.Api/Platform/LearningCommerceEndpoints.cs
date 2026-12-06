@@ -54,7 +54,9 @@ internal static class LearningCommerceEndpoints
     {
         if(!await Eligible(db,row.TenantId,row.CourseId,row.UserId,ct))return false;
         var enrollment=await db.Enrollments.SingleOrDefaultAsync(x=>x.TenantId==row.TenantId && x.CourseId==row.CourseId && x.UserId==row.UserId,ct);
-        if(enrollment is not null && enrollment.RevokedUtc is not null)return false;
+        if(enrollment is not null && (enrollment.RevokedUtc is not null || enrollment.StartsUtc>now))return false;
+        // Free offers are one-time grants, not unlimited renewals across currencies.
+        if(row.Amount==0 && await db.Orders.AnyAsync(x=>x.TenantId==row.TenantId && x.CourseId==row.CourseId && x.UserId==row.UserId && x.Status=="Fulfilled" && x.Amount==0,ct))return false;
         var endBase=enrollment is not null && enrollment.EndsUtc>now?enrollment.EndsUtc:now;
         if(endBase>now.AddDays(366-row.AccessDays))return false;
         if(enrollment is null){enrollment=new(){TenantId=row.TenantId,CourseId=row.CourseId,UserId=row.UserId,StartsUtc=now};db.Enrollments.Add(enrollment);}
