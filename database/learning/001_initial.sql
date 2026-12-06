@@ -19,7 +19,7 @@ CREATE TABLE dbo.LearningEnrollment(TenantId uniqueidentifier NOT NULL,CourseId 
 StartsUtc datetimeoffset NOT NULL,EndsUtc datetimeoffset NOT NULL,RevokedUtc datetimeoffset NULL,RowVersion rowversion NOT NULL,
 PRIMARY KEY(TenantId,CourseId,UserId),FOREIGN KEY(TenantId,CourseId) REFERENCES dbo.LearningCourse(TenantId,Id),CHECK(EndsUtc>StartsUtc));
 CREATE TABLE dbo.LearningProgress(TenantId uniqueidentifier NOT NULL,CourseId uniqueidentifier NOT NULL,LessonId uniqueidentifier NOT NULL,
-UserId bigint NOT NULL,Percent int NOT NULL CHECK(Percent BETWEEN 0 AND 100),UpdatedUtc datetimeoffset NOT NULL,
+UserId bigint NOT NULL,[Percent] int NOT NULL CHECK([Percent] BETWEEN 0 AND 100),UpdatedUtc datetimeoffset NOT NULL,
 PRIMARY KEY(TenantId,CourseId,LessonId,UserId),FOREIGN KEY(TenantId,CourseId,LessonId) REFERENCES dbo.LearningLesson(TenantId,CourseId,Id),
 FOREIGN KEY(TenantId,CourseId,UserId) REFERENCES dbo.LearningEnrollment(TenantId,CourseId,UserId));
 COMMIT;
