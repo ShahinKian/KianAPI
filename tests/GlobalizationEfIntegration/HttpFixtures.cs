@@ -80,7 +80,8 @@ internal static class HttpFixtures
         });
         builder.Services.AddAuthorization(o=>o.AddPolicy("PlatformAdmin",policy=>policy.RequireRole("Admin")));
         builder.Services.AddRateLimiter(o=>o.AddFixedWindowLimiter("tenant-api",l=>
-        {l.PermitLimit=300;l.Window=TimeSpan.FromMinutes(1);}));
+        {// Fixture-only budget: the growing suite executes hundreds of requests in one window.
+            l.PermitLimit=1000;l.Window=TimeSpan.FromMinutes(1);}));
         await using var app=builder.Build();
         app.UseMiddleware<TrustedRegionPeerMiddleware>();
         app.UseRouting();app.UseAuthentication();app.UseAuthorization();app.UseRateLimiter();
