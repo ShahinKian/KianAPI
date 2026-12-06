@@ -27,6 +27,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
     def do_POST(self):
         data=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        print('auth action=%s protocol=%s user=%s' % (data.get('action'),data.get('protocol'),data.get('user')),flush=True)
         if data.get('action')=='read' and data.get('protocol')=='hls' and data.get('user')=='kian-reader' and data.get('password')=='fixture-read':
             self.send_response(200);self.end_headers();return
         if data.get('action')!='publish' or data.get('password')!='fixture':
@@ -36,20 +37,22 @@ class Handler(BaseHTTPRequestHandler):
 HTTPServer(('127.0.0.1',19876),Handler).serve_forever()
 PY
 python3 "$tmp/auth.py" & auth_pid=$!
-docker run -d --name "$name" --network host -e MTX_AUTHHTTPADDRESS=http://127.0.0.1:19876/auth -e MTX_HLSVARIANT=fmp4 -v "$PWD/deploy/live/mediamtx.yml:/mediamtx.yml:ro" bluenviron/mediamtx:1.22.1 >/dev/null
+docker run -d --name "$name" --network host -e MTX_AUTHHTTPADDRESS=http://127.0.0.1:19876/auth -e MTX_LOGLEVEL=debug -e MTX_HLS=yes -e MTX_HLSVARIANT=fmp4 -e MTX_HLSALWAYSREMUX=yes -e MTX_HLSSEGMENTDURATION=1s -e MTX_HLSSEGMENTCOUNT=3 -v "$PWD/deploy/live/mediamtx.yml:/mediamtx.yml:ro" bluenviron/mediamtx:1.22.1 >/dev/null
 for i in $(seq 1 30); do
   if (echo >/dev/tcp/127.0.0.1/1935) 2>/dev/null; then break; fi
   sleep 1
 done
 path=live/11111111111111111111111111111111/22222222222222222222222222222222/33333333333333333333333333333333
 stage=publish
-timeout 65s ffmpeg -hide_banner -loglevel error -re -f lavfi -i sine=frequency=440:sample_rate=44100 -t 60 -c:a aac -f flv "rtmp://127.0.0.1:1935/$path?user=publisher&pass=fixture" & pub=$!
+timeout 65s ffmpeg -hide_banner -loglevel error -re -f lavfi -i testsrc2=size=320x240:rate=25 -f lavfi -i sine=frequency=440:sample_rate=44100 -t 60 -c:v libx264 -preset ultrafast -tune zerolatency -pix_fmt yuv420p -g 25 -keyint_min 25 -sc_threshold 0 -c:a aac -f flv "rtmp://127.0.0.1:1935/$path?user=publisher&pass=fixture" & pub=$!
 base="http://127.0.0.1:8888/$path"
 stage=master
 ready=0
-for i in $(seq 1 15); do
+for i in $(seq 1 35); do
   kill -0 "$pub" 2>/dev/null || { echo "Publisher stopped before HLS was ready"; exit 1; }
-  if curl --max-time 4 -fsS -u kian-reader:fixture-read "$base/index.m3u8" > "$tmp/master" && grep -q '^#EXTM3U' "$tmp/master"; then ready=1;break;fi
+  status="$(curl --max-time 4 -sS -u kian-reader:fixture-read -o "$tmp/master" -w '%{http_code}' "$base/index.m3u8" || true)"
+  echo "HLS master attempt $i: HTTP $status"
+  if [[ "$status" == 200 ]] && grep -q '^#EXTM3U' "$tmp/master"; then ready=1;break;fi
   sleep .5
 done
 [[ "$ready" == 1 ]]
