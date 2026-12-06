@@ -86,11 +86,11 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
         // Keep this pilot bounded even when reservations can renew.
         stop.CancelAfter(TimeSpan.FromSeconds(20));
         Task<bool>? task=null;
+        using var watchdog=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         try
         {
             var deadline=await admission.RenewAsync(tenant,channel,publisher,lease,worker,source,stop.Token,rollingProbe||videoProbe?25:10);
             if(deadline is null){reason="LeaseLost";return;}
-            using var watchdog=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
             var initialRemaining=deadline.Value-DateTimeOffset.UtcNow;
             if(initialRemaining<=TimeSpan.FromSeconds(1)){reason="LeaseLost";return;}
             watchdog.CancelAfter(initialRemaining<TimeSpan.FromSeconds(6)?initialRemaining-TimeSpan.FromMilliseconds(500):TimeSpan.FromSeconds(6));
@@ -115,7 +115,7 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
                     timer.Restart();
                 }
             }
-            if(task.IsCompletedSuccessfully)
+            if(task.IsCompletedSuccessfully && reason!="LeaseLost" && !watchdog.IsCancellationRequested)
                 reason=await task && await admission.IsCurrentAsync(tenant,channel,publisher,lease,worker,stop.Token,source)?"Completed":"Failed";
             else if(task.IsFaulted)await task;
             else if(task.IsCanceled)reason="Cancelled";

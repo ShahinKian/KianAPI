@@ -15,6 +15,7 @@ internal static class LiveAudienceEndpoints
         var g=group.MapGroup("/channels/{channel:guid}/audience");
         g.MapPost("/sessions",Start);
         g.MapPut("/sessions/{session:guid}/heartbeat",Renew);
+        g.MapPost("/sessions/{session:guid}/recover",Recover);
         g.MapDelete("/sessions/{session:guid}",End);
         g.MapGet("/summary",Summary);
         g.MapGet("/sessions/{session:guid}/authorization",Authorization);
@@ -76,6 +77,37 @@ internal static class LiveAudienceEndpoints
             row.ExpiresUtc=now.AddSeconds(30);
             if(row.ExpiresUtc>publisher.ExpiresUtc)row.ExpiresUtc=publisher.ExpiresUtc;
             await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);return Results.Ok(new {row.Id,row.ExpiresUtc,deliveryAvailable=false});
+        }
+        catch(DbUpdateConcurrencyException){return Results.Conflict();}
+        catch(Exception ex) when(!ct.IsCancellationRequested && PlaybackAdmission.IsContention(ex)){return Results.Conflict();}
+    }
+    // Explicit recovery of a still-active audience session, not a bypass of expired entitlement.
+    private static async Task<IResult> Recover(Guid tenant,Guid channel,Guid session,StreamingDbContext db,TenantAccess access,
+        ClaimsPrincipal user,HttpContext http,IConfiguration config,CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl="private, no-store";
+        if(!config.GetValue<bool>("LiveStreaming:Failover:AudienceRecoveryEnabled"))return Results.NotFound();
+        var actor=AudienceEntitlement.Actor(user);
+        if(actor<=0)return Results.NotFound();
+        try
+        {
+            await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+            if(!await LiveAudienceQuota.LockAsync(db,tenant,ct))return Results.Conflict();
+            var parent=await Channel(db,access,user,tenant,channel,false,ct);
+            var now=DateTimeOffset.UtcNow;
+            if(parent is not {Enabled:true})return Results.NotFound();
+            var row=await Active(db,tenant,now).SingleOrDefaultAsync(x=>x.ChannelId==channel && x.Id==session && x.UserId==actor,ct);
+            if(row is null || row.PublisherLeaseId is null)return Results.NotFound();
+            var next=await LiveRuntimeEndpoints.ReadyLeases(db,tenant,now).Where(x=>x.ChannelId==channel)
+                .Select(x=>new{x.Id,x.ExpiresUtc}).SingleOrDefaultAsync(ct);
+            if(next is null || next.Id==row.PublisherLeaseId)return Results.Conflict("No replacement publisher ready.");
+            if(await LiveAudienceQuota.CheckAsync(db,http,tenant,now,false,ct) is IResult denied)return denied;
+            if(await Active(db,tenant,now).CountAsync(x=>x.ChannelId==channel,ct)>(parent.MaxConcurrentViewers??1000))return Results.Conflict();
+            row.PublisherLeaseId=next.Id;
+            row.ExpiresUtc=now.AddSeconds(30);
+            if(row.ExpiresUtc>next.ExpiresUtc)row.ExpiresUtc=next.ExpiresUtc;
+            await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);
+            return Results.Ok(new{row.Id,row.ExpiresUtc,requiresPlaylistReload=true,deliveryAvailable=false});
         }
         catch(DbUpdateConcurrencyException){return Results.Conflict();}
         catch(Exception ex) when(!ct.IsCancellationRequested && PlaybackAdmission.IsContention(ex)){return Results.Conflict();}

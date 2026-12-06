@@ -4,6 +4,7 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 
 public sealed class StreamingDbContext(DbContextOptions<StreamingDbContext> options) : DbContext(options)
 {
+    public DbSet<LiveFailoverEvent> LiveFailoverEvents => Set<LiveFailoverEvent>();
     public DbSet<LiveTranscodingLease> LiveTranscodingLeases => Set<LiveTranscodingLease>();
     public DbSet<BroadcastPlan> BroadcastPlans => Set<BroadcastPlan>();
     public DbSet<BroadcastSlot> BroadcastSlots => Set<BroadcastSlot>();
@@ -21,6 +22,17 @@ public sealed class StreamingDbContext(DbContextOptions<StreamingDbContext> opti
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.Entity<LiveFailoverEvent>(e=>
+        {
+            e.ToTable("LiveFailoverEvent");e.HasKey(x=>x.Id);
+            e.Property(x=>x.Kind).HasMaxLength(20).IsRequired();
+            e.HasIndex(x=>x.PublisherLeaseId).IsUnique();
+            e.HasIndex(x=>new{x.TenantId,x.ChannelId,x.OccurredUtc});
+            e.HasOne<LivePublisherLease>().WithMany().HasForeignKey(x=>new{x.TenantId,x.ChannelId,x.PublisherLeaseId})
+                .HasPrincipalKey(x=>new{x.TenantId,x.ChannelId,x.Id}).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<LivePublisherLease>().WithMany().HasForeignKey(x=>new{x.TenantId,x.ChannelId,x.PreviousPublisherLeaseId})
+                .HasPrincipalKey(x=>new{x.TenantId,x.ChannelId,x.Id}).OnDelete(DeleteBehavior.Restrict);
+        });
         modelBuilder.Entity<LiveTranscodingLease>(e=>
         {
             e.ToTable("LiveTranscodingLease");e.HasKey(x=>x.Id);

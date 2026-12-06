@@ -43,7 +43,9 @@ internal sealed class LiveTranscodingScheduler(IServiceScopeFactory scopes,LiveT
         var candidate=await (from lease in db.LivePublisherLeases.AsNoTracking()
             join channel in db.LiveChannelRows.AsNoTracking() on new{lease.TenantId,Id=lease.ChannelId} equals new{channel.TenantId,channel.Id}
             where channel.Enabled && (channel.MediaKind=="Audio" || videoEnabled && channel.MediaKind=="Video") && lease.ConnectionId!=null &&
-                lease.EndedUtc==null && lease.ExpiresUtc>requiredUntil && lease.LastReadyUtc>=fresh &&
+                lease.EndedUtc==null && lease.ExpiresUtc>requiredUntil && lease.LastReadyUtc>=fresh && lease.LastReadyUtc<=now &&
+                db.LiveSourceRows.Any(s=>s.ChannelId==lease.ChannelId && s.Id==lease.SourceId && s.Enabled) &&
+                db.LiveIngestCredentials.Any(k=>k.Id==lease.CredentialId && k.TenantId==lease.TenantId && k.ChannelId==lease.ChannelId && k.SourceId==lease.SourceId && k.RevokedUtc==null && k.ExpiresUtc>now) &&
                 !db.LiveTranscodingLeases.Any(x=>x.PublisherLeaseId==lease.Id &&
                     (x.EndedUtc==null && x.ExpiresUtc>now || x.StartedUtc>now.AddSeconds(-30)))
             orderby lease.StartedUtc,lease.Id

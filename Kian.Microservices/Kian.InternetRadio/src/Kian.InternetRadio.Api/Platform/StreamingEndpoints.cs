@@ -15,6 +15,7 @@ public static class StreamingEndpoints
         LiveIngestManagement.Map(group);
         LivePublisherEndpoints.Map(group);
         LiveRuntimeEndpoints.Map(group);
+        LiveFailoverEndpoints.Map(group);
         LiveAudienceEndpoints.Map(group);
         LiveHlsEndpoints.Map(group);
         LiveTranscodingProfiles.Map(group);

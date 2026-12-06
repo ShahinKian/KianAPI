@@ -1121,6 +1121,40 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 Check(!await LiveRuntimeEndpoints.ReadyLeases(db,tenant,DateTimeOffset.UtcNow).AnyAsync(x=>x.ChannelId==liveChannelId,ct),"stale observation offline");
 
                 Check(await engine.EndAsync(tenant,liveChannelId,pilotLease.Value,1,ct),"pilot cleanup");
+                var backupId=Guid.NewGuid();
+                db.LiveSourceRows.Add(new LiveSource{Id=backupId,ChannelId=liveChannelId,Protocol="RTMP",EndpointRef="backup",Priority=100,Enabled=true});
+                var backupKey=Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+                db.LiveIngestCredentials.Add(new LiveIngestCredential{TenantId=tenant,ChannelId=liveChannelId,SourceId=backupId,
+                    Digest=System.Security.Cryptography.SHA256.HashData(Convert.FromHexString(backupKey)),CreatedUtc=DateTimeOffset.UtcNow,
+                    ExpiresUtc=DateTimeOffset.UtcNow.AddDays(1),ActorId=1});
+                await db.SaveChangesAsync(ct);
+                var backupLease=await engine.AdmitAsync(tenant,liveChannelId,backupId,1,backupKey,ct,Guid.NewGuid());
+                Check(backupLease.HasValue,"backup admitted after primary ended");
+                Check(await engine.AdmitAsync(tenant,liveChannelId,sourceId,1,pilotKey,ct,Guid.NewGuid()) is null,"backup cannot be preempted by primary reconnect");
+                Check(await db.LiveFailoverEvents.AsNoTracking().AnyAsync(x=>x.PublisherLeaseId==backupLease.Value &&
+                    x.PreviousPublisherLeaseId==pilotLease.Value && x.Kind=="SourceChanged",ct),"source change event persisted");
+                var failoverPath=streaming+$"/channels/{liveChannelId:D}/failover";
+                using(var response=await Send(HttpMethod.Get,failoverPath+"/status",1))
+                    Check(response.StatusCode==HttpStatusCode.OK,"owner failover status");
+                using(var response=await Send(HttpMethod.Get,failoverPath+"/history",3))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"foreign failover history denied");
+                await db.LivePublisherLeases.Where(x=>x.Id==backupLease.Value).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.LastReadyUtc,(DateTimeOffset?)DateTimeOffset.UtcNow),ct);
+                var recoverySession=new LiveAudienceSession{TenantId=tenant,ChannelId=liveChannelId,UserId=2,PublisherLeaseId=pilotLease.Value,
+                    StartedUtc=DateTimeOffset.UtcNow,ExpiresUtc=DateTimeOffset.UtcNow.AddSeconds(10)};
+                db.LiveAudienceSessions.Add(recoverySession);await db.SaveChangesAsync(ct);
+                var recoverPath=audiencePath+$"/sessions/{recoverySession.Id:D}/recover";
+                using(var response=await Send(HttpMethod.Post,recoverPath,2))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"audience recovery disabled by default");
+                app.Configuration["LiveStreaming:Failover:AudienceRecoveryEnabled"]="true";
+                using(var response=await Send(HttpMethod.Post,recoverPath,1))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"foreign audience recovery denied");
+                using(var response=await Send(HttpMethod.Post,recoverPath,2))
+                    Check(response.StatusCode==HttpStatusCode.OK,"active audience recovered onto backup");
+                Check(await db.LiveAudienceSessions.AsNoTracking().AnyAsync(x=>x.Id==recoverySession.Id && x.PublisherLeaseId==backupLease.Value,ct),"audience rebound to backup");
+                app.Configuration["LiveStreaming:Failover:AudienceRecoveryEnabled"]="false";
+                await db.LiveAudienceSessions.Where(x=>x.Id==recoverySession.Id).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.EndedUtc,(DateTimeOffset?)DateTimeOffset.UtcNow),ct);
+                Check(await engine.EndAsync(tenant,liveChannelId,backupLease.Value,1,ct),"backup cleanup");
+
             }
             using(var response=await Send(HttpMethod.Delete,credentialPath,1))
                 Check(response.StatusCode==HttpStatusCode.NoContent,"pilot key revoked");

@@ -53,11 +53,11 @@ internal static class LivePublisherEndpoints
         catch(DbUpdateException){return Results.Conflict();}
         catch(Exception ex) when(!ct.IsCancellationRequested && PlaybackAdmission.IsContention(ex)){return Results.Conflict();}
     }
-    private static async Task<IResult> End(Guid tenant,Guid channel,Guid lease,StreamingDbContext db,ClaimsPrincipal user,
+    private static async Task<IResult> End(Guid tenant,Guid channel,Guid lease,StreamingDbContext db,TenantAccess access,ClaimsPrincipal user,
         IConfiguration config,HttpContext http,CancellationToken ct)
     {
         http.Response.Headers.CacheControl="private, no-store";
         var engine=Engine(user,config);
-        return engine>0 && await new LiveStreamingEngine(db).EndAsync(tenant,channel,lease,engine,ct)?Results.NoContent():Results.NotFound();
+        return engine>0 && await Allowed(access,user,db,tenant,channel,ct) && await new LiveStreamingEngine(db).EndAsync(tenant,channel,lease,engine,ct)?Results.NoContent():Results.NotFound();
     }
 }

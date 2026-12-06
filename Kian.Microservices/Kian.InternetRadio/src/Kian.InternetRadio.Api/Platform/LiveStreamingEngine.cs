@@ -23,6 +23,7 @@ internal sealed class LiveStreamingEngine(StreamingDbContext db):ILiveStreamingE
         try
         {
             await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+            if(!await LiveFailover.LockAsync(db,tenant,channel,ct))return null;
             var now=DateTimeOffset.UtcNow;
             var credential=await db.LiveIngestCredentials.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.ChannelId==channel &&
                 x.SourceId==source && x.RevokedUtc==null && x.ExpiresUtc>now,ct);
@@ -35,7 +36,9 @@ internal sealed class LiveStreamingEngine(StreamingDbContext db):ILiveStreamingE
             var row=new LivePublisherLease{TenantId=tenant,ChannelId=channel,SourceId=source,CredentialId=credential.Id,
                 EngineActorId=engine,ConnectionId=connectionId,StartedUtc=now,ExpiresUtc=now.AddSeconds(windowSeconds)};
             if(row.ExpiresUtc>credential.ExpiresUtc)row.ExpiresUtc=credential.ExpiresUtc;
-            db.LivePublisherLeases.Add(row);await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);return row.Id;
+            db.LivePublisherLeases.Add(row);await db.SaveChangesAsync(ct);
+            await LiveFailover.RecordAdmissionAsync(db,row,now,ct);await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);return row.Id;
         }
         finally{CryptographicOperations.ZeroMemory(raw);}
     }
