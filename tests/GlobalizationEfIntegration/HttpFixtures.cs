@@ -1193,7 +1193,8 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     var captureQuery=recoveryDb.ClassroomCaptures.Where(x=>x.Id==captureFixtureId);
                     await captureQuery.ExecuteUpdateAsync(s=>s.SetProperty(x=>x.TerminalEvidenceUtc,(DateTimeOffset?)null)
                         .SetProperty(x=>x.TerminalStatus,(int?)null).SetProperty(x=>x.ReportedBytes,(long?)null)
-                        .SetProperty(x=>x.State,"Stopping").SetProperty(x=>x.UpdatedUtc,recoveryNow.AddMinutes(-3)),ct);
+                        .SetProperty(x=>x.State,"Stopping").SetProperty(x=>x.RequestedUtc,recoveryNow.AddMinutes(-4))
+                        .SetProperty(x=>x.UpdatedUtc,recoveryNow.AddMinutes(-3)),ct);
                     var sessionQuery=recoveryDb.ClassroomInteractivePolicies.Where(x=>x.TenantId==tenant && x.CourseId==courseId && x.SessionId==classroomId);
                     await sessionQuery.ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Enabled,false),ct);
                     var calls=0;
