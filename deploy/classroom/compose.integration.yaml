@@ -1,0 +1,33 @@
+# Isolated integration pilot, not a public production deployment.
+services:
+  egress:
+    image: "${KIAN_CLASSROOM_EGRESS_IMAGE:?Set tested Egress image}"
+    environment:
+      EGRESS_CONFIG_FILE: /etc/egress.yaml
+    volumes:
+      - "${KIAN_CLASSROOM_EGRESS_CONFIG:?Set private Egress configuration}:/etc/egress.yaml:ro"
+      - "${KIAN_CLASSROOM_CAPTURE_DIR:?Set dedicated capture directory}:/captures"
+    depends_on:
+      redis:
+        condition: service_healthy
+      livekit:
+        condition: service_started
+    # Egress Chromium may require SYS_ADMIN with some releases. Do not grant by default.
+    restart: "no"
+    networks: [classroom]
+    security_opt: ["no-new-privileges:true"]
+  s3:
+    image: "${KIAN_CLASSROOM_S3_IMAGE:?Set tested S3-compatible image}"
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: "${KIAN_CLASSROOM_S3_USER:?Set isolated test username}"
+      MINIO_ROOT_PASSWORD: "${KIAN_CLASSROOM_S3_PASSWORD:?Set isolated test password}"
+    volumes:
+      - classroom-s3:/data
+    ports:
+      - "127.0.0.1:19000:9000"
+    restart: "no"
+    networks: [classroom]
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  classroom-s3:

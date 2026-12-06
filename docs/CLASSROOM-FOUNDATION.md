@@ -63,3 +63,6 @@ Owner-only session report at /interactive/recordings/lifecycle exposes recording
 
 ## 10-B3s capture authorization and archive signing hardening
 Manual capture import revalidates owner, media upload permission, published course, ended noncancelled session, active recording reservation and private draft before transfer and before committing Uploaded; durable transfer shares the same callback. Changed authorization leaves pending asset for reconciliation, not publication. Archive signing repeats mutable DRM/watermark/region and asset status checks and clips TTL again immediately before signing. Existing signed URLs cannot be revoked instantly and cross-database checks are not atomic. HTTP fixtures cover TTL boundaries. No new migration. Real S3/LiveKit and concurrent revocation tests remain pending. CI pending.
+
+## 10-B4a isolated classroom integration deployment
+Adds opt-in Compose overlay for Egress and disposable S3-compatible storage, Redis health dependency, example config, operator acceptance runbook and required CI configuration isolation checks. No real images pulled or runtime Egress/S3 tests performed by this package; local output mapping, TLS, ICE/TURN and actual provider compatibility must be validated before enabling capture. See docs/CLASSROOM-INTEGRATION-RUNBOOK.md. No migration. CI pending.

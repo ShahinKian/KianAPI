@@ -168,9 +168,18 @@ jobs:
       - name: Validate multilingual synthetic media
         timeout-minutes: 2
         run: bash tests/MediaIntegration/ffmpeg.sh
+  classroom-config:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Validate isolated classroom integration compose
+        run: bash tests/MediaIntegration/classroom-config.sh
   validation:
     if: always()
-    needs: [build, changes, drm-fixtures, drm-sql, media-fixtures]
+    needs: [build, changes, drm-fixtures, drm-sql, media-fixtures, classroom-config]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     env:
@@ -179,12 +188,13 @@ jobs:
       FIXTURES: ${{ needs.drm-fixtures.result }}
       SQL: ${{ needs.drm-sql.result }}
       MEDIA: ${{ needs.media-fixtures.result }}
+      CLASSROOM: ${{ needs.classroom-config.result }}
       SQL_REQUIRED: ${{ needs.changes.outputs.sql }}
     steps:
       - name: Enforce validation result
         run: |
           set -euo pipefail
-          [[ "$BUILD" == success && "$CHANGES" == success && "$FIXTURES" == success && "$MEDIA" == success ]]
+          [[ "$BUILD" == success && "$CHANGES" == success && "$FIXTURES" == success && "$MEDIA" == success && "$CLASSROOM" == success ]]
           if [[ "$SQL_REQUIRED" == true ]]; then
             [[ "$SQL" == success ]]
           else

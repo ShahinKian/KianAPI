@@ -1,0 +1,12 @@
+# TEMPLATE ONLY. Copy outside repository; replace placeholders.
+# Match API credentials to LiveKit. Local WebSocket is only for isolated Docker pilot.
+api_key: replace-with-private-key
+api_secret: replace-with-random-secret-at-least-32-bytes
+ws_url: ws://livekit:7880
+insecure: true
+redis:
+  address: redis:6379
+log_level: info
+# Configure the tested Egress release's local output mechanism so the canonical
+# relative classroom/... filename resolves beneath /captures. Do not enable
+# application capture until that mapping has been verified end to end.

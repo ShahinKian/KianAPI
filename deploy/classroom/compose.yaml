@@ -4,6 +4,11 @@ services:
     image: "${KIAN_CLASSROOM_REDIS_IMAGE:?Set tested Redis image}"
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     restart: "no"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
     networks: [classroom]
     security_opt: ["no-new-privileges:true"]
   livekit:
@@ -11,7 +16,9 @@ services:
     command: ["--config", "/etc/livekit.yaml"]
     volumes:
       - "${KIAN_CLASSROOM_CONFIG:?Set private config path}:/etc/livekit.yaml:ro"
-    depends_on: [redis]
+    depends_on:
+      redis:
+        condition: service_healthy
     restart: "no"
     ports:
       - "127.0.0.1:7880:7880"
