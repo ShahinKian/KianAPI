@@ -39,3 +39,14 @@ BEGIN CATCH
  IF ERROR_NUMBER()<>547 THROW;
 END CATCH;
 PRINT 'Storage region constraints passed';
+
+DECLARE @cdnTenant uniqueidentifier=NEWID();
+INSERT dbo.TenantCdnRoute(TenantId,Country,EdgeCode,Priority,Enabled,ActorId,UpdatedUtc) VALUES(@cdnTenant,'DE','edge-de',10,1,1,SYSDATETIMEOFFSET());
+BEGIN TRY
+ UPDATE dbo.TenantCdnRoute SET Priority=-1 WHERE TenantId=@cdnTenant;
+ THROW 51021,'Invalid CDN priority accepted',1;
+END TRY
+BEGIN CATCH
+ IF ERROR_NUMBER()<>547 THROW;
+END CATCH;
+PRINT 'CDN route constraints passed';

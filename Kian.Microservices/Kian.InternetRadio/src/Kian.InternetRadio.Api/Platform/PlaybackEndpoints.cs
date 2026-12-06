@@ -70,9 +70,10 @@ public static class PlaybackEndpoints
             try { row.HlsKeyVersion=await HlsKeyLifecycle.ActiveAsync(db,http.RequestServices.GetRequiredService<HlsSessionEncryption>(),configuration,ct); }
             catch(Exception) { return Results.StatusCode(503); }
         }
+        var deliveryEdge=await RegionalCdnEndpoints.SelectAsync(media,tenant,http,configuration,ct);
         db.PlaybackSessions.Add(row); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         http.Response.Headers.CacheControl="private, no-store";
-        return Results.Ok(new { row.Id, row.AssetId, row.ExpiresUtc, row.DurationSeconds, row.HlsVariantId, encrypted=row.HlsKeyVersion!=null, embeddedWatermark=row.EmbeddedWatermarkRequired, watermark=PlaybackWatermark.Describe(row) });
+        return Results.Ok(new { row.Id, row.AssetId, row.ExpiresUtc, row.DurationSeconds, row.HlsVariantId, deliveryEdge, encrypted=row.HlsKeyVersion!=null, embeddedWatermark=row.EmbeddedWatermarkRequired, watermark=PlaybackWatermark.Describe(row) });
     }
 
     public sealed record ProgressRequest(int PositionSeconds);
