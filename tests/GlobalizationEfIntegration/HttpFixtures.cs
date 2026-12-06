@@ -183,6 +183,109 @@ VALUES({variant},{tenant},{asset},N'HLS',N'fixture',N'master.m3u8',100,{now})",c
                 await db.Rights.Where(x=>x.TenantId==tenant && x.ContentId==content)
                     .ExecuteUpdateAsync(x=>x.SetProperty(y=>y.AllowOnDemand,true),ct);
             }
+            // Close the revoked session before testing the per-user capacity.
+            using(var r=await Send(HttpMethod.Delete,Session(revoked),2))
+                Check(r.StatusCode==HttpStatusCode.NoContent,"close revoked session");
+            var first=await Start();var secondSession=await Start();var third=await Start();
+            using(var r=await Send(HttpMethod.Post,start,2))
+                Check(r.StatusCode==HttpStatusCode.Conflict,"fourth concurrent session rejected");
+            using(var r=await Send(HttpMethod.Post,start,1))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK,"capacity independent per user");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                using var ended=await Send(HttpMethod.Delete,Session(json.RootElement.GetProperty("id").GetGuid()),1);
+                Check(ended.StatusCode==HttpStatusCode.NoContent,"owner session ended");
+            }
+            var racing=await Task.WhenAll(Send(HttpMethod.Put,Session(first)+"/heartbeat",2),Send(HttpMethod.Delete,Session(first),2));
+            try
+            {
+                Check(racing[1].StatusCode==HttpStatusCode.NoContent,"parallel end succeeds");
+                Check(racing[0].StatusCode is HttpStatusCode.OK or HttpStatusCode.NotFound or HttpStatusCode.Conflict,
+                    "parallel heartbeat bounded outcome");
+            }
+            finally{foreach(var response in racing)response.Dispose();}
+            using(var r=await Send(HttpMethod.Put,Session(first)+"/heartbeat",2))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"parallel end cannot resurrect session");
+            var replacement=await Start();
+            foreach(var id in new[]{secondSession,third,replacement})
+            {
+                using var r=await Send(HttpMethod.Delete,Session(id),2);
+                Check(r.StatusCode==HttpStatusCode.NoContent,"release playback slot");
+            }
+
+            var protectedSession=await Start();
+            await using(var scope=app.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
+                await db.Database.ExecuteSqlInterpolatedAsync($@"INSERT dbo.PlaybackWatermarkPolicy(TenantId,Enabled,OpacityPercent,MoveIntervalSeconds,Revision)
+VALUES({tenant},1,30,20,{Guid.NewGuid()})",ct);
+            }
+            using(var r=await Send(HttpMethod.Put,Session(protectedSession)+"/heartbeat",2))
+                Check(r.StatusCode==HttpStatusCode.Conflict,"new watermark requires restart");
+            using(var r=await Send(HttpMethod.Delete,Session(protectedSession),2))
+                Check(r.StatusCode==HttpStatusCode.NoContent,"close obsolete protection session");
+            var watermarked=await Start();
+            await using(var scope=app.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
+                await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE dbo.PlaybackWatermarkPolicy SET Revision={Guid.NewGuid()} WHERE TenantId={tenant}",ct);
+            }
+            using(var r=await Send(HttpMethod.Put,Session(watermarked)+"/progress",2,new {positionSeconds=0}))
+                Check(r.StatusCode==HttpStatusCode.Conflict,"watermark revision invalidates progress");
+            using(var r=await Send(HttpMethod.Delete,Session(watermarked),2))
+                Check(r.StatusCode==HttpStatusCode.NoContent,"close obsolete watermark");
+            var drmSession=await Start();
+            await using(var scope=app.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
+                await db.Database.ExecuteSqlInterpolatedAsync($@"INSERT dbo.DrmProtectionPolicy(TenantId,Required,Widevine,PlayReady,FairPlay,Revision,UpdatedUtc,UpdatedBy)
+VALUES({tenant},1,1,0,0,{Guid.NewGuid()},{DateTimeOffset.UtcNow},1)",ct);
+            }
+            using(var r=await Send(HttpMethod.Put,Session(drmSession)+"/heartbeat",2))
+                Check((int)r.StatusCode==410,"required DRM blocks HLS renewal");
+            using(var r=await Send(HttpMethod.Post,start,2))
+                Check(r.StatusCode==HttpStatusCode.Conflict,"required DRM blocks new HLS session");
+            using(var r=await Send(HttpMethod.Delete,Session(drmSession),2))
+                Check(r.StatusCode==HttpStatusCode.NoContent,"close obsolete HLS session");
+            await using(var scope=app.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
+                await db.Database.ExecuteSqlInterpolatedAsync($"DELETE dbo.DrmProtectionPolicy WHERE TenantId={tenant}",ct);
+                await db.Database.ExecuteSqlInterpolatedAsync($"DELETE dbo.PlaybackWatermarkPolicy WHERE TenantId={tenant}",ct);
+            }
+            var storageSession=await Start();
+            await using(var scope=app.Services.CreateAsyncScope())
+            {
+                var media=scope.ServiceProvider.GetRequiredService<MediaAssetDbContext>();
+                await media.Database.ExecuteSqlInterpolatedAsync($@"INSERT dbo.TenantStorageRegion(TenantId,Country,UpdatedUtc,ActorId)
+VALUES({tenant},'DE',{DateTimeOffset.UtcNow},1)",ct);
+            }
+            using(var r=await Send(HttpMethod.Put,Session(storageSession)+"/heartbeat",2))
+                Check((int)r.StatusCode==410,"storage region mismatch blocks renewal");
+            using(var r=await Send(HttpMethod.Delete,Session(storageSession),2))
+                Check(r.StatusCode==HttpStatusCode.NoContent,"close storage mismatch session");
+            await using(var scope=app.Services.CreateAsyncScope())
+            {
+                var media=scope.ServiceProvider.GetRequiredService<MediaAssetDbContext>();
+                await media.Database.ExecuteSqlInterpolatedAsync($"DELETE dbo.TenantStorageRegion WHERE TenantId={tenant}",ct);
+            }
+            var disposalSession=await Start();
+            await using(var scope=app.Services.CreateAsyncScope())
+            {
+                var media=scope.ServiceProvider.GetRequiredService<MediaAssetDbContext>();
+                var now=DateTimeOffset.UtcNow;
+                await media.Database.ExecuteSqlInterpolatedAsync($@"INSERT dbo.MediaVariantDisposal(Id,TenantId,AssetId,VariantId,LocationCode,ObjectPrefix,SizeBytes,Status,CreatedUtc,EligibleUtc,CreatedBy)
+VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'Held',{now},{now.AddDays(7)},1)",ct);
+            }
+            using(var r=await Send(HttpMethod.Put,Session(disposalSession)+"/heartbeat",2))
+                Check((int)r.StatusCode==410,"held variant blocks renewal");
+            using(var r=await Send(HttpMethod.Delete,Session(disposalSession),2))
+                Check(r.StatusCode==HttpStatusCode.NoContent,"close held variant session");
+            await using(var scope=app.Services.CreateAsyncScope())
+            {
+                var media=scope.ServiceProvider.GetRequiredService<MediaAssetDbContext>();
+                await media.Database.ExecuteSqlInterpolatedAsync($"DELETE dbo.MediaVariantDisposal WHERE TenantId={tenant}",ct);
+            }
             // Newly restricted content invalidates an unpinned existing session.
             var regionalSession=await Start();
             await using(var scope=app.Services.CreateAsyncScope())
