@@ -18,3 +18,4 @@ jobs:
       - run: bash tests/MediaIntegration/live-supervised.sh
 
       - run: bash tests/MediaIntegration/live-hls.sh
+      - run: bash tests/MediaIntegration/live-hls.sh lowLatency

@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
-name="kian-hls-smoke-$$"
+variant="${1:-fmp4}"
+case "$variant" in
+  fmp4|lowLatency) ;;
+  *) echo "Unsupported HLS variant: $variant" >&2; exit 2 ;;
+esac
+name="kian-hls-smoke-$"
 tmp="$(mktemp -d)"
 cleanup(){
   local rc=$?
   if (( rc != 0 )); then
     echo "HLS smoke failed at stage: ${stage:-startup} (exit $rc)"
     docker logs --tail 100 "$name" 2>&1 || true
-    for f in master media; do
+    for f in master media reload; do
       if [[ -s "$tmp/$f" ]]; then echo "--- $f ---"; sed -n '1,80p' "$tmp/$f"; fi
     done
   fi
@@ -37,7 +42,7 @@ class Handler(BaseHTTPRequestHandler):
 HTTPServer(('127.0.0.1',19876),Handler).serve_forever()
 PY
 python3 "$tmp/auth.py" & auth_pid=$!
-docker run -d --name "$name" --network host -e MTX_AUTHHTTPADDRESS=http://127.0.0.1:19876/auth -e MTX_LOGLEVEL=debug -e MTX_HLS=yes -e MTX_HLSVARIANT=fmp4 -e MTX_HLSALWAYSREMUX=yes -e MTX_HLSSEGMENTDURATION=1s -e MTX_HLSSEGMENTCOUNT=3 -v "$PWD/deploy/live/mediamtx.yml:/mediamtx.yml:ro" bluenviron/mediamtx:1.22.1 >/dev/null
+docker run -d --name "$name" --network host -e MTX_AUTHHTTPADDRESS=http://127.0.0.1:19876/auth -e MTX_LOGLEVEL=debug -e MTX_HLS=yes -e MTX_HLSVARIANT="$variant" -e MTX_HLSALWAYSREMUX=yes -e MTX_HLSSEGMENTDURATION=1s -e MTX_HLSSEGMENTCOUNT=7 -e MTX_HLSPARTDURATION=200ms -v "$PWD/deploy/live/mediamtx.yml:/mediamtx.yml:ro" bluenviron/mediamtx:1.22.1 >/dev/null
 for i in $(seq 1 30); do
   if (echo >/dev/tcp/127.0.0.1/1935) 2>/dev/null; then break; fi
   sleep 1
@@ -77,5 +82,51 @@ segment="$(first_uri "$tmp/media")"
 [[ "$segment" =~ ^[A-Za-z0-9_-]+\.(mp4|m4s|ts)$ ]] || { echo "Unsupported segment URI: $segment"; exit 1; }
 reader_curl --max-time 8 -fsS -u kian-reader:fixture-read "$base/$segment" > "$tmp/segment"
 [[ -s "$tmp/segment" ]]
+if [[ "$variant" == lowLatency ]]; then
+  stage=partial-playlist
+  # The most recent completed partial segment may appear after the final full segment.
+  # Count full segment URIs from MEDIA-SEQUENCE, resetting the part index for each segment.
+  cat > "$tmp/part.py" <<'PY'
+import re, sys
+msn = None
+part = 0
+latest = None
+for raw in open(sys.argv[1], encoding='utf-8'):
+    line = raw.strip()
+    if line.startswith('#EXT-X-MEDIA-SEQUENCE:'):
+        msn = int(line.split(':', 1)[1])
+    elif line.startswith('#EXT-X-PART:') and msn is not None:
+        match = re.search(r'(?:^|[:,])URI="([A-Za-z0-9_-]+\.(?:mp4|m4s))"(?:,|$)', line)
+        if not match:
+            raise SystemExit('Unsafe or unsupported partial segment URI')
+        latest = (msn, part, match.group(1))
+        part += 1
+    elif line and not line.startswith('#') and msn is not None:
+        msn += 1
+        part = 0
+if latest is None:
+    raise SystemExit(1)
+print(*latest)
+PY
+  [[ "$child" =~ ^[A-Za-z0-9_-]+\.m3u8$ ]]
+  found=0
+  for i in $(seq 1 15); do
+    reader_curl --max-time 8 -fsS -u kian-reader:fixture-read "$base/$child" > "$tmp/media"
+    if grep -q '^#EXT-X-PART-INF:' "$tmp/media" &&
+       grep -q '^#EXT-X-SERVER-CONTROL:.*CAN-BLOCK-RELOAD=YES' "$tmp/media" &&
+       python3 "$tmp/part.py" "$tmp/media" > "$tmp/part-info"; then found=1;break;fi
+    sleep .2
+  done
+  [[ "$found" == 1 ]]
+  read -r msn part part_uri < "$tmp/part-info"
+  stage=partial-segment
+  reader_curl --max-time 8 -fsS -u kian-reader:fixture-read "$base/$part_uri" > "$tmp/partial"
+  [[ -s "$tmp/partial" ]]
+  stage=reload
+  # Ask for an already advertised part to verify parameter compatibility without a timing assertion.
+  reader_curl --max-time 10 -fsS -u kian-reader:fixture-read "$base/$child?_HLS_msn=$msn&_HLS_part=$part" > "$tmp/reload"
+  grep -q '^#EXTM3U' "$tmp/reload"
+  grep -q '^#EXT-X-PART:' "$tmp/reload"
+fi
 stage=complete
-echo "Actual MediaMTX fMP4 HLS origin authentication and segment smoke passed"
+echo "Actual MediaMTX $variant HLS origin authentication and segment smoke passed"
