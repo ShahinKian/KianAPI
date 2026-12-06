@@ -1186,6 +1186,16 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     Check(blocked,"database rejects private classroom publication");
                 }
                 app.Configuration["Learning:Interactive:RecordingImportEnabled"]="false";
+                using(var response=await Send(HttpMethod.Get,interactive+"/archive",2))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"archive disabled by default");
+                app.Configuration["Learning:Interactive:ArchiveEnabled"]="true";
+                using(var response=await Send(HttpMethod.Get,interactive+"/archive",2))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"active or revoked class cannot expose archive");
+                using(var response=await Send(HttpMethod.Get,interactive+"/archive",3))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"foreign archive denied");
+                using(var response=await Send(HttpMethod.Get,interactive+"/archive/"+Guid.NewGuid().ToString("D")+"/media",2))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"original archive delivery disabled by default");
+                app.Configuration["Learning:Interactive:ArchiveEnabled"]="false";
                 // Seat release after start must be denied; preserve participation evidence.
                 using(var response=await Send(HttpMethod.Delete,classroomPath+"/seat",2))
                     Check(response.StatusCode==HttpStatusCode.Conflict,"seat release after start denied");

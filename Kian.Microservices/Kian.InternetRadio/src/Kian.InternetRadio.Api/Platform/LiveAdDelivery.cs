@@ -75,6 +75,7 @@ internal static class LiveAdDelivery
         var asset=await assets.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==grant.Asset && x.TenantId==tenant && x.Status=="Ready" && x.StorageKey==grant.Creative.MediaKey,ct);
         if(asset is null || !asset.ContentType.StartsWith(grant.Creative.MediaKind=="Audio"?"audio/":"video/",StringComparison.Ordinal) ||
             asset.DurationMilliseconds is not long duration || duration<=0 || Math.Abs(duration-grant.Creative.DurationSeconds*1000L)>1000)return Results.NotFound();
+        if(!await library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==asset.ContentId && !x.ClassroomPrivate,ct))return Results.NotFound();
         if(await DrmProtection.IsRequiredAsync(library,tenant,ct) || HlsSessionEncryption.Enabled(config) ||
             await library.PlaybackWatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled,ct) ||
             await assets.WatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled,ct) ||

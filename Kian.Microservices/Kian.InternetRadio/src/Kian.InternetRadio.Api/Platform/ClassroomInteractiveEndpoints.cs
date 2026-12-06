@@ -19,6 +19,7 @@ internal static class ClassroomInteractiveEndpoints
         ClassroomRuntimeEndpoints.Map(room);
         ClassroomPresenceEndpoints.Map(room);
         ClassroomRecordingEndpoints.Map(room);
+        ClassroomArchiveEndpoints.Map(room);
     }
     private static IQueryable<ClassroomInteractivePolicy> Policies(LearningDbContext db,Guid tenant,Guid course,Guid session)=>
         db.ClassroomInteractivePolicies.Where(x=>x.TenantId==tenant && x.CourseId==course && x.SessionId==session);
