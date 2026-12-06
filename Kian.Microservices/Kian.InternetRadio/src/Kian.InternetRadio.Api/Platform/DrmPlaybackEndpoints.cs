@@ -40,6 +40,7 @@ public static class DrmPlaybackEndpoints
             now=DateTimeOffset.UtcNow;
             var tenantGuard=await PlaybackAdmission.CheckTenantAsync(db,http,config,tenant,now,ct);
             if(tenantGuard is not null)return tenantGuard;
+            if(!await PlaybackAccess.EntitledAsync(db,tenant,content,uid,now,ct))return Results.NotFound();
             var policy=await db.DrmProtectionPolicies.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Required,ct);
             var package=await db.DrmPackages.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==input.PackageId &&
                 x.ContentId==content && x.Status=="Verified",ct);
@@ -74,6 +75,7 @@ public static class DrmPlaybackEndpoints
     {
         var now=DateTimeOffset.UtcNow;
         if(row.DrmPackageId is null || row.DrmSystem is null || row.DrmPolicyRevision is null || row.EndedUtc!=null || row.ExpiresUtc<=now) return null;
+        if(!await PlaybackAccess.EntitledAsync(db,row.TenantId,row.ContentId,row.UserId,now,ct))return null;
         var policy=await db.DrmProtectionPolicies.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==row.TenantId &&
             x.Required && x.Revision==row.DrmPolicyRevision,ct);
         var package=await db.DrmPackages.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==row.TenantId && x.Id==row.DrmPackageId &&

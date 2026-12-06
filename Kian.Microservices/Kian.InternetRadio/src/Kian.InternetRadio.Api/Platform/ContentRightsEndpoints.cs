@@ -10,6 +10,7 @@ public static class ContentRightsEndpoints
     public static void Map(RouteGroupBuilder group)
     {
         RegionalRightsEndpoints.Map(group);
+        ContentAccessEndpoints.Map(group);
         group.MapGet("/contents/{content:guid}/rights", Read);
         group.MapPut("/contents/{content:guid}/rights", Save);
     }

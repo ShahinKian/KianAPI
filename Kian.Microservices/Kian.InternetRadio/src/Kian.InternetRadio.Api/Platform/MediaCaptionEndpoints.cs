@@ -66,6 +66,7 @@ public static class MediaCaptionEndpoints
             x.TenantId==tenant && x.AssetId==asset && x.ContentId==row.ContentId && x.UserId==uid &&
             x.EndedUtc==null && x.ExpiresUtc>now,ct);
         if(session is null || !await access.Centers(user,tenant).AnyAsync(x=>x.PublicId==session.CenterId,ct) ||
+            !await PlaybackAccess.EntitledAsync(library,tenant,row.ContentId,uid,now,ct) ||
             !await PlaybackAccess.IsPublishedAsync(library,tenant,session.CenterId,row.ContentId,now,ct)) return false;
         if(session.DrmPackageId is not null)
             return configuration.GetValue<bool>("MediaProtection:Drm:SessionLicenseEnabled") &&

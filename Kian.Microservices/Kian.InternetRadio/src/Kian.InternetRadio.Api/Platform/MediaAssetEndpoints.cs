@@ -72,7 +72,7 @@ public static class MediaAssetEndpoints
         var centers = await access.Centers(user, tenant).Select(x => x.PublicId).ToListAsync(ct);
         if (!centers.Contains(session.CenterId)) return Results.NotFound();
         var now = DateTimeOffset.UtcNow;
-        if (!await PlaybackAccess.IsPublishedAsync(library,tenant,session.CenterId,row.ContentId,now,ct)) return Results.NotFound();
+        if (!await PlaybackAccess.EntitledAsync(library,tenant,row.ContentId,uid,now,ct) || !await PlaybackAccess.IsPublishedAsync(library,tenant,session.CenterId,row.ContentId,now,ct)) return Results.NotFound();
         if (row.ContentType.StartsWith("video/",StringComparison.Ordinal) &&
             await db.WatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled,ct))
             return Results.Conflict("Original video delivery is disabled by watermark policy.");

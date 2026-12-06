@@ -59,6 +59,7 @@ public static class PlaybackEndpoints
             now=DateTimeOffset.UtcNow;
             var tenantGuard=await PlaybackAdmission.CheckTenantAsync(db,http,configuration,tenant,now,ct);
             if(tenantGuard is not null)return tenantGuard;
+            if(!await PlaybackAccess.EntitledAsync(db,tenant,content,uid,now,ct))return Results.NotFound();
             var restricted=await db.RegionalRights.AnyAsync(x=>x.TenantId==tenant && x.ContentId==content,ct);
             if(!await PlaybackAccess.IsPublishedAsync(db,tenant,center,content,DateTimeOffset.UtcNow,ct,country))return Results.NotFound();
             if(await DrmProtection.IsRequiredAsync(db,tenant,ct)) return Results.Conflict("DRM delivery is not available yet.");
@@ -137,6 +138,7 @@ public static class PlaybackEndpoints
 
     private static async Task<IResult?> RenewalGuardAsync(LibraryDbContext db,PlaybackSession row,IConfiguration configuration,HttpContext http,CancellationToken ct)
     {
+        if(!await PlaybackAccess.EntitledAsync(db,row.TenantId,row.ContentId,row.UserId,DateTimeOffset.UtcNow,ct))return Results.NotFound();
         if(PlaybackAdmission.Enforced(configuration))
         {
             var limit=await PlaybackAdmission.TenantLimitAsync(http.RequestServices,row.TenantId,DateTimeOffset.UtcNow,ct);

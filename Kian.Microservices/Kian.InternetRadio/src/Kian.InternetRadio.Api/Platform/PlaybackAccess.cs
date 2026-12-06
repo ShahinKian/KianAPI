@@ -16,6 +16,11 @@ public static class PlaybackAccess
                 p.Enabled && p.StartUtc <= now && (p.EndUtc == null || p.EndUtc > now)) &&
             db.Rights.Any(r => r.TenantId == tenant && r.ContentId == content && r.AllowOnDemand &&
                 r.ValidFromUtc <= now && (r.ValidUntilUtc == null || r.ValidUntilUtc > now)), ct);
+    internal static Task<bool> EntitledAsync(LibraryDbContext db,Guid tenant,Guid content,long user,DateTimeOffset now,CancellationToken ct)=>
+        db.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==content && user>0 &&
+            (!db.ContentAccessPolicies.Any(p=>p.TenantId==tenant && p.ContentId==content && p.Mode!="Free") ||
+             db.ContentAccessGrants.Any(g=>g.TenantId==tenant && g.ContentId==content && g.UserId==user &&
+                 g.StartsUtc<=now && g.EndsUtc>now)),ct);
     internal static string? Region(HttpContext http,IConfiguration config)=>
         config.GetValue<bool>("RegionalAccess:HlsEnabled") && config.GetValue<bool>("RegionalAccess:TrustedEdge:Enabled") &&
         config.GetValue<bool>("Storage:HlsSegmentProxyEnabled")
@@ -27,6 +32,7 @@ public static class PlaybackAccess
         if(session.DrmPackageId is not null)return false;
         var country=Region(http,config);
         if(session.RegionalCountry is not null && !string.Equals(session.RegionalCountry,country,StringComparison.Ordinal))return false;
-        return await IsPublishedAsync(db,session.TenantId,session.CenterId,session.ContentId,now,ct,session.RegionalCountry);
+        return await IsPublishedAsync(db,session.TenantId,session.CenterId,session.ContentId,now,ct,session.RegionalCountry) &&
+            await EntitledAsync(db,session.TenantId,session.ContentId,session.UserId,now,ct);
     }
 }

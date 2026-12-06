@@ -16,6 +16,8 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
     public DbSet<DrmPolicyAudit> DrmPolicyAudits => Set<DrmPolicyAudit>();
     public DbSet<HlsKeyVersion> HlsKeyVersions => Set<HlsKeyVersion>();
     public DbSet<HlsKeyLifecycleAudit> HlsKeyLifecycleAudits => Set<HlsKeyLifecycleAudit>();
+    public DbSet<ContentAccessPolicy> ContentAccessPolicies => Set<ContentAccessPolicy>();
+    public DbSet<ContentAccessGrant> ContentAccessGrants => Set<ContentAccessGrant>();
     public DbSet<ContentRegionalRight> RegionalRights => Set<ContentRegionalRight>();
     public DbSet<ContentRights> Rights => Set<ContentRights>();
     public DbSet<ContentRevision> Revisions => Set<ContentRevision>();
@@ -204,6 +206,19 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
             e.Property(x=>x.Version).HasMaxLength(32).IsUnicode(false);
             e.Property(x=>x.Action).HasMaxLength(20);
             e.HasIndex(x=>new { x.Version,x.CreatedUtc });
+        });
+        model.Entity<ContentAccessPolicy>(e=>
+        {
+            e.ToTable("ContentAccessPolicy");e.HasKey(x=>new {x.TenantId,x.ContentId});
+            e.Property(x=>x.Mode).HasMaxLength(20).IsUnicode(false);
+            e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasOne<ContentRights>().WithMany().HasForeignKey(x=>new {x.TenantId,x.ContentId}).OnDelete(DeleteBehavior.Restrict);
+        });
+        model.Entity<ContentAccessGrant>(e=>
+        {
+            e.ToTable("ContentAccessGrant");e.HasKey(x=>new {x.TenantId,x.ContentId,x.UserId});
+            e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasOne<ContentAccessPolicy>().WithMany().HasForeignKey(x=>new {x.TenantId,x.ContentId}).OnDelete(DeleteBehavior.Restrict);
         });
         model.Entity<ContentRegionalRight>(e=>
         {
