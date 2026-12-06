@@ -778,6 +778,21 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 Check(!await engine.RenewAsync(tenant,liveChannelId,publisherLease,1,ct),"revoked publisher cannot renew");
                 Check(await engine.EndAsync(tenant,liveChannelId,publisherLease,1,ct),"publisher cleanup");
             }
+            // MediaMTX callback remains closed unless explicitly enabled and authenticated.
+            var callback="/internal/live/mediamtx/auth";
+            var mtxPath=$"live/{tenant:N}/{liveChannelId:N}/{sourceId:N}";
+            var mtxSecret=Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+            app.Configuration["LiveStreaming:MediaMtx:CallbackSecret"]=mtxSecret;
+            app.Configuration["LiveStreaming:MediaMtx:ActorId"]="1";
+            using(var response=await Send(HttpMethod.Post,callback,1,new {user="publisher",password=rotatedKey,action="publish",path=mtxPath,protocol="rtmp"}))
+                Check(response.StatusCode==HttpStatusCode.NotFound,"disabled callback denied");
+            app.Configuration["LiveStreaming:MediaMtx:Enabled"]="true";
+            using(var response=await Send(HttpMethod.Post,callback,1,new {user="publisher",password=rotatedKey,action="publish",path=mtxPath,protocol="rtmp"}))
+                Check(response.StatusCode==HttpStatusCode.NotFound,"callback without engine secret denied");
+            Check(MediaMtxAuthEndpoints.ParsePath(mtxPath,out var parsedTenant,out var parsedChannel,out var parsedSource) &&
+                parsedTenant==tenant && parsedChannel==liveChannelId && parsedSource==sourceId,"canonical media path");
+            Check(!MediaMtxAuthEndpoints.ParsePath(mtxPath+"/extra",out _,out _,out _),"unexpected path rejected");
+            app.Configuration["LiveStreaming:MediaMtx:Enabled"]="false";
             var channelUpdate=new {title="Live radio updated",description="",mediaKind="Audio",timeZoneId="UTC",posterKey="",enabled=false,
                 allowAds=false,dvrSeconds=0,recordingEnabled=false,catchupEnabled=false,maxConcurrentViewers=100,rowVersion=channelVersion};
             using(var r=await Send(HttpMethod.Put,manageChannel,1,channelUpdate))

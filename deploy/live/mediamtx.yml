@@ -1,0 +1,18 @@
+logLevel: warn
+authMethod: http
+authHTTPExclude: []
+api: false
+metrics: false
+pprof: false
+playback: false
+rtsp: false
+rtmp: true
+srt: true
+hls: true
+webrtc: false
+moq: false
+pathDefaults:
+  source: publisher
+  overridePublisher: false
+paths:
+  "~^live/[0-9a-f]{32}/[0-9a-f]{32}/[0-9a-f]{32}$":

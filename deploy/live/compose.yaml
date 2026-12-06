@@ -1,0 +1,19 @@
+services:
+  mediamtx:
+    image: bluenviron/mediamtx:1.22.1
+    restart: "no"
+    environment:
+      MTX_AUTHMETHOD: http
+      MTX_AUTHHTTPADDRESS: "${KIAN_MTX_CALLBACK_URL:?Set private callback URL}"
+    volumes:
+      - ./mediamtx.yml:/mediamtx.yml:ro
+    ports:
+      - "127.0.0.1:1935:1935"
+      - "127.0.0.1:8890:8890/udp"
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - media
+networks:
+  media:
+    driver: bridge
