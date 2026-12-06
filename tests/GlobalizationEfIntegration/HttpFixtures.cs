@@ -949,6 +949,13 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 var audiencePath=streaming+$"/channels/{liveChannelId:D}/audience";
                 var adStart=DateTimeOffset.UtcNow.AddMinutes(-5);
                 Check(LiveAdvertisingEndpoints.BreakKey(adStart,adStart.AddSeconds(120),60)=="live-period-2","server calculated live interval");
+                var adAsset=Guid.NewGuid();
+                Check(LiveAdDelivery.ParseAsset($"tenants/{tenant:D}/assets/{adAsset:D}/original",tenant)==adAsset,"canonical ad asset");
+                Check(LiveAdDelivery.ParseAsset($"tenants/{other:D}/assets/{adAsset:D}/original",tenant) is null,"foreign ad asset denied");
+                Check(!LiveAdDelivery.ValidEvent("Complete",30,30,1,true,false),"premature completion denied");
+                Check(LiveAdDelivery.ValidEvent("Complete",30,30,30,true,false),"plausible completion telemetry");
+                Check(!LiveAdDelivery.ValidEvent("Click",5,30,5,false,false),"event without start denied");
+                Check(!LiveAdDelivery.ValidEvent("Skip",5,30,5,true,true),"terminal event denied");
                 Check(LiveAdvertisingEndpoints.BreakKey(adStart,adStart.AddSeconds(135),60) is null,"outside live cue window");
                 Check(LiveAdvertisingEndpoints.BreakKey(adStart,adStart.AddSeconds(10),60) is null,"no premature live ad");
                 Check(LiveAdvertisingEndpoints.BreakKey(adStart,adStart.AddSeconds(120),10) is null,"invalid live frequency");

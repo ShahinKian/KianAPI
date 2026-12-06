@@ -22,6 +22,7 @@ public sealed class AdDecisionService(AdvertisingDbContext db)
             var old = await db.AdCreativeRows.AsNoTracking().SingleOrDefaultAsync(x => x.Id == existing.CreativeId, ct);
             return old is null || !old.Active || !old.Approved || old.DurationSeconds>Math.Min(policy.MaxAdSeconds,request.MaximumAdSeconds) ? null : new(existing.Id, old.Id, old.DurationSeconds, existing.ExpiresUtc);
         }
+        if(request.Placement=="Live" && await db.AdDeliveryRows.AnyAsync(x=>x.TenantId==tenant && x.CenterId==center && x.UserId==userId && x.Placement=="Live" && x.CreatedUtc>now.AddSeconds(-Math.Max(60,policy.MidRollSeconds)),ct))return null;
         if (request.Placement == "Mid" && (request.ContentDurationSeconds < policy.MinContentSeconds ||
             !request.BreakKey.StartsWith("mid-", StringComparison.Ordinal) ||
             !int.TryParse(request.BreakKey.AsSpan(4), out var offset) || offset <= 0 ||

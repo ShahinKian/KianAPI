@@ -113,7 +113,7 @@ public static class AdvertisingEndpoints
         var uid = UserId(user);
         var issued = await db.AdDeliveryRows.AsNoTracking().SingleOrDefaultAsync(x => x.Id == delivery && x.TenantId == tenant &&
             x.UserId == uid && x.ExpiresUtc > DateTimeOffset.UtcNow, ct);
-        if (issued is null || !await CenterAllowed(access, user, tenant, issued.CenterId, ct)) return Results.NotFound();
+        if (issued is null || issued.Placement=="Live" || !await CenterAllowed(access, user, tenant, issued.CenterId, ct)) return Results.NotFound();
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
         if (!await db.AdPlaybackEventRows.AnyAsync(x => x.DeliveryId == delivery && x.EventType == request.Type, ct))
         {

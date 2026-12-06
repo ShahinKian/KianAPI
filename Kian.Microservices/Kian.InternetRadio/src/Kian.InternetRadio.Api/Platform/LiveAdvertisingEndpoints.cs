@@ -80,6 +80,6 @@ internal static class LiveAdvertisingEndpoints
         var result=await service.SelectAsync(tenant,parent.CenterId,actor,new AdRequest(session,key,"Live",null,parent.MediaKind,0,seconds),ct);
         var final=await LiveAudienceEndpoints.AuthorizeAsync(tenant,channel,session,db,access,user,http,ct);
         if(final is null || final.PublisherId!=grant.PublisherId)return Results.NotFound();
-        return result is null?Results.NoContent():Results.Ok(new{result.DeliveryId,result.CreativeId,result.DurationSeconds,result.ExpiresUtc,insertion="Client",mediaAvailable=false,billable=false});
+        return result is null?Results.NoContent():Results.Ok(new{result.DeliveryId,result.CreativeId,result.DurationSeconds,result.ExpiresUtc,insertion="Client",mediaAvailable=config.GetValue<bool>("LiveStreaming:Advertising:MediaEnabled"),billable=false});
     }
 }
