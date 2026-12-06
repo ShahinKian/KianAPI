@@ -12,6 +12,7 @@ public static class StreamingEndpoints
         var group = app.MapGroup("/api/v1/tenants/{tenant:guid}/streaming").RequireAuthorization().RequireRateLimiting("tenant-api");
         group.MapGet("/channels", List);
         LiveChannelManagement.Map(group);
+        LiveIngestManagement.Map(group);
         group.MapPost("/centers/{center:guid}/channels", Create);
         group.MapPost("/channels/{channel:guid}/sources", AddSource).RequireAuthorization("PlatformAdmin");
         group.MapPost("/channels/{channel:guid}/outputs", AddOutput).RequireAuthorization("PlatformAdmin");
@@ -56,25 +57,16 @@ public static class StreamingEndpoints
         return Results.Ok(new {row.Id,row.RowVersion});
     }
 
-    private static async Task<IResult> AddSource(Guid tenant, Guid channel, LiveSource input, StreamingDbContext db,
+    private static async Task<IResult> AddSource(Guid tenant, Guid channel, LiveIngestManagement.SourceRequest input, StreamingDbContext db,
         TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
     {
-        if (await Find(tenant, channel, db, access, user, true, ct) is null) return Results.NotFound();
-        if (input.Protocol is not ("RTMP" or "SRT" or "HLS" or "RTSP" or "Icecast") ||
-            string.IsNullOrWhiteSpace(input.EndpointRef) || input.EndpointRef.Length > 500 ||
-            input.SecretRef is null || input.SecretRef.Length > 200 || input.Priority < 0) return Results.BadRequest();
-        input.Id = Guid.NewGuid(); input.ChannelId = channel; db.LiveSourceRows.Add(input);
-        await db.SaveChangesAsync(ct); return Results.Ok(new { input.Id });
+        return await LiveIngestManagement.CreateSource(tenant,channel,input,db,access,user,ct);
     }
 
-    private static async Task<IResult> AddOutput(Guid tenant, Guid channel, LiveOutput input, StreamingDbContext db,
+    private static async Task<IResult> AddOutput(Guid tenant, Guid channel, LiveIngestManagement.OutputRequest input, StreamingDbContext db,
         TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
     {
-        if (await Find(tenant, channel, db, access, user, true, ct) is null) return Results.NotFound();
-        if (input.Protocol is not ("HLS" or "DASH" or "WebRTC" or "Icecast") || string.IsNullOrWhiteSpace(input.PlaybackKey) ||
-            input.PlaybackKey.Length > 500 || input.Width is <= 0 || input.Height is <= 0 || input.BitrateKbps is <= 0) return Results.BadRequest();
-        input.Id = Guid.NewGuid(); input.ChannelId = channel; db.LiveOutputRows.Add(input);
-        await db.SaveChangesAsync(ct); return Results.Ok(new { input.Id });
+        return await LiveIngestManagement.CreateOutput(tenant,channel,input,db,access,user,ct);
     }
 
     private static async Task<IResult> AddSchedule(Guid tenant, Guid channel, LiveSchedule input, StreamingDbContext db,

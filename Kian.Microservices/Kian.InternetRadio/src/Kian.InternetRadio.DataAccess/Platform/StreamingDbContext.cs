@@ -7,6 +7,7 @@ public sealed class StreamingDbContext(DbContextOptions<StreamingDbContext> opti
     public DbSet<BroadcastPlan> BroadcastPlans => Set<BroadcastPlan>();
     public DbSet<BroadcastSlot> BroadcastSlots => Set<BroadcastSlot>();
     public DbSet<BroadcastExecution> BroadcastExecutions => Set<BroadcastExecution>();
+    public DbSet<LiveIngestCredential> LiveIngestCredentials => Set<LiveIngestCredential>();
     public DbSet<LiveChannel> LiveChannelRows => Set<LiveChannel>();
     public DbSet<LiveSource> LiveSourceRows => Set<LiveSource>();
     public DbSet<LiveOutput> LiveOutputRows => Set<LiveOutput>();
@@ -43,9 +44,21 @@ public sealed class StreamingDbContext(DbContextOptions<StreamingDbContext> opti
             e.HasOne<BroadcastSlot>().WithMany().HasForeignKey(x => new { x.PlanId, x.SlotId })
                 .HasPrincipalKey(x => new { x.PlanId, x.Id }).OnDelete(DeleteBehavior.Restrict);
         });
+        modelBuilder.Entity<LiveIngestCredential>(e=>
+        {
+            e.ToTable("LiveIngestCredential");e.HasKey(x=>x.Id);
+            e.Property(x=>x.Digest).HasColumnType("binary(32)");
+            e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasOne<LiveChannel>().WithMany().HasForeignKey(x=>new {x.TenantId,x.ChannelId})
+                .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<LiveSource>().WithMany().HasForeignKey(x=>new {x.ChannelId,x.SourceId})
+                .HasPrincipalKey(x=>new {x.ChannelId,x.Id}).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x=>new {x.TenantId,x.ChannelId,x.SourceId}).IsUnique().HasFilter("[RevokedUtc] IS NULL");
+        });
         modelBuilder.Entity<LiveChannel>(entity =>
         {
             entity.ToTable("LiveChannel");
+            entity.HasAlternateKey(x=>new {x.TenantId,x.Id});
             entity.Property(x=>x.RowVersion).IsRowVersion();
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Title).HasMaxLength(200).IsRequired();
@@ -58,6 +71,7 @@ public sealed class StreamingDbContext(DbContextOptions<StreamingDbContext> opti
         modelBuilder.Entity<LiveSource>(entity =>
         {
             entity.ToTable("LiveSource");
+            entity.Property(x=>x.RowVersion).IsRowVersion();
             entity.HasAlternateKey(x=>new {x.ChannelId,x.Id});
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Protocol).HasMaxLength(20).IsRequired();
@@ -67,6 +81,7 @@ public sealed class StreamingDbContext(DbContextOptions<StreamingDbContext> opti
         modelBuilder.Entity<LiveOutput>(entity =>
         {
             entity.ToTable("LiveOutput");
+            entity.Property(x=>x.RowVersion).IsRowVersion();
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Protocol).HasMaxLength(20).IsRequired();
             entity.Property(x => x.PlaybackKey).HasMaxLength(500).IsRequired();

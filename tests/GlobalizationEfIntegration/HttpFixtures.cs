@@ -716,6 +716,53 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
             var manageChannel=streaming+$"/channels/{liveChannelId:D}/manage";
             using(var r=await Send(HttpMethod.Get,manageChannel,3))
                 Check(r.StatusCode==HttpStatusCode.NotFound,"foreign channel management denied");
+            var sourceId=Guid.NewGuid();
+            await using(var scope=app.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<StreamingDbContext>();
+                db.LiveSourceRows.Add(new LiveSource{Id=sourceId,ChannelId=liveChannelId,Protocol="RTMP",EndpointRef="fixture",Enabled=true});
+                await db.SaveChangesAsync(ct);
+            }
+            var credentialPath=streaming+$"/channels/{liveChannelId:D}/sources/{sourceId:D}/credential";
+            using(var r=await Send(HttpMethod.Post,credentialPath,2,new {validDays=7}))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"viewer cannot issue stream key");
+            string streamKey;string credentialVersion;
+            using(var r=await Send(HttpMethod.Post,credentialPath,1,new {validDays=7}))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK && r.Headers.CacheControl?.NoStore==true,"owner issues stream key");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                streamKey=json.RootElement.GetProperty("streamKey").GetString()!;
+                credentialVersion=json.RootElement.GetProperty("rowVersion").GetString()!;
+            }
+            using(var r=await Send(HttpMethod.Get,credentialPath,1))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK,"credential metadata available");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                Check(!json.RootElement.TryGetProperty("streamKey",out _) && !json.RootElement.TryGetProperty("digest",out _),"secret never returned by metadata");
+            }
+            using(var r=await Send(HttpMethod.Post,credentialPath,1,new {validDays=7}))
+                Check(r.StatusCode==HttpStatusCode.Conflict,"rotation requires version");
+            string rotatedKey;
+            using(var r=await Send(HttpMethod.Post,credentialPath,1,new {validDays=7,rowVersion=credentialVersion}))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK,"stream key rotated");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                rotatedKey=json.RootElement.GetProperty("streamKey").GetString()!;
+            }
+            await using(var scope=app.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<StreamingDbContext>();
+                Check(!await LiveIngestManagement.VerifyAsync(db,tenant,liveChannelId,sourceId,streamKey,DateTimeOffset.UtcNow,ct),"old key rejected");
+                Check(await LiveIngestManagement.VerifyAsync(db,tenant,liveChannelId,sourceId,rotatedKey,DateTimeOffset.UtcNow,ct),"new key accepted");
+                Check(!await LiveIngestManagement.VerifyAsync(db,other,liveChannelId,sourceId,rotatedKey,DateTimeOffset.UtcNow,ct),"cross tenant key rejected");
+            }
+            using(var r=await Send(HttpMethod.Delete,credentialPath,1))
+                Check(r.StatusCode==HttpStatusCode.NoContent,"stream key revoked");
+            await using(var scope=app.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<StreamingDbContext>();
+                Check(!await LiveIngestManagement.VerifyAsync(db,tenant,liveChannelId,sourceId,rotatedKey,DateTimeOffset.UtcNow,ct),"revoked key rejected");
+            }
             var channelUpdate=new {title="Live radio updated",description="",mediaKind="Audio",timeZoneId="UTC",posterKey="",enabled=false,
                 allowAds=false,dvrSeconds=0,recordingEnabled=false,catchupEnabled=false,maxConcurrentViewers=100,rowVersion=channelVersion};
             using(var r=await Send(HttpMethod.Put,manageChannel,1,channelUpdate))

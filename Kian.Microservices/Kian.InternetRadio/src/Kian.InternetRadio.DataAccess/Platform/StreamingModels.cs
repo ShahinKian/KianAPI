@@ -29,6 +29,7 @@ public sealed class LiveSource
     public string SecretRef { get; set; } = string.Empty;
     public int Priority { get; set; }
     public bool Enabled { get; set; }
+    public byte[] RowVersion { get; set; } = [];
 }
 
 public sealed class LiveOutput
@@ -41,6 +42,7 @@ public sealed class LiveOutput
     public int? Height { get; set; }
     public int? BitrateKbps { get; set; }
     public bool Enabled { get; set; }
+    public byte[] RowVersion { get; set; } = [];
 }
 
 public sealed class LiveSchedule
@@ -85,4 +87,18 @@ public sealed class LiveAdBreak
     public int DurationSeconds { get; set; }
     public string CueId { get; set; } = string.Empty;
     public string Status { get; set; } = string.Empty;
+}
+
+public sealed class LiveIngestCredential
+{
+    public Guid Id {get;set;}=Guid.NewGuid();
+    public Guid TenantId {get;set;}
+    public Guid ChannelId {get;set;}
+    public Guid SourceId {get;set;}
+    public byte[] Digest {get;set;}=[];
+    public DateTimeOffset CreatedUtc {get;set;}
+    public DateTimeOffset ExpiresUtc {get;set;}
+    public DateTimeOffset? RevokedUtc {get;set;}
+    public long ActorId {get;set;}
+    public byte[] RowVersion {get;set;}=[];
 }
