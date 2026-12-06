@@ -33,6 +33,12 @@ internal sealed class ClassroomMultipartRecoveryWorker(IServiceScopeFactory scop
                     try{await Recover(job,stoppingToken);}
                     catch(Exception ex) when(!stoppingToken.IsCancellationRequested)
                     {logger.LogWarning("Classroom multipart recovery failed for {AssetId}: {ErrorType}",job.AssetId,ex.GetType().Name);}
+                    finally
+                    {
+                        if(!stoppingToken.IsCancellationRequested)
+                            await db.MultipartUploads.Where(x=>x.TenantId==job.TenantId && x.AssetId==job.AssetId && x.ServerSourceSha256!=null && x.RowVersion==job.RowVersion)
+                                .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.NextRecoveryUtc,(DateTimeOffset?)DateTimeOffset.UtcNow.AddMinutes(15)),stoppingToken);
+                    }
                 }
             }
             catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}

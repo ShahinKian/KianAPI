@@ -85,3 +85,6 @@ BEGIN CATCH
  IF ERROR_NUMBER()<>547 THROW;
 END CATCH;
 PRINT 'Capture recovery attempts constrained';
+
+IF NOT EXISTS(SELECT 1 FROM dbo.MediaMultipartUpload WHERE AssetId=@captureAsset AND ServerSourceSha256 IS NOT NULL AND CreatedBy=0) THROW 51025,'Server journal lost',1;
+PRINT 'Server journal retained for explicit cleanup';

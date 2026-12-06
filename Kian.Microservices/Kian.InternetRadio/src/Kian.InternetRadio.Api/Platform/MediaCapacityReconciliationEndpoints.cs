@@ -46,6 +46,8 @@ public static class MediaCapacityReconciliationEndpoints
         var objects=await storage.ListObjectsV2Async(new ListObjectsV2Request
         { BucketName=options.Bucket,Prefix=prefix,MaxKeys=1 },ct);
         if (objects.IsTruncated==true || (objects.S3Objects?.Count??0)>0) return Results.Conflict("Storage objects still exist.");
+        if(!await StorageDeletionGuard.IsSafeAsync(router.Resolve(row.StorageLocationCode),prefix,ct))
+            return Results.Conflict("Storage versioning or unfinished uploads prevent release.");
         // Retain a tombstone; never reuse an asset identifier.
         row.Status="Deleted"; row.ReservedDerivativeBytes=0;
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);

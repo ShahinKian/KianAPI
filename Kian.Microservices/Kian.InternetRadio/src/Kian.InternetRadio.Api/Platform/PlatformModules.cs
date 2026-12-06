@@ -50,6 +50,7 @@ public static class PlatformModules
             services.AddHostedService<ClassroomRecordingRetentionWorker>();
             services.AddHostedService<ClassroomCaptureRecoveryWorker>();
             services.AddHostedService<ClassroomMultipartRecoveryWorker>();
+            services.AddHostedService<ClassroomMultipartCleanupWorker>();
         }
         if (configuration.GetConnectionString("Streaming") is { Length: > 0 } streaming)
             services.AddDbContext<StreamingDbContext>(options => options.UseSqlServer(streaming));
