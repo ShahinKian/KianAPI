@@ -33,8 +33,8 @@ END CATCH;
 PRINT 'Financial snapshot and exchange rate fixtures passed';
 
 DECLARE @rule uniqueidentifier=NEWID();
-INSERT dbo.ChargeRule VALUES(@rule,@tenant,@plan,NULL,'EUR','Percent',10,20,@now,NULL,@now,1);
-INSERT dbo.InvoiceCharge VALUES(@tenant,@invoice,@rule,'EUR',20,2,2,20,20,'Percent',10);
+INSERT dbo.ChargeRule VALUES(@rule,@tenant,@plan,NULL,'EUR','Percent',10,11.1111,@now,NULL,@now,1);
+INSERT dbo.InvoiceCharge VALUES(@tenant,@invoice,@rule,'EUR',20,2,2,20,11.1111,'Percent',10);
 BEGIN TRY
  UPDATE dbo.InvoiceCharge SET Total=21 WHERE TenantId=@tenant AND InvoiceId=@invoice;
  THROW 51003,'Invalid charge total accepted',1;
@@ -92,3 +92,27 @@ INSERT dbo.PaymentIntent(TenantId,Id,InvoiceId,Provider,Currency,Amount,Status,C
 VALUES(@tenant,NEWID(),@invoice,'Unassigned','EUR',20,'Pending',@now,DATEADD(minute,30,@now),1);
 IF EXISTS(SELECT 1 FROM dbo.TenantInvoice WHERE Id=@invoice AND Status<>'Issued') THROW 51008,'Unexpected settlement',1;
 PRINT 'Payment intent constraints passed';
+
+DECLARE @foreignTenant uniqueidentifier=NEWID();
+BEGIN TRY
+ INSERT dbo.PaymentIntent(TenantId,Id,InvoiceId,Provider,Currency,Amount,Status,CreatedUtc,ExpiresUtc,ActorId)
+ VALUES(@foreignTenant,NEWID(),@invoice,'Unassigned','EUR',20,'Pending',@now,DATEADD(minute,30,@now),1);
+ THROW 51009,'Cross tenant intent accepted',1;
+END TRY
+BEGIN CATCH
+ IF ERROR_NUMBER()<>547 THROW;
+END CATCH;
+BEGIN TRY
+ INSERT dbo.PromotionCoupon(Id,TenantId,RuleId,Code,MaxUses,UsedCount,Enabled,StartsUtc,EndsUtc,RecordedUtc,ActorId)
+ VALUES(NEWID(),@foreignTenant,@rule,'FOREIGN',1,0,1,@now,DATEADD(day,1,@now),@now,1);
+ THROW 51010,'Cross tenant coupon rule accepted',1;
+END TRY
+BEGIN CATCH
+ IF ERROR_NUMBER()<>547 THROW;
+END CATCH;
+-- Different tenants may use the same market pair.
+INSERT dbo.TenantMarket(TenantId,Country,Currency,Enabled,AllowBasePrice,Reference,ActorId,UpdatedUtc)
+VALUES(@foreignTenant,'DE','EUR',0,0,N'fixture',1,@now);
+IF (SELECT COUNT(*) FROM dbo.TenantMarket WHERE Country='DE' AND Currency='EUR')<>2
+ THROW 51011,'Tenant market isolation failed',1;
+PRINT 'Cross tenant commerce fixtures passed';

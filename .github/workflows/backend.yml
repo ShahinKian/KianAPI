@@ -76,7 +76,7 @@ jobs:
             exit 0
           fi
           git diff --name-only "$BEFORE" "$GITHUB_SHA" > "$RUNNER_TEMP/changed-paths"
-          if grep -Ei '(^database/|^tests/DrmSqlIntegration/|^\.github/workflows/|DataAccess/|DbContext\.cs$|\.csproj$|\.props$|\.targets$)' "$RUNNER_TEMP/changed-paths"; then
+          if grep -Ei '(^database/|^tests/DrmSqlIntegration/|^tests/MediaIntegration/|^\.github/workflows/|DataAccess/|DbContext\.cs$|\.csproj$|\.props$|\.targets$)' "$RUNNER_TEMP/changed-paths"; then
             echo "sql=true" >> "$GITHUB_OUTPUT"
           else
             echo "sql=false" >> "$GITHUB_OUTPUT"

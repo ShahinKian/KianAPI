@@ -50,3 +50,15 @@ BEGIN CATCH
  IF ERROR_NUMBER()<>547 THROW;
 END CATCH;
 PRINT 'CDN route constraints passed';
+
+INSERT dbo.TenantCdnRoute(TenantId,Country,EdgeCode,Priority,Enabled,ActorId,UpdatedUtc)
+VALUES(NEWID(),'DE','edge-de',20,1,1,SYSDATETIMEOFFSET());
+BEGIN TRY
+ INSERT dbo.TenantCdnRoute(TenantId,Country,EdgeCode,Priority,Enabled,ActorId,UpdatedUtc)
+ VALUES(@cdnTenant,'DE','edge-de',20,1,1,SYSDATETIMEOFFSET());
+ THROW 51022,'Duplicate tenant CDN route accepted',1;
+END TRY
+BEGIN CATCH
+ IF ERROR_NUMBER() NOT IN (2601,2627) THROW;
+END CATCH;
+PRINT 'CDN route isolation passed';
