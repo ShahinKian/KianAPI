@@ -24,6 +24,7 @@ public static class OnDemandCatalogEndpoints
 
     internal static IQueryable<LibraryContent> Licensed(LibraryDbContext db,Guid tenant,Guid center,DateTimeOffset now) =>
         db.Contents.AsNoTracking().Where(x=>x.TenantId==tenant && x.Status=="Published" &&
+            !db.RegionalRights.Any(g=>g.TenantId==tenant && g.ContentId==x.Id) &&
             db.Publications.Any(p=>p.TenantId==tenant && p.CenterId==center && p.ContentId==x.Id &&
                 p.Enabled && p.StartUtc<=now && (p.EndUtc==null || p.EndUtc>now)) &&
             db.Rights.Any(r=>r.TenantId==tenant && r.ContentId==x.Id && r.AllowOnDemand &&

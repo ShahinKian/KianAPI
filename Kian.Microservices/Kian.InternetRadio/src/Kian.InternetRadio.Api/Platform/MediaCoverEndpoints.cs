@@ -58,7 +58,7 @@ public static class MediaCoverEndpoints
         {
             var ids=await access.Centers(user,tenant).Select(x=>x.PublicId).ToListAsync(ct);
             var now=DateTimeOffset.UtcNow;
-            if (item.Status!="Published" || !await library.Publications.AnyAsync(p=>p.TenantId==tenant &&
+            if (await library.RegionalRights.AnyAsync(g=>g.TenantId==tenant && g.ContentId==content,ct) || item.Status!="Published" || !await library.Publications.AnyAsync(p=>p.TenantId==tenant &&
                 p.ContentId==content && ids.Contains(p.CenterId) && p.Enabled && p.StartUtc<=now &&
                 (p.EndUtc==null || p.EndUtc>now),ct)) return Results.NotFound();
         }

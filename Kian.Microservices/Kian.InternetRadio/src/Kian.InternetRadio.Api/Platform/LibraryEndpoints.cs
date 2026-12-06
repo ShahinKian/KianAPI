@@ -102,6 +102,7 @@ public static class LibraryEndpoints
         if (!await access.Centers(user, tenant).AnyAsync(x => x.PublicId == center, ct)) return Results.NotFound();
         var now = DateTimeOffset.UtcNow;
         return Results.Ok(await db.Contents.AsNoTracking().Where(x => x.TenantId == tenant && x.Status == "Published" &&
+            !db.RegionalRights.Any(g=>g.TenantId==tenant && g.ContentId==x.Id) &&
             db.Publications.Any(p => p.TenantId == tenant && p.ContentId == x.Id && p.CenterId == center &&
             p.Enabled && p.StartUtc <= now && (p.EndUtc == null || p.EndUtc > now)))
             .OrderByDescending(x => x.CreatedUtc).ThenBy(x => x.Id).Skip((page-1)*size).Take(size)

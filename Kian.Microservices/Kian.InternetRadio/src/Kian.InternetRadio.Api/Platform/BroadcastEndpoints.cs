@@ -133,7 +133,7 @@ public static class BroadcastEndpoints
                     x.Status == "Ready", ct);
                 if (asset is null || !asset.ContentType.StartsWith(ch.MediaKind == "Audio" ? "audio/" : "video/", StringComparison.Ordinal))
                     return "Media unavailable or incompatible.";
-                if (!await library.Rights.AnyAsync(r => r.TenantId == plan.TenantId && r.ContentId == asset.ContentId &&
+                if (await library.RegionalRights.AnyAsync(g=>g.TenantId==plan.TenantId && g.ContentId==asset.ContentId,ct) || !await library.Rights.AnyAsync(r => r.TenantId == plan.TenantId && r.ContentId == asset.ContentId &&
                     r.AllowLinear && r.ValidFromUtc <= s.StartUtc && (r.ValidUntilUtc == null || r.ValidUntilUtc >= s.EndUtc) &&
                     (!s.AllowAds || r.AllowAdvertising),ct)) return "Media rights do not cover the broadcast slot.";
                 var duration = asset.DurationMilliseconds;

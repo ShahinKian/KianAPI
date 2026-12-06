@@ -32,6 +32,7 @@ public static class MediaPreviewEndpoints
             var ids=await centers.Select(x=>x.PublicId).ToListAsync(ct);
             var now=DateTimeOffset.UtcNow;
             if (!await library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==row.ContentId && x.Status=="Published" &&
+                !library.RegionalRights.Any(g=>g.TenantId==tenant && g.ContentId==x.Id) &&
                 library.Publications.Any(p=>p.TenantId==tenant && p.ContentId==x.Id && ids.Contains(p.CenterId) &&
                 p.Enabled && p.StartUtc<=now && (p.EndUtc==null || p.EndUtc>now)),ct)) return Results.NotFound();
         }
