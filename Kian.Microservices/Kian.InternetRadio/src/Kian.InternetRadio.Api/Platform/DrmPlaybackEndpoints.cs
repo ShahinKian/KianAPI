@@ -34,8 +34,12 @@ public static class DrmPlaybackEndpoints
         try
         {
             await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+            if(PlaybackAdmission.Enforced(config) && !await PlaybackAdmission.LockAsync(db,tenant,uid,ct,tenantWide:true))
+                return Results.Conflict("Playback admission busy; retry.");
             if(!await PlaybackAdmission.LockAsync(db,tenant,uid,ct))return Results.Conflict("Playback admission busy; retry.");
             now=DateTimeOffset.UtcNow;
+            var tenantGuard=await PlaybackAdmission.CheckTenantAsync(db,http,config,tenant,now,ct);
+            if(tenantGuard is not null)return tenantGuard;
             var policy=await db.DrmProtectionPolicies.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Required,ct);
             var package=await db.DrmPackages.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==input.PackageId &&
                 x.ContentId==content && x.Status=="Verified",ct);

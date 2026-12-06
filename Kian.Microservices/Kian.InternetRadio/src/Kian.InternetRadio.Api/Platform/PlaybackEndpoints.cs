@@ -53,8 +53,12 @@ public static class PlaybackEndpoints
         try
         {
             await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+            if(PlaybackAdmission.Enforced(configuration) && !await PlaybackAdmission.LockAsync(db,tenant,uid,ct,tenantWide:true))
+                return Results.Conflict("Playback admission busy; retry.");
             if(!await PlaybackAdmission.LockAsync(db,tenant,uid,ct))return Results.Conflict("Playback admission busy; retry.");
             now=DateTimeOffset.UtcNow;
+            var tenantGuard=await PlaybackAdmission.CheckTenantAsync(db,http,configuration,tenant,now,ct);
+            if(tenantGuard is not null)return tenantGuard;
             var restricted=await db.RegionalRights.AnyAsync(x=>x.TenantId==tenant && x.ContentId==content,ct);
             if(!await PlaybackAccess.IsPublishedAsync(db,tenant,center,content,DateTimeOffset.UtcNow,ct,country))return Results.NotFound();
             if(await DrmProtection.IsRequiredAsync(db,tenant,ct)) return Results.Conflict("DRM delivery is not available yet.");
@@ -133,6 +137,14 @@ public static class PlaybackEndpoints
 
     private static async Task<IResult?> RenewalGuardAsync(LibraryDbContext db,PlaybackSession row,IConfiguration configuration,HttpContext http,CancellationToken ct)
     {
+        if(PlaybackAdmission.Enforced(configuration))
+        {
+            var limit=await PlaybackAdmission.TenantLimitAsync(http.RequestServices,row.TenantId,DateTimeOffset.UtcNow,ct);
+            if(limit is null)return Results.StatusCode(403);
+            // On downgrade, stop renewal while over capacity; do not extend any excess lease.
+            if(await PlaybackAdmission.TenantCountAsync(db,row.TenantId,DateTimeOffset.UtcNow,ct)>limit.Value)
+                return Results.Conflict("Tenant playback capacity exceeded.");
+        }
         var media=http.RequestServices.GetService<MediaAssetDbContext>();
         if(media is null)return Results.StatusCode(503);
         if(row.DrmPackageId is not null)

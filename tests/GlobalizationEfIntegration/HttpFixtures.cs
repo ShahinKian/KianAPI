@@ -42,6 +42,8 @@ internal static class HttpFixtures
         builder.Services.AddDbContext<LibraryDbContext>(o=>o.UseSqlServer(connection));
         var mediaConnection=new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connection){InitialCatalog="KianMediaFixture"}.ConnectionString;
         builder.Services.AddDbContext<MediaAssetDbContext>(o=>o.UseSqlServer(mediaConnection));
+        var commercialConnection=new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connection){InitialCatalog="KianCommercialFixture"}.ConnectionString;
+        builder.Services.AddDbContext<CommercialDbContext>(o=>o.UseSqlServer(commercialConnection));
         builder.Services.AddScoped<TenantAccess>();
         builder.Services.AddScoped<TenantPermissionService>();
         builder.Services.AddSingleton<TrustedRegionResolver>();
@@ -299,6 +301,57 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 var media=scope.ServiceProvider.GetRequiredService<MediaAssetDbContext>();
                 await media.Database.ExecuteSqlInterpolatedAsync($"DELETE dbo.MediaVariantDisposal WHERE TenantId={tenant}",ct);
             }
+            // Explicit opt-in; legacy fixtures above continue without subscription enforcement.
+            app.Configuration["PlaybackQuota:Enforce"]="true";
+            using(var r=await Send(HttpMethod.Post,start,2))
+                Check(r.StatusCode==HttpStatusCode.Forbidden,"missing subscription denied");
+            var plan=Guid.NewGuid();var subscription=Guid.NewGuid();var invoice=Guid.NewGuid();
+            await using(var scope=app.Services.CreateAsyncScope())
+            {
+                var commercial=scope.ServiceProvider.GetRequiredService<CommercialDbContext>();
+                var now=DateTimeOffset.UtcNow;
+                await commercial.Database.ExecuteSqlInterpolatedAsync($"INSERT dbo.ServicePlan VALUES({plan},N'Playback fixture',N'EUR',10,1000,1,2,1)",ct);
+                await commercial.Database.ExecuteSqlInterpolatedAsync($"INSERT dbo.TenantSubscription VALUES({subscription},{tenant},{plan},{now.AddDays(-1)},{now.AddDays(1)},10,N'EUR',N'Active')",ct);
+                await commercial.Database.ExecuteSqlInterpolatedAsync($"INSERT dbo.TenantInvoice VALUES({invoice},{tenant},{subscription},10,N'EUR',N'Issued',{now},{now})",ct);
+            }
+            using(var r=await Send(HttpMethod.Post,start,2))
+                Check(r.StatusCode==HttpStatusCode.Forbidden,"unpaid subscription denied");
+            await using(var scope=app.Services.CreateAsyncScope())
+            {
+                var commercial=scope.ServiceProvider.GetRequiredService<CommercialDbContext>();
+                await commercial.Database.ExecuteSqlInterpolatedAsync($"UPDATE dbo.TenantInvoice SET Status=N'Paid' WHERE TenantId={tenant} AND Id={invoice}",ct);
+            }
+            var paid=await Start();
+            Guid paidOther;
+            using(var r=await Send(HttpMethod.Post,start,1))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK,"paid tenant capacity shared");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                paidOther=json.RootElement.GetProperty("id").GetGuid();
+            }
+            using(var r=await Send(HttpMethod.Post,start,2))
+                Check(r.StatusCode==HttpStatusCode.Conflict,"tenant capacity across users enforced");
+            await using(var scope=app.Services.CreateAsyncScope())
+            {
+                var commercial=scope.ServiceProvider.GetRequiredService<CommercialDbContext>();
+                await commercial.Database.ExecuteSqlInterpolatedAsync($"UPDATE dbo.ServicePlan SET ConcurrentSessions=1 WHERE Id={plan}",ct);
+            }
+            using(var r=await Send(HttpMethod.Put,Session(paid)+"/heartbeat",2))
+                Check(r.StatusCode==HttpStatusCode.Conflict,"downgrade blocks excess renewal");
+            using(var r=await Send(HttpMethod.Delete,Session(paidOther),1))
+                Check(r.StatusCode==HttpStatusCode.NoContent,"tenant capacity released");
+            using(var r=await Send(HttpMethod.Put,Session(paid)+"/heartbeat",2))
+                Check(r.StatusCode==HttpStatusCode.OK,"remaining paid session renews");
+            await using(var scope=app.Services.CreateAsyncScope())
+            {
+                var commercial=scope.ServiceProvider.GetRequiredService<CommercialDbContext>();
+                await commercial.Database.ExecuteSqlInterpolatedAsync($"UPDATE dbo.TenantSubscription SET EndsUtc={DateTimeOffset.UtcNow.AddMinutes(-1)} WHERE TenantId={tenant} AND Id={subscription}",ct);
+            }
+            using(var r=await Send(HttpMethod.Put,Session(paid)+"/heartbeat",2))
+                Check(r.StatusCode==HttpStatusCode.Forbidden,"expired subscription blocks renewal");
+            using(var r=await Send(HttpMethod.Delete,Session(paid),2))
+                Check(r.StatusCode==HttpStatusCode.NoContent,"expired subscription session can close");
+            app.Configuration["PlaybackQuota:Enforce"]="false";
             // Newly restricted content invalidates an unpinned existing session.
             var regionalSession=await Start();
             await using(var scope=app.Services.CreateAsyncScope())
