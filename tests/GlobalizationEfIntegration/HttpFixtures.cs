@@ -756,12 +756,27 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 Check(await LiveIngestManagement.VerifyAsync(db,tenant,liveChannelId,sourceId,rotatedKey,DateTimeOffset.UtcNow,ct),"new key accepted");
                 Check(!await LiveIngestManagement.VerifyAsync(db,other,liveChannelId,sourceId,rotatedKey,DateTimeOffset.UtcNow,ct),"cross tenant key rejected");
             }
+            Guid publisherLease;
+            await using(var scope=app.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<StreamingDbContext>();
+                ILiveStreamingEngine engine=new LiveStreamingEngine(db);
+                var lease=await engine.AdmitAsync(tenant,liveChannelId,sourceId,1,rotatedKey,ct);
+                Check(lease.HasValue,"valid publisher admitted");publisherLease=lease!.Value;
+                Check((await engine.AdmitAsync(tenant,liveChannelId,sourceId,1,rotatedKey,ct)) is null,"second publisher denied");
+                db.ChangeTracker.Clear();
+                Check(await engine.RenewAsync(tenant,liveChannelId,publisherLease,1,ct),"publisher renews");
+                Check(!await engine.RenewAsync(tenant,liveChannelId,publisherLease,2,ct),"other engine cannot renew");
+            }
             using(var r=await Send(HttpMethod.Delete,credentialPath,1))
                 Check(r.StatusCode==HttpStatusCode.NoContent,"stream key revoked");
             await using(var scope=app.Services.CreateAsyncScope())
             {
                 var db=scope.ServiceProvider.GetRequiredService<StreamingDbContext>();
                 Check(!await LiveIngestManagement.VerifyAsync(db,tenant,liveChannelId,sourceId,rotatedKey,DateTimeOffset.UtcNow,ct),"revoked key rejected");
+                var engine=new LiveStreamingEngine(db);
+                Check(!await engine.RenewAsync(tenant,liveChannelId,publisherLease,1,ct),"revoked publisher cannot renew");
+                Check(await engine.EndAsync(tenant,liveChannelId,publisherLease,1,ct),"publisher cleanup");
             }
             var channelUpdate=new {title="Live radio updated",description="",mediaKind="Audio",timeZoneId="UTC",posterKey="",enabled=false,
                 allowAds=false,dvrSeconds=0,recordingEnabled=false,catchupEnabled=false,maxConcurrentViewers=100,rowVersion=channelVersion};

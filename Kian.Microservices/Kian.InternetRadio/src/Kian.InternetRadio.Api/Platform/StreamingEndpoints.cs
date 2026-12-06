@@ -13,6 +13,7 @@ public static class StreamingEndpoints
         group.MapGet("/channels", List);
         LiveChannelManagement.Map(group);
         LiveIngestManagement.Map(group);
+        LivePublisherEndpoints.Map(group);
         group.MapPost("/centers/{center:guid}/channels", Create);
         group.MapPost("/channels/{channel:guid}/sources", AddSource).RequireAuthorization("PlatformAdmin");
         group.MapPost("/channels/{channel:guid}/outputs", AddOutput).RequireAuthorization("PlatformAdmin");
