@@ -17,3 +17,20 @@ public sealed class ContentAccessGrant
     public long ActorId {get;set;}
     public byte[] RowVersion {get;set;}=[];
 }
+
+public sealed class ContentAccessAudit
+{
+    public Guid Id {get;set;}=Guid.NewGuid();
+    public Guid TenantId {get;set;}
+    public Guid ContentId {get;set;}
+    public long ActorId {get;set;}
+    public long? UserId {get;set;}
+    public string Action {get;set;}="";
+    public string? BeforeMode {get;set;}
+    public string? AfterMode {get;set;}
+    public DateTimeOffset? BeforeStartsUtc {get;set;}
+    public DateTimeOffset? BeforeEndsUtc {get;set;}
+    public DateTimeOffset? AfterStartsUtc {get;set;}
+    public DateTimeOffset? AfterEndsUtc {get;set;}
+    public DateTimeOffset CreatedUtc {get;set;}
+}

@@ -59,13 +59,14 @@ internal static class HttpFixtures
         });
         builder.Services.AddAuthorization();
         builder.Services.AddRateLimiter(o=>o.AddFixedWindowLimiter("tenant-api",l=>
-        {l.PermitLimit=100;l.Window=TimeSpan.FromMinutes(1);}));
+        {l.PermitLimit=200;l.Window=TimeSpan.FromMinutes(1);}));
         await using var app=builder.Build();
         app.UseRouting();app.UseAuthentication();app.UseAuthorization();app.UseRateLimiter();
         app.UseMiddleware<TrustedRegionMiddleware>();
         var group=app.MapGroup("/api/v1/tenants/{tenant:guid}/library").RequireAuthorization().RequireRateLimiting("tenant-api");
         OnDemandCatalogEndpoints.Map(group);
         RegionalRightsEndpoints.Map(group);
+        ContentAccessEndpoints.Map(group);
         PlaybackEndpoints.Map(app);
         var asset=Guid.NewGuid();var variant=Guid.NewGuid();
         byte[] version;
@@ -352,6 +353,76 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
             using(var r=await Send(HttpMethod.Delete,Session(paid),2))
                 Check(r.StatusCode==HttpStatusCode.NoContent,"expired subscription session can close");
             app.Configuration["PlaybackQuota:Enforce"]="false";
+            var accessPath=$"/api/v1/tenants/{tenant:D}/library/contents/{content:D}/access";
+            var grantPath=accessPath+"/grants/2";
+            var preGrant=await Start();
+            using(var r=await Send(HttpMethod.Put,accessPath,2,new {mode="GrantRequired"}))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"viewer cannot change access policy");
+            string policyVersion;
+            using(var r=await Send(HttpMethod.Put,accessPath,1,new {mode="GrantRequired"}))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK,"owner enables grants");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                policyVersion=json.RootElement.GetProperty("rowVersion").GetString()!;
+            }
+            using(var r=await Send(HttpMethod.Put,Session(preGrant)+"/heartbeat",2))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"policy change denies existing ungranted session");
+            using(var r=await Send(HttpMethod.Delete,Session(preGrant),2))
+                Check(r.StatusCode==HttpStatusCode.NoContent,"ungranted session can close");
+            using(var r=await Send(HttpMethod.Post,start,2))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"ungranted start denied");
+            var grantNow=DateTimeOffset.UtcNow;
+            using(var r=await Send(HttpMethod.Put,accessPath+"/grants/3",1,new {startsUtc=grantNow.AddMinutes(-1),endsUtc=grantNow.AddHours(1)}))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"foreign grant recipient rejected");
+            string grantVersion;
+            using(var r=await Send(HttpMethod.Put,grantPath,1,new {startsUtc=grantNow.AddHours(1),endsUtc=grantNow.AddHours(2)}))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK,"scheduled grant created");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                grantVersion=json.RootElement.GetProperty("rowVersion").GetString()!;
+            }
+            using(var r=await Send(HttpMethod.Post,start,2))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"scheduled grant cannot play yet");
+            using(var r=await Send(HttpMethod.Put,grantPath,1,new {startsUtc=grantNow.AddMinutes(-1),endsUtc=grantNow.AddHours(1),rowVersion=grantVersion}))
+                Check(r.StatusCode==HttpStatusCode.OK,"activate grant with current version");
+            using(var r=await Send(HttpMethod.Put,grantPath,1,new {startsUtc=grantNow.AddMinutes(-1),endsUtc=grantNow.AddHours(2),rowVersion=grantVersion}))
+                Check(r.StatusCode==HttpStatusCode.Conflict,"stale grant update rejected");
+            using(var r=await Send(HttpMethod.Get,accessPath+"/grants?state=Active",1))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK && r.Headers.CacheControl?.NoStore==true,"grant inventory no-store");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                Check(json.RootElement.GetProperty("items").GetArrayLength()==1,"active grant inventory");
+            }
+            using(var r=await Send(HttpMethod.Get,accessPath+"/audit",3))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"foreign audit denied");
+            var entitled=await Start();
+            using(var r=await Send(HttpMethod.Delete,grantPath,1))
+                Check(r.StatusCode==HttpStatusCode.NoContent,"revoke grant");
+            using(var r=await Send(HttpMethod.Put,Session(entitled)+"/progress",2,new {positionSeconds=0}))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"revoked grant denies progress");
+            using(var r=await Send(HttpMethod.Delete,Session(entitled),2))
+                Check(r.StatusCode==HttpStatusCode.NoContent,"revoked grant session can close");
+            using(var r=await Send(HttpMethod.Put,grantPath,1,new {startsUtc=grantNow.AddMinutes(-1),endsUtc=grantNow.AddHours(1)}))
+                Check(r.StatusCode==HttpStatusCode.OK,"grant recreated");
+            var expiringGrant=await Start();
+            await using(var scope=app.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
+                await db.ContentAccessGrants.Where(x=>x.TenantId==tenant && x.ContentId==content && x.UserId==2)
+                    .ExecuteUpdateAsync(x=>x.SetProperty(y=>y.EndsUtc,grantNow.AddSeconds(-1)),ct);
+            }
+            using(var r=await Send(HttpMethod.Put,Session(expiringGrant)+"/heartbeat",2))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"expired grant denies renewal");
+            using(var r=await Send(HttpMethod.Delete,Session(expiringGrant),2))
+                Check(r.StatusCode==HttpStatusCode.NoContent,"expired grant session can close");
+            using(var r=await Send(HttpMethod.Put,accessPath,1,new {mode="Free",rowVersion=policyVersion}))
+                Check(r.StatusCode==HttpStatusCode.OK,"restore free policy");
+            using(var r=await Send(HttpMethod.Get,accessPath+"/audit",1))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK && r.Headers.CacheControl?.NoStore==true,"audit accessible to owner");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                Check(json.RootElement.GetProperty("items").GetArrayLength()==6,"audit contains successful changes only");
+            }
             // Newly restricted content invalidates an unpinned existing session.
             var regionalSession=await Start();
             await using(var scope=app.Services.CreateAsyncScope())
