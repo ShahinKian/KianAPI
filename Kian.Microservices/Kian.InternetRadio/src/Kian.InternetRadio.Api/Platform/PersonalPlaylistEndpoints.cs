@@ -42,7 +42,7 @@ public static class PersonalPlaylistEndpoints
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await Own(db,tenant,center,actor).AsNoTracking().SingleOrDefaultAsync(x=>x.Id==id,ct);
         if(row is null) return Results.NotFound();
-        var available=OnDemandCatalogEndpoints.Available(db,tenant,center,DateTimeOffset.UtcNow);
+        var available=OnDemandCatalogEndpoints.Available(db,tenant,center,DateTimeOffset.UtcNow,PlaybackAccess.Region(http,http.RequestServices.GetRequiredService<IConfiguration>()));
         var localized=LocalizedContent.Project(db,available,http);
         var items=await (from entry in Items(db,tenant,center,actor,id).AsNoTracking()
             join content in available on entry.ContentId equals content.Id into matches
@@ -75,7 +75,7 @@ public static class PersonalPlaylistEndpoints
         }
         else if(!row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict("Playlist changed.");
         var ids=input.ContentIds;
-        if(await OnDemandCatalogEndpoints.Available(db,tenant,center,DateTimeOffset.UtcNow).CountAsync(x=>ids.Contains(x.Id),ct)!=ids.Length)
+        if(await OnDemandCatalogEndpoints.Available(db,tenant,center,DateTimeOffset.UtcNow,PlaybackAccess.Region(http,http.RequestServices.GetRequiredService<IConfiguration>())).CountAsync(x=>ids.Contains(x.Id),ct)!=ids.Length)
             return Results.NotFound();
         row.Title=input.Title.Trim(); row.UpdatedUtc=DateTimeOffset.UtcNow;
         try

@@ -17,8 +17,8 @@ public static class OnDemandStructureEndpoints
     }
     private static Task<bool> Allowed(TenantAccess access,ClaimsPrincipal user,Guid tenant,Guid center,CancellationToken ct)=>
         access.Centers(user,tenant).AnyAsync(x=>x.PublicId==center,ct);
-    private static IQueryable<LibraryContent> Visible(LibraryDbContext db,Guid tenant,Guid center,DateTimeOffset now)=>
-        OnDemandCatalogEndpoints.Licensed(db,tenant,center,now).Where(x=>
+    private static IQueryable<LibraryContent> Visible(LibraryDbContext db,Guid tenant,Guid center,DateTimeOffset now,string? country)=>
+        OnDemandCatalogEndpoints.Licensed(db,tenant,center,now,country).Where(x=>
             x.Structure=="Series" || x.Structure=="Season" || x.Structure=="Collection" ||
             ((x.Structure=="Single" || x.Structure=="Episode") && (x.MediaKind=="Audio" || x.MediaKind=="Video")));
     private static async Task<IResult> Browse(Guid tenant,Guid center,LibraryDbContext db,TenantAccess access,
@@ -27,7 +27,7 @@ public static class OnDemandStructureEndpoints
         if(!await Allowed(access,user,tenant,center,ct)) return Results.NotFound();
         if(page is <1 or >1000 || size is <1 or >100 ||
             (structure is not null && structure is not ("Series" or "Season" or "Collection"))) return Results.BadRequest();
-        var query=LocalizedContent.Project(db,Visible(db,tenant,center,DateTimeOffset.UtcNow),http).Where(x=>
+        var query=LocalizedContent.Project(db,Visible(db,tenant,center,DateTimeOffset.UtcNow,PlaybackAccess.Region(http,http.RequestServices.GetRequiredService<IConfiguration>())),http).Where(x=>
             x.Structure=="Series" || x.Structure=="Season" || x.Structure=="Collection");
         if(structure is not null) query=query.Where(x=>x.Structure==structure);
         var rows=await query.OrderByDescending(x=>x.CreatedUtc).ThenBy(x=>x.Id).Skip((page-1)*size).Take(size+1)
@@ -40,7 +40,7 @@ public static class OnDemandStructureEndpoints
     {
         if(!await Allowed(access,user,tenant,center,ct)) return Results.NotFound();
         if(page is <1 or >1000 || size is <1 or >100) return Results.BadRequest();
-        var visible=LocalizedContent.Project(db,Visible(db,tenant,center,DateTimeOffset.UtcNow),http);
+        var visible=LocalizedContent.Project(db,Visible(db,tenant,center,DateTimeOffset.UtcNow,PlaybackAccess.Region(http,http.RequestServices.GetRequiredService<IConfiguration>())),http);
         var containers=visible.Where(x=>x.Structure=="Series" || x.Structure=="Season" || x.Structure=="Collection");
         var root=await containers.Where(x=>x.Id==parent).Select(x=>new {x.Id,x.Title,x.Structure,x.TranslationCulture}).SingleOrDefaultAsync(ct);
         if(root is null) return Results.NotFound();
@@ -62,7 +62,7 @@ public static class OnDemandStructureEndpoints
     {
         if(!await Allowed(access,user,tenant,center,ct)) return Results.NotFound();
         if(page is <1 or >1000 || size is <1 or >100) return Results.BadRequest();
-        var visible=LocalizedContent.Project(db,Visible(db,tenant,center,DateTimeOffset.UtcNow),http);
+        var visible=LocalizedContent.Project(db,Visible(db,tenant,center,DateTimeOffset.UtcNow,PlaybackAccess.Region(http,http.RequestServices.GetRequiredService<IConfiguration>())),http);
         if(!await visible.AnyAsync(x=>x.Id==content,ct)) return Results.NotFound();
         var rows=await (from r in db.Relations.AsNoTracking()
             join p in visible on r.ParentId equals p.Id

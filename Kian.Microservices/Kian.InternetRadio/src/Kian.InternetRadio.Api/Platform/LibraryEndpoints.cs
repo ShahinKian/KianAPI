@@ -96,15 +96,13 @@ public static class LibraryEndpoints
     }
 
     private static async Task<IResult> Catalog(Guid tenant, Guid center, LibraryDbContext db, TenantAccess access,
-        ClaimsPrincipal user, CancellationToken ct, int page = 1, int size = 25)
+        ClaimsPrincipal user, HttpContext http, CancellationToken ct, int page = 1, int size = 25)
     {
         if (page is < 1 or > 100000 || size is < 1 or > 100) return Results.BadRequest();
         if (!await access.Centers(user, tenant).AnyAsync(x => x.PublicId == center, ct)) return Results.NotFound();
         var now = DateTimeOffset.UtcNow;
-        return Results.Ok(await db.Contents.AsNoTracking().Where(x => x.TenantId == tenant && x.Status == "Published" &&
-            !db.RegionalRights.Any(g=>g.TenantId==tenant && g.ContentId==x.Id) &&
-            db.Publications.Any(p => p.TenantId == tenant && p.ContentId == x.Id && p.CenterId == center &&
-            p.Enabled && p.StartUtc <= now && (p.EndUtc == null || p.EndUtc > now)))
+        http.Response.Headers.CacheControl="private, no-store";
+        return Results.Ok(await OnDemandCatalogEndpoints.Licensed(db,tenant,center,now,PlaybackAccess.Region(http,http.RequestServices.GetRequiredService<IConfiguration>()))
             .OrderByDescending(x => x.CreatedUtc).ThenBy(x => x.Id).Skip((page-1)*size).Take(size)
             .Select(x => new { x.Id, x.Title, x.Description, x.Kind, x.Structure, x.MediaKind, x.Language, x.DurationMilliseconds }).ToListAsync(ct));
     }

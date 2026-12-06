@@ -18,9 +18,9 @@ public static class PlaybackHistoryEndpoints
         long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var id)?id:0;
     private static Task<bool> Allowed(TenantAccess access,ClaimsPrincipal user,Guid tenant,Guid center,CancellationToken ct)=>
         access.Centers(user,tenant).AnyAsync(x=>x.PublicId==center,ct);
-    private static IQueryable<PlaybackSession> Visible(LibraryDbContext db,Guid tenant,Guid center,long actor)
+    private static IQueryable<PlaybackSession> Visible(LibraryDbContext db,Guid tenant,Guid center,long actor,string? country)
     {
-        var available=OnDemandCatalogEndpoints.Available(db,tenant,center,DateTimeOffset.UtcNow);
+        var available=OnDemandCatalogEndpoints.Available(db,tenant,center,DateTimeOffset.UtcNow,country);
         return db.PlaybackSessions.AsNoTracking().Where(s=>s.TenantId==tenant && s.CenterId==center &&
             s.UserId==actor && s.AssetId!=null && s.PositionSeconds>0 && s.DurationSeconds>0 &&
             available.Any(c=>c.Id==s.ContentId));
@@ -40,10 +40,10 @@ public static class PlaybackHistoryEndpoints
         var actor=Actor(user);
         if(actor<=0 || !await Allowed(access,user,tenant,center,ct)) return Results.NotFound();
         if(page is <1 or >1000 || size is <1 or >100) return Results.BadRequest();
-        var rows=Visible(db,tenant,center,actor);
+        var rows=Visible(db,tenant,center,actor,PlaybackAccess.Region(http,http.RequestServices.GetRequiredService<IConfiguration>()));
         if(unfinished) rows=Latest(rows).Where(x=>x.PositionSeconds<x.DurationSeconds);
         var items=await (from s in rows
-            join c in LocalizedContent.Project(db,OnDemandCatalogEndpoints.Available(db,tenant,center,DateTimeOffset.UtcNow),http) on s.ContentId equals c.Id
+            join c in LocalizedContent.Project(db,OnDemandCatalogEndpoints.Available(db,tenant,center,DateTimeOffset.UtcNow,PlaybackAccess.Region(http,http.RequestServices.GetRequiredService<IConfiguration>())),http) on s.ContentId equals c.Id
             orderby s.LastSeenUtc descending,s.Id descending
             select new {s.ContentId,s.AssetId,c.Title,c.MediaKind,c.TranslationCulture,s.PositionSeconds,s.DurationSeconds,
                 s.LastSeenUtc,completed=s.PositionSeconds>=s.DurationSeconds})
@@ -57,7 +57,7 @@ public static class PlaybackHistoryEndpoints
         var actor=Actor(user);
         if(actor<=0 || !await Allowed(access,user,tenant,center,ct)) return Results.NotFound();
         if(assetId==Guid.Empty) return Results.BadRequest();
-        var row=await Visible(db,tenant,center,actor).Where(x=>x.ContentId==content && x.AssetId==assetId)
+        var row=await Visible(db,tenant,center,actor,PlaybackAccess.Region(http,http.RequestServices.GetRequiredService<IConfiguration>())).Where(x=>x.ContentId==content && x.AssetId==assetId)
             .OrderByDescending(x=>x.LastSeenUtc).ThenByDescending(x=>x.Id)
             .Select(x=>new {x.ContentId,x.AssetId,x.PositionSeconds,x.DurationSeconds,x.LastSeenUtc})
             .FirstOrDefaultAsync(ct);

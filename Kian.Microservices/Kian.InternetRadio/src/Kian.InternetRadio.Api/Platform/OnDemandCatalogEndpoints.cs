@@ -20,12 +20,14 @@ public static class OnDemandCatalogEndpoints
         group.MapGet("/centers/{center:guid}/on-demand/{content:guid}",Detail);
     }
 
-    internal static IQueryable<LibraryContent> Available(LibraryDbContext db,Guid tenant,Guid center,DateTimeOffset now) =>
-        Licensed(db,tenant,center,now).Where(x=>x.MediaKind=="Audio" || x.MediaKind=="Video");
+    internal static IQueryable<LibraryContent> Available(LibraryDbContext db,Guid tenant,Guid center,DateTimeOffset now,string? country=null) =>
+        Licensed(db,tenant,center,now,country).Where(x=>x.MediaKind=="Audio" || x.MediaKind=="Video");
 
-    internal static IQueryable<LibraryContent> Licensed(LibraryDbContext db,Guid tenant,Guid center,DateTimeOffset now) =>
+    internal static IQueryable<LibraryContent> Licensed(LibraryDbContext db,Guid tenant,Guid center,DateTimeOffset now,string? country=null) =>
         db.Contents.AsNoTracking().Where(x=>x.TenantId==tenant && x.Status=="Published" &&
-            !db.RegionalRights.Any(g=>g.TenantId==tenant && g.ContentId==x.Id) &&
+            (!db.RegionalRights.Any(g=>g.TenantId==tenant && g.ContentId==x.Id) ||
+                (country!=null && db.RegionalRights.Any(g=>g.TenantId==tenant && g.ContentId==x.Id && g.Country==country) &&
+                 !db.DrmProtectionPolicies.Any(p=>p.TenantId==tenant && p.Required))) &&
             db.Publications.Any(p=>p.TenantId==tenant && p.CenterId==center && p.ContentId==x.Id &&
                 p.Enabled && p.StartUtc<=now && (p.EndUtc==null || p.EndUtc>now)) &&
             db.Rights.Any(r=>r.TenantId==tenant && r.ContentId==x.Id && r.AllowOnDemand &&
@@ -56,7 +58,7 @@ public static class OnDemandCatalogEndpoints
         if(!await access.Centers(user,tenant).AnyAsync(x=>x.PublicId==center,ct)) return Results.NotFound();
         if(page is <1 or >1000 || size is <1 or >100 || (mediaKind is not null && mediaKind is not ("Audio" or "Video")) ||
             q?.Length>100) return Results.BadRequest();
-        var query=LocalizedContent.Project(db,Available(db,tenant,center,DateTimeOffset.UtcNow),http);
+        var query=LocalizedContent.Project(db,Available(db,tenant,center,DateTimeOffset.UtcNow,PlaybackAccess.Region(http,http.RequestServices.GetRequiredService<IConfiguration>())),http);
         if(mediaKind is not null) query=query.Where(x=>x.MediaKind==mediaKind);
         if(!string.IsNullOrWhiteSpace(q))
         {
@@ -75,7 +77,7 @@ public static class OnDemandCatalogEndpoints
         ClaimsPrincipal user,HttpContext http,CancellationToken ct)
     {
         if(!await access.Centers(user,tenant).AnyAsync(x=>x.PublicId==center,ct)) return Results.NotFound();
-        var row=await LocalizedContent.Project(db,Available(db,tenant,center,DateTimeOffset.UtcNow).Where(x=>x.Id==content),http)
+        var row=await LocalizedContent.Project(db,Available(db,tenant,center,DateTimeOffset.UtcNow,PlaybackAccess.Region(http,http.RequestServices.GetRequiredService<IConfiguration>())).Where(x=>x.Id==content),http)
             .Select(x=>new {x.Id,x.Title,x.Description,x.Kind,x.Structure,x.MediaKind,x.Language,x.DurationMilliseconds,x.CreatedUtc,x.TranslationCulture})
             .SingleOrDefaultAsync(ct);
         if(row is null) return Results.NotFound();
