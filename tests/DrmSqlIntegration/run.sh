@@ -70,6 +70,12 @@ for migration in database/streaming/[0-9][0-9][0-9]_*.sql; do
 done
 sql -d KianStreamingFixture < tests/DrmSqlIntegration/streaming.sql
 
+sql -Q 'CREATE DATABASE KianLearningFixture'
+for migration in database/learning/[0-9][0-9][0-9]_*.sql; do
+  echo "Applying $migration"
+  sql -d KianLearningFixture < "$migration"
+done
+
 # Bind only loopback, use dynamically allocated port and ephemeral masked password.
 port="$(docker port "$name" 1433/tcp | sed -n 's/^127\.0\.0\.1://p')"
 [[ "$port" =~ ^[0-9]+$ ]]

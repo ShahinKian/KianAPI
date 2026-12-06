@@ -1,0 +1,46 @@
+using Microsoft.EntityFrameworkCore;
+namespace Kian.InternetRadio.DataAccess.Platform;
+public sealed class LearningDbContext(DbContextOptions<LearningDbContext> options):DbContext(options)
+{
+    public DbSet<LearningCourse> Courses=>Set<LearningCourse>();
+    public DbSet<LearningCourseTranslation> Translations=>Set<LearningCourseTranslation>();
+    public DbSet<LearningModule> Modules=>Set<LearningModule>();
+    public DbSet<LearningLesson> Lessons=>Set<LearningLesson>();
+    public DbSet<LearningEnrollment> Enrollments=>Set<LearningEnrollment>();
+    public DbSet<LearningProgress> Progress=>Set<LearningProgress>();
+    protected override void OnModelCreating(ModelBuilder b)
+    {
+        b.Entity<LearningCourse>(e=>{
+            e.ToTable("LearningCourse");e.HasKey(x=>new{x.TenantId,x.Id});
+            e.Property(x=>x.Title).HasMaxLength(300);e.Property(x=>x.Description).HasMaxLength(4000);
+            e.Property(x=>x.Culture).HasMaxLength(32);e.Property(x=>x.Status).HasMaxLength(20);e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasIndex(x=>new{x.TenantId,x.CenterId,x.Status});
+        });
+        b.Entity<LearningCourseTranslation>(e=>{
+            e.ToTable("LearningCourseTranslation");e.HasKey(x=>new{x.TenantId,x.CourseId,x.Culture});
+            e.Property(x=>x.Culture).HasMaxLength(32);e.Property(x=>x.Title).HasMaxLength(300);e.Property(x=>x.Description).HasMaxLength(4000);
+            e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasOne<LearningCourse>().WithMany().HasForeignKey(x=>new{x.TenantId,Id=x.CourseId}).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<LearningModule>(e=>{
+            e.ToTable("LearningModule");e.HasKey(x=>new{x.TenantId,x.CourseId,x.Id});e.Property(x=>x.Title).HasMaxLength(300);
+            e.HasIndex(x=>new{x.TenantId,x.CourseId,x.Position}).IsUnique();
+            e.HasOne<LearningCourse>().WithMany().HasForeignKey(x=>new{x.TenantId,Id=x.CourseId}).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<LearningLesson>(e=>{
+            e.ToTable("LearningLesson");e.HasKey(x=>new{x.TenantId,x.CourseId,x.Id});
+            e.Property(x=>x.Title).HasMaxLength(300);e.Property(x=>x.Kind).HasMaxLength(20);
+            e.HasIndex(x=>new{x.TenantId,x.CourseId,x.ModuleId,x.Position}).IsUnique();
+            e.HasOne<LearningModule>().WithMany().HasForeignKey(x=>new{x.TenantId,x.CourseId,Id=x.ModuleId}).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<LearningEnrollment>(e=>{
+            e.ToTable("LearningEnrollment");e.HasKey(x=>new{x.TenantId,x.CourseId,x.UserId});e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasOne<LearningCourse>().WithMany().HasForeignKey(x=>new{x.TenantId,Id=x.CourseId}).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<LearningProgress>(e=>{
+            e.ToTable("LearningProgress");e.HasKey(x=>new{x.TenantId,x.CourseId,x.LessonId,x.UserId});
+            e.HasOne<LearningLesson>().WithMany().HasForeignKey(x=>new{x.TenantId,x.CourseId,Id=x.LessonId}).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<LearningEnrollment>().WithMany().HasForeignKey(x=>new{x.TenantId,x.CourseId,x.UserId}).OnDelete(DeleteBehavior.Restrict);
+        });
+    }
+}

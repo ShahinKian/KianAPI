@@ -41,6 +41,8 @@ public static class PlatformModules
             services.AddDbContext<AdvertisingDbContext>(options => options.UseSqlServer(advertising));
             services.AddScoped<AdDecisionService>();
         }
+        if (configuration.GetConnectionString("Learning") is { Length: > 0 } learning)
+            services.AddDbContext<LearningDbContext>(options => options.UseSqlServer(learning));
         if (configuration.GetConnectionString("Streaming") is { Length: > 0 } streaming)
             services.AddDbContext<StreamingDbContext>(options => options.UseSqlServer(streaming));
     }
@@ -95,6 +97,8 @@ public static class PlatformModules
             CommercialEndpoints.Map(app);
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Advertising")))
             AdvertisingEndpoints.Map(app);
+        if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Learning")) && !string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Library")))
+            LearningEndpoints.Map(app);
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Streaming")))
         {
             StreamingEndpoints.Map(app);

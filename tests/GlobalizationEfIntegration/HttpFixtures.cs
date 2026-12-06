@@ -60,6 +60,8 @@ internal static class HttpFixtures
         var advertisingConnection=new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connection){InitialCatalog="KianAdvertisingFixture"}.ConnectionString;
         builder.Services.AddDbContext<AdvertisingDbContext>(o=>o.UseSqlServer(advertisingConnection));
         builder.Services.AddScoped<AdDecisionService>();
+        var learningConnection=new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connection){InitialCatalog="KianLearningFixture"}.ConnectionString;
+        builder.Services.AddDbContext<LearningDbContext>(o=>o.UseSqlServer(learningConnection));
         var liveOrigin=new FixtureLiveOrigin();
         builder.Services.AddSingleton<LiveHlsBudget>();
         builder.Services.AddHttpClient("live-hls").ConfigurePrimaryHttpMessageHandler(()=>liveOrigin);
@@ -89,6 +91,7 @@ internal static class HttpFixtures
         ContentAccessEndpoints.Map(group);
         PlaybackEndpoints.Map(app);
         StreamingEndpoints.Map(app);
+        LearningEndpoints.Map(app);
         MediaTrackEndpoints.Map(app);
         var asset=Guid.NewGuid();var variant=Guid.NewGuid();
         byte[] version;
@@ -957,6 +960,46 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 }
                 using(var profileResponse=await Send(HttpMethod.Get,profilePath,3))
                     Check(profileResponse.StatusCode==HttpStatusCode.NotFound,"foreign live profile preview denied");
+                var learning=$"/api/v1/tenants/{tenant:D}/learning";
+                Guid courseId,moduleId,lessonId;byte[] courseVersion;
+                using(var response=await Send(HttpMethod.Post,learning+$"/centers/{center:D}/courses",2,new{title="Course",description="",culture="en"}))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"viewer cannot create course");
+                using(var response=await Send(HttpMethod.Post,learning+$"/centers/{center:D}/courses",1,new{title="Course",description="",culture="en"}))
+                {
+                    Check(response.StatusCode==HttpStatusCode.OK,"owner creates course");
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                    courseId=json.RootElement.GetProperty("id").GetGuid();courseVersion=json.RootElement.GetProperty("rowVersion").GetBytesFromBase64();
+                }
+                var coursePath=learning+$"/courses/{courseId:D}";
+                using(var response=await Send(HttpMethod.Get,coursePath,2))Check(response.StatusCode==HttpStatusCode.NotFound,"draft hidden");
+                using(var response=await Send(HttpMethod.Put,coursePath+"/translations/fa",1,new{title="دوره",description="",rowVersion=(byte[]?)null}))
+                    Check(response.StatusCode==HttpStatusCode.OK,"course translation");
+                using(var response=await Send(HttpMethod.Post,coursePath+"/modules",1,new{title="Module",position=1}))
+                {
+                    Check(response.StatusCode==HttpStatusCode.OK,"course module");
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));moduleId=json.RootElement.GetProperty("id").GetGuid();
+                }
+                using(var response=await Send(HttpMethod.Post,coursePath+$"/modules/{moduleId:D}/lessons",1,new{title="Offline",kind="Offline",contentId=(Guid?)null,position=1}))
+                {
+                    Check(response.StatusCode==HttpStatusCode.OK,"offline lesson");
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));lessonId=json.RootElement.GetProperty("id").GetGuid();
+                }
+                using(var response=await Send(HttpMethod.Put,coursePath+"/status",1,new{status="Published",rowVersion=courseVersion}))
+                    Check(response.StatusCode==HttpStatusCode.OK,"publish course");
+                var progressPath=coursePath+$"/lessons/{lessonId:D}/progress";
+                using(var response=await Send(HttpMethod.Put,progressPath,2,new{percent=100}))Check(response.StatusCode==HttpStatusCode.NotFound,"unenrolled progress denied");
+                var enrollment=new{startsUtc=DateTimeOffset.UtcNow.AddMinutes(-1),endsUtc=DateTimeOffset.UtcNow.AddDays(1),rowVersion=(byte[]?)null};
+                using(var response=await Send(HttpMethod.Put,coursePath+"/enrollments/3",1,enrollment))Check(response.StatusCode==HttpStatusCode.NotFound,"foreign enrollment denied");
+                using(var response=await Send(HttpMethod.Put,coursePath+"/enrollments/2",1,enrollment))Check(response.StatusCode==HttpStatusCode.OK,"owner enrolls member");
+                using(var response=await Send(HttpMethod.Put,progressPath,2,new{percent=70}))Check(response.StatusCode==HttpStatusCode.OK,"student progress saved");
+                using(var response=await Send(HttpMethod.Put,progressPath,2,new{percent=10}))
+                {
+                    Check(response.StatusCode==HttpStatusCode.OK,"progress retry");
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));Check(json.RootElement.GetProperty("percent").GetInt32()==70,"monotonic progress");
+                }
+                using(var response=await Send(HttpMethod.Get,coursePath+"/progress",3))Check(response.StatusCode==HttpStatusCode.NotFound,"foreign progress denied");
+                using(var response=await Send(HttpMethod.Delete,coursePath+"/enrollments/2",1))Check(response.StatusCode==HttpStatusCode.NoContent,"revoke enrollment");
+                using(var response=await Send(HttpMethod.Put,progressPath,2,new{percent=100}))Check(response.StatusCode==HttpStatusCode.NotFound,"revoked progress denied");
                 var audiencePath=streaming+$"/channels/{liveChannelId:D}/audience";
                 var adStart=DateTimeOffset.UtcNow.AddMinutes(-5);
                 Check(LiveAdvertisingEndpoints.BreakKey(adStart,adStart.AddSeconds(120),60)=="live-period-2","server calculated live interval");

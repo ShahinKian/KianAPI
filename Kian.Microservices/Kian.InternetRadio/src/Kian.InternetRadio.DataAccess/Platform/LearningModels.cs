@@ -1,0 +1,61 @@
+#nullable enable
+namespace Kian.InternetRadio.DataAccess.Platform;
+public sealed class LearningCourse
+{
+    public Guid Id {get;set;}=Guid.NewGuid();
+    public Guid TenantId {get;set;}
+    public Guid CenterId {get;set;}
+    public string Title {get;set;}="";
+    public string Description {get;set;}="";
+    public string Culture {get;set;}="fa";
+    public string Status {get;set;}="Draft";
+    public DateTimeOffset CreatedUtc {get;set;}
+    public byte[] RowVersion {get;set;}=[];
+}
+public sealed class LearningCourseTranslation
+{
+    public Guid TenantId {get;set;}
+    public Guid CourseId {get;set;}
+    public string Culture {get;set;}="";
+    public string Title {get;set;}="";
+    public string Description {get;set;}="";
+    public byte[] RowVersion {get;set;}=[];
+}
+public sealed class LearningModule
+{
+    public Guid Id {get;set;}=Guid.NewGuid();
+    public Guid TenantId {get;set;}
+    public Guid CourseId {get;set;}
+    public string Title {get;set;}="";
+    public int Position {get;set;}
+}
+public sealed class LearningLesson
+{
+    public Guid Id {get;set;}=Guid.NewGuid();
+    public Guid TenantId {get;set;}
+    public Guid CourseId {get;set;}
+    public Guid ModuleId {get;set;}
+    public string Title {get;set;}="";
+    public string Kind {get;set;}="";
+    public Guid? ContentId {get;set;}
+    public int Position {get;set;}
+}
+public sealed class LearningEnrollment
+{
+    public Guid TenantId {get;set;}
+    public Guid CourseId {get;set;}
+    public long UserId {get;set;}
+    public DateTimeOffset StartsUtc {get;set;}
+    public DateTimeOffset EndsUtc {get;set;}
+    public DateTimeOffset? RevokedUtc {get;set;}
+    public byte[] RowVersion {get;set;}=[];
+}
+public sealed class LearningProgress
+{
+    public Guid TenantId {get;set;}
+    public Guid CourseId {get;set;}
+    public Guid LessonId {get;set;}
+    public long UserId {get;set;}
+    public int Percent {get;set;}
+    public DateTimeOffset UpdatedUtc {get;set;}
+}
