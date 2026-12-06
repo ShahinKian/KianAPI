@@ -20,9 +20,9 @@ def request(url, method="GET", data=None):
     with OPENER.open(req, timeout=2) as response:
         return response.status, response.read(1024 * 1024 + 1)
 
-def authorized(path, connection):
+def authorized(path, connection, ready):
     try:
-        status, _ = request(CHECK, "POST", json.dumps({"path": path, "id": connection}).encode())
+        status, _ = request(CHECK, "POST", json.dumps({"path": path, "id": connection, "ready": ready is True}).encode())
         return status == 204
     except (OSError, urllib.error.URLError, ValueError):
         return False
@@ -50,7 +50,7 @@ def sweep():
         connection = str(uuid.UUID(source["id"]))
         if kind not in TYPES:
             raise RuntimeError("unexpected source type")
-        if PATH.fullmatch(path) and authorized(path, connection):
+        if PATH.fullmatch(path) and authorized(path, connection, item.get("ready")):
             continue
         try:
             request(CONTROL + "/v3/" + TYPES[kind] + "/kick/" + connection, "POST", b"")

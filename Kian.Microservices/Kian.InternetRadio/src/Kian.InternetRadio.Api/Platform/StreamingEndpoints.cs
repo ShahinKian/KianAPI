@@ -14,6 +14,7 @@ public static class StreamingEndpoints
         LiveChannelManagement.Map(group);
         LiveIngestManagement.Map(group);
         LivePublisherEndpoints.Map(group);
+        LiveRuntimeEndpoints.Map(group);
         MediaMtxAuthEndpoints.Map(app);
         group.MapPost("/centers/{center:guid}/channels", Create);
         group.MapPost("/channels/{channel:guid}/sources", AddSource).RequireAuthorization("PlatformAdmin");
@@ -39,9 +40,11 @@ public static class StreamingEndpoints
         if (page is < 1 or > 100000 || size is < 1 or > 100) return Results.BadRequest();
         if (!await access.Companies(user).AnyAsync(x => x.PublicId == tenant, ct)) return Results.NotFound();
         var centers = await access.Centers(user, tenant).Select(x => x.PublicId).ToListAsync(ct);
+        var now=DateTimeOffset.UtcNow;
+        var online=LiveRuntimeEndpoints.ReadyLeases(db,tenant,now);
         return Results.Ok(await db.LiveChannelRows.AsNoTracking().Where(x => x.TenantId == tenant && centers.Contains(x.CenterId) && x.Enabled)
             .OrderBy(x => x.Id).Skip((page-1)*size).Take(size).Select(x => new { x.Id, x.Title, x.Description, x.MediaKind,
-                x.Status, x.AllowAds, x.DvrSeconds, x.CatchupEnabled }).ToListAsync(ct));
+                Status=online.Any(l=>l.ChannelId==x.Id)?"Online":"Offline", x.AllowAds, x.DvrSeconds, x.CatchupEnabled }).ToListAsync(ct));
     }
 
     private static async Task<IResult> Create(Guid tenant, Guid center, LiveChannelManagement.ChannelRequest input, StreamingDbContext db,

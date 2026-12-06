@@ -37,7 +37,7 @@ internal static class MediaMtxAuthEndpoints
         if(!secret.All(char.IsAsciiHexDigit))return false;
         return CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(secret),Encoding.UTF8.GetBytes(supplied[0]!));
     }
-    public sealed record CheckRequest(string? Path,string? Id);
+    public sealed record CheckRequest(string? Path,string? Id,bool Ready=false);
     private static async Task<IResult> Check(CheckRequest input,StreamingDbContext db,IConfiguration config,HttpContext http,CancellationToken ct)
     {
         http.Response.Headers.CacheControl="private, no-store";
@@ -46,13 +46,15 @@ internal static class MediaMtxAuthEndpoints
         if(engine<=0 || !ParsePath(input.Path,out var tenant,out var channel,out var source) ||
             !Guid.TryParse(input.Id,out var connection) || connection==Guid.Empty)return Results.StatusCode(403);
         var now=DateTimeOffset.UtcNow;
-        var allowed=await db.LivePublisherLeases.AsNoTracking().AnyAsync(x=>x.TenantId==tenant && x.ChannelId==channel &&
+        var eligible=db.LivePublisherLeases.Where(x=>x.TenantId==tenant && x.ChannelId==channel &&
             x.SourceId==source && x.ConnectionId==connection && x.EngineActorId==engine && x.EndedUtc==null && x.ExpiresUtc>now &&
             db.LiveIngestCredentials.Any(k=>k.Id==x.CredentialId && k.TenantId==tenant && k.ChannelId==channel && k.SourceId==source &&
                 k.RevokedUtc==null && k.ExpiresUtc>now) &&
             db.LiveChannelRows.Any(c=>c.TenantId==tenant && c.Id==channel && c.Enabled) &&
-            db.LiveSourceRows.Any(s=>s.ChannelId==channel && s.Id==source && s.Enabled),ct);
-        return allowed?Results.NoContent():Results.StatusCode(403);
+            db.LiveSourceRows.Any(s=>s.ChannelId==channel && s.Id==source && s.Enabled));
+        // Server receipt time only; null explicitly clears readiness. Never extends the hard lease deadline.
+        var changed=await eligible.ExecuteUpdateAsync(s=>s.SetProperty(x=>x.LastReadyUtc,input.Ready?(DateTimeOffset?)now:null),ct);
+        return changed==1?Results.NoContent():Results.StatusCode(403);
     }
     private static async Task<IResult> Authenticate(AuthRequest input,StreamingDbContext db,IConfiguration config,HttpContext http,CancellationToken ct)
     {

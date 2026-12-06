@@ -6,6 +6,7 @@ public sealed class LivePublisherLease
     public Guid ChannelId {get;set;}
     public Guid SourceId {get;set;}
     public Guid CredentialId {get;set;}
+    public DateTimeOffset? LastReadyUtc {get;set;}
     public Guid? ConnectionId {get;set;}
     public long EngineActorId {get;set;}
     public DateTimeOffset StartedUtc {get;set;}

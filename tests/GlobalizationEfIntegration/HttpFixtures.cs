@@ -810,6 +810,20 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 db.ChangeTracker.Clear();
                 Check(await db.LivePublisherLeases.AnyAsync(x=>x.Id==pilotLease.Value && x.ConnectionId==connectionId,ct),"connection identity persisted");
                 Check(!await engine.RenewAsync(tenant,liveChannelId,pilotLease.Value,1,ct),"fixed engine expiry cannot be extended via SQL heartbeat");
+                Check(!await LiveRuntimeEndpoints.ReadyLeases(db,tenant,DateTimeOffset.UtcNow).AnyAsync(x=>x.ChannelId==liveChannelId,ct),"lease alone not online");
+                await db.LivePublisherLeases.Where(x=>x.Id==pilotLease.Value).ExecuteUpdateAsync(x=>x.SetProperty(y=>y.LastReadyUtc,(DateTimeOffset?)DateTimeOffset.UtcNow),ct);
+                Check(await LiveRuntimeEndpoints.ReadyLeases(db,tenant,DateTimeOffset.UtcNow).AnyAsync(x=>x.ChannelId==liveChannelId,ct),"fresh observation online");
+                using(var runtimeResponse=await Send(HttpMethod.Get,streaming+$"/channels/{liveChannelId:D}/runtime",2))
+                {
+                    Check(runtimeResponse.StatusCode==HttpStatusCode.OK,"member runtime");
+                    using var runtimeJson=JsonDocument.Parse(await runtimeResponse.Content.ReadAsStringAsync(ct));
+                    Check(runtimeJson.RootElement.GetProperty("status").GetString()=="Online" && !runtimeJson.RootElement.GetProperty("deliveryAvailable").GetBoolean(),"runtime not delivery authorization");
+                }
+                using(var runtimeResponse=await Send(HttpMethod.Get,streaming+$"/channels/{liveChannelId:D}/runtime",3))
+                    Check(runtimeResponse.StatusCode==HttpStatusCode.NotFound,"foreign runtime denied");
+                await db.LivePublisherLeases.Where(x=>x.Id==pilotLease.Value).ExecuteUpdateAsync(x=>x.SetProperty(y=>y.LastReadyUtc,(DateTimeOffset?)DateTimeOffset.UtcNow.AddSeconds(-13)),ct);
+                Check(!await LiveRuntimeEndpoints.ReadyLeases(db,tenant,DateTimeOffset.UtcNow).AnyAsync(x=>x.ChannelId==liveChannelId,ct),"stale observation offline");
+
                 Check(await engine.EndAsync(tenant,liveChannelId,pilotLease.Value,1,ct),"pilot cleanup");
             }
             using(var response=await Send(HttpMethod.Delete,credentialPath,1))
