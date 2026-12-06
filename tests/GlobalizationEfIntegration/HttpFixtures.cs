@@ -40,6 +40,8 @@ internal static class HttpFixtures
         });
         builder.Services.AddDbContext<RadioDbContext>(o=>o.UseSqlServer(radioConnection));
         builder.Services.AddDbContext<LibraryDbContext>(o=>o.UseSqlServer(connection));
+        var mediaConnection=new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connection){InitialCatalog="KianMediaFixture"}.ConnectionString;
+        builder.Services.AddDbContext<MediaAssetDbContext>(o=>o.UseSqlServer(mediaConnection));
         builder.Services.AddScoped<TenantAccess>();
         builder.Services.AddScoped<TenantPermissionService>();
         builder.Services.AddSingleton<TrustedRegionResolver>();
@@ -62,6 +64,8 @@ internal static class HttpFixtures
         var group=app.MapGroup("/api/v1/tenants/{tenant:guid}/library").RequireAuthorization().RequireRateLimiting("tenant-api");
         OnDemandCatalogEndpoints.Map(group);
         RegionalRightsEndpoints.Map(group);
+        PlaybackEndpoints.Map(app);
+        var asset=Guid.NewGuid();var variant=Guid.NewGuid();
         byte[] version;
         await using(var scope=app.Services.CreateAsyncScope())
         {
@@ -84,6 +88,11 @@ VALUES({content},{tenant},N'HTTP fixture',N'',N'Program',N'Single',N'Video',N'fa
 VALUES({Guid.NewGuid()},{tenant},{content},{center},{now.AddMinutes(-5)},1)",ct);
             await db.Database.ExecuteSqlInterpolatedAsync($@"INSERT dbo.ContentRights(TenantId,ContentId,RightsHolder,LicenseReference,ValidFromUtc,ValidUntilUtc,AllowOnDemand,AllowLinear,AllowAdvertising)
 VALUES({tenant},{content},N'Fixture',N'Fixture',{now.AddMinutes(-5)},{now.AddDays(1)},1,0,0)",ct);
+            var media=scope.ServiceProvider.GetRequiredService<MediaAssetDbContext>();
+            await media.Database.ExecuteSqlInterpolatedAsync($@"INSERT dbo.MediaAsset(Id,TenantId,ContentId,Name,ContentType,SizeBytes,Status,StorageKey,CreatedUtc,DurationMilliseconds)
+VALUES({asset},{tenant},{content},N'fixture',N'video/mp4',100,N'Ready',N'fixture',{now},60000)",ct);
+            await media.Database.ExecuteSqlInterpolatedAsync($@"INSERT dbo.MediaVariant(Id,TenantId,AssetId,Format,ObjectPrefix,ManifestName,SizeBytes,CreatedUtc)
+VALUES({variant},{tenant},{asset},N'HLS',N'fixture',N'master.m3u8',100,{now})",ct);
             version=await db.Contents.Where(x=>x.TenantId==tenant && x.Id==content).Select(x=>x.RowVersion).SingleAsync(ct);
         }
         await app.StartAsync(ct);
@@ -121,6 +130,61 @@ VALUES({tenant},{content},N'Fixture',N'Fixture',{now.AddMinutes(-5)},{now.AddDay
             using(var r=await Send(HttpMethod.Get,rights,1))Check(r.StatusCode==HttpStatusCode.OK,"owner rights read");
             using(var r=await Send(HttpMethod.Put,rights,1,new {countries=new[]{"DE"},rowVersion=version}))
                 Check(r.StatusCode==HttpStatusCode.Conflict,"published rights cannot be changed");
+            var playback=$"/api/v1/tenants/{tenant:D}/playback";
+            var start=playback+$"/centers/{center:D}/contents/{content:D}/sessions";
+            async Task<Guid> Start()
+            {
+                using var r=await Send(HttpMethod.Post,start,2);
+                Check(r.StatusCode==HttpStatusCode.OK,"start playback");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                return json.RootElement.GetProperty("id").GetGuid();
+            }
+            string Session(Guid id)=>playback+$"/sessions/{id:D}";
+            var session=await Start();
+            using(var r=await Send(HttpMethod.Put,Session(session)+"/heartbeat",1))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"other member cannot renew session");
+            using(var r=await Send(HttpMethod.Put,Session(session)+"/heartbeat",3))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"foreign tenant cannot renew session");
+            using(var r=await Send(HttpMethod.Put,Session(session)+"/heartbeat",2))
+            {
+                Check(r.StatusCode==HttpStatusCode.OK && r.Headers.CacheControl?.NoStore==true,"heartbeat no-store");
+                using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+                Check(json.RootElement.GetProperty("positionSeconds").GetInt32()==0,"heartbeat preserves position");
+            }
+            using(var r=await Send(HttpMethod.Put,Session(session)+"/progress",2,new {positionSeconds=60}))
+                Check(r.StatusCode==HttpStatusCode.BadRequest,"impossible progress rejected");
+            using(var r=await Send(HttpMethod.Put,Session(session)+"/progress",2,new {positionSeconds=0}))
+                Check(r.StatusCode==HttpStatusCode.OK,"valid progress");
+            using(var r=await Send(HttpMethod.Delete,Session(session),2))
+                Check(r.StatusCode==HttpStatusCode.NoContent,"end playback");
+            using(var r=await Send(HttpMethod.Put,Session(session)+"/heartbeat",2))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"ended session cannot renew");
+            var expired=await Start();
+            await using(var scope=app.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
+                await db.PlaybackSessions.Where(x=>x.TenantId==tenant && x.Id==expired)
+                    .ExecuteUpdateAsync(x=>x.SetProperty(y=>y.ExpiresUtc,DateTimeOffset.UtcNow.AddSeconds(-1)),ct);
+            }
+            using(var r=await Send(HttpMethod.Put,Session(expired)+"/heartbeat",2))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"expired session cannot renew");
+            var revoked=await Start();
+            await using(var scope=app.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
+                await db.Rights.Where(x=>x.TenantId==tenant && x.ContentId==content)
+                    .ExecuteUpdateAsync(x=>x.SetProperty(y=>y.AllowOnDemand,false),ct);
+            }
+            using(var r=await Send(HttpMethod.Put,Session(revoked)+"/heartbeat",2))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"revoked rights cannot renew");
+            await using(var scope=app.Services.CreateAsyncScope())
+            {
+                var db=scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
+                await db.Rights.Where(x=>x.TenantId==tenant && x.ContentId==content)
+                    .ExecuteUpdateAsync(x=>x.SetProperty(y=>y.AllowOnDemand,true),ct);
+            }
+            // Newly restricted content invalidates an unpinned existing session.
+            var regionalSession=await Start();
             await using(var scope=app.Services.CreateAsyncScope())
             {
                 var db=scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
@@ -128,6 +192,8 @@ VALUES({tenant},{content},N'Fixture',N'Fixture',{now.AddMinutes(-5)},{now.AddDay
             }
             using(var r=await Send(HttpMethod.Get,catalog+"/"+content.ToString("D"),2,spoof:true))
                 Check(r.StatusCode==HttpStatusCode.NotFound,"spoofed country denied");
+            using(var r=await Send(HttpMethod.Put,Session(regionalSession)+"/heartbeat",2,spoof:true))
+                Check(r.StatusCode==HttpStatusCode.NotFound,"new regional restriction invalidates unpinned session");
         }
         finally{await app.StopAsync(CancellationToken.None);}
     }
