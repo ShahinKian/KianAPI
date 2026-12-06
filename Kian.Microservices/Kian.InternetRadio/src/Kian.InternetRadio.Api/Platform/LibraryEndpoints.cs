@@ -52,7 +52,7 @@ public static class LibraryEndpoints
     }
 
     public sealed record ContentRequest(string Title, string Description, string Kind, string Structure,
-        string MediaKind, string Language, long? DurationMilliseconds);
+        string MediaKind, string Language, long? DurationMilliseconds, bool ClassroomPrivate=false);
     private static async Task<IResult> CreateContent(Guid tenant, ContentRequest input, LibraryDbContext db,
         TenantPermissionService permissions, ClaimsPrincipal user, CancellationToken ct)
     {
@@ -63,7 +63,8 @@ public static class LibraryEndpoints
             input.MediaKind is not ("Audio" or "Video" or "Image" or "Mixed") ||
             string.IsNullOrWhiteSpace(input.Language) || input.Language.Length > 15 || input.DurationMilliseconds is < 0)
             return Results.BadRequest();
-        var row = new LibraryContent { TenantId = tenant, Title = input.Title.Trim(), Description = input.Description,
+        if(input.ClassroomPrivate && (input.MediaKind!="Video" || !await permissions.AllowsAsync(user,tenant,TenantPermissions.ContentPublish,null,ct)))return Results.BadRequest();
+        var row = new LibraryContent { ClassroomPrivate=input.ClassroomPrivate,TenantId = tenant, Title = input.Title.Trim(), Description = input.Description,
             Kind = input.Kind, Structure = input.Structure, MediaKind = input.MediaKind, Language = input.Language,
             DurationMilliseconds = input.DurationMilliseconds, CreatedUtc = DateTimeOffset.UtcNow };
         db.Contents.Add(row); await db.SaveChangesAsync(ct); return Results.Ok(new { row.Id, row.RowVersion });
@@ -77,6 +78,7 @@ public static class LibraryEndpoints
         if (input.EndUtc <= input.StartUtc) return Results.BadRequest();
         var row = await db.Contents.SingleOrDefaultAsync(x => x.TenantId == tenant && x.Id == content, ct);
         if (row is null) return Results.NotFound();
+        if (row.ClassroomPrivate) return Results.Conflict("Private classroom content cannot enter general publication.");
         if (row.Status is not ("Approved" or "Published")) return Results.Conflict("Content must be approved first.");
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
         if (!await db.Rights.AnyAsync(r => r.TenantId == tenant && r.ContentId == content &&

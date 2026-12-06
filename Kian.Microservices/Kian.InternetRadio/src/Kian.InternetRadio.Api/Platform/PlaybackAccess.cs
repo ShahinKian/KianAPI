@@ -9,7 +9,7 @@ public static class PlaybackAccess
 {
     public static Task<bool> IsPublishedAsync(LibraryDbContext db, Guid tenant, Guid center,
         Guid content, DateTimeOffset now, CancellationToken ct, string? trustedCountry=null) =>
-        db.Contents.AnyAsync(x => x.TenantId == tenant && x.Id == content && x.Status == "Published" &&
+        db.Contents.AnyAsync(x => x.TenantId == tenant && x.Id == content && !x.ClassroomPrivate && x.Status == "Published" &&
             (!db.RegionalRights.Any(g=>g.TenantId==tenant && g.ContentId==content) ||
                 (trustedCountry!=null && db.RegionalRights.Any(g=>g.TenantId==tenant && g.ContentId==content && g.Country==trustedCountry))) &&
             db.Publications.Any(p => p.TenantId == tenant && p.CenterId == center && p.ContentId == content &&
@@ -17,7 +17,7 @@ public static class PlaybackAccess
             db.Rights.Any(r => r.TenantId == tenant && r.ContentId == content && r.AllowOnDemand &&
                 r.ValidFromUtc <= now && (r.ValidUntilUtc == null || r.ValidUntilUtc > now)), ct);
     internal static Task<bool> EntitledAsync(LibraryDbContext db,Guid tenant,Guid content,long user,DateTimeOffset now,CancellationToken ct)=>
-        db.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==content && user>0 &&
+        db.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==content && !x.ClassroomPrivate && user>0 &&
             (!db.ContentAccessPolicies.Any(p=>p.TenantId==tenant && p.ContentId==content && p.Mode!="Free") ||
              db.ContentAccessGrants.Any(g=>g.TenantId==tenant && g.ContentId==content && g.UserId==user &&
                  g.StartsUtc<=now && g.EndsUtc>now) ||

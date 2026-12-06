@@ -1,0 +1,12 @@
+# TEMPLATE ONLY: copy outside repository and replace secret placeholders before start.
+port: 7880
+rtc:
+  tcp_port: 7881
+  udp_port: 7882
+  use_external_ip: false
+redis:
+  address: redis:6379
+keys:
+  replace-with-private-key: replace-with-random-secret-at-least-32-bytes
+# Webhook configuration is intentionally disabled until a trusted TLS route
+# to KianAPI is available and the actual provider payload has been tested.

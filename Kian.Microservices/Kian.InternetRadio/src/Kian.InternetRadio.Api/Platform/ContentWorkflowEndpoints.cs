@@ -64,6 +64,7 @@ public static class ContentWorkflowEndpoints
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row = await db.Contents.SingleOrDefaultAsync(x => x.TenantId == tenant && x.Id == content,ct);
         if (row is null) return Results.NotFound();
+        if (row.ClassroomPrivate && input.Target is not ("Draft" or "Archived"))return Results.Conflict("Private classroom content cannot enter general publication.");
         if (!row.RowVersion.SequenceEqual(input.RowVersion) ||
             !ContentWorkflowService.CanTransition(row.Status,input.Target)) return Results.Conflict();
         var requiresReview = row.Status is "InReview" or "Approved" or "Published" || input.Target == "Archived";

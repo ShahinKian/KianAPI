@@ -27,6 +27,7 @@ public sealed class LibraryContent
     public string MediaKind { get; set; } = "";
     public string Language { get; set; } = "fa";
     public string Status { get; set; } = "Draft";
+    public bool ClassroomPrivate { get; set; }
     public long? DurationMilliseconds { get; set; }
     public DateTimeOffset CreatedUtc { get; set; }
     public byte[] RowVersion { get; set; } = [];

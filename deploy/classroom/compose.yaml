@@ -1,0 +1,24 @@
+# Local pilot only; provide explicit tested image versions/digests and private config.
+services:
+  redis:
+    image: "${KIAN_CLASSROOM_REDIS_IMAGE:?Set tested Redis image}"
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    restart: "no"
+    networks: [classroom]
+    security_opt: ["no-new-privileges:true"]
+  livekit:
+    image: "${KIAN_CLASSROOM_LIVEKIT_IMAGE:?Set tested LiveKit image}"
+    command: ["--config", "/etc/livekit.yaml"]
+    volumes:
+      - "${KIAN_CLASSROOM_CONFIG:?Set private config path}:/etc/livekit.yaml:ro"
+    depends_on: [redis]
+    restart: "no"
+    ports:
+      - "127.0.0.1:7880:7880"
+      - "127.0.0.1:7881:7881"
+      - "127.0.0.1:7882:7882/udp"
+    networks: [classroom]
+    security_opt: ["no-new-privileges:true"]
+networks:
+  classroom:
+    driver: bridge

@@ -17,7 +17,7 @@ internal static class ClassroomRecordingEndpoints
     private static IQueryable<ClassroomRecording> Rows(LearningDbContext db,Guid tenant,Guid course,Guid session)=>
         db.ClassroomRecordings.Where(x=>x.TenantId==tenant && x.CourseId==course && x.SessionId==session);
     private static async Task<bool> PrivateDraft(LibraryDbContext db,Guid tenant,Guid content,CancellationToken ct)=>
-        await db.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==content && x.Status=="Draft" && x.MediaKind=="Video",ct);
+        await db.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==content && x.Status=="Draft" && x.MediaKind=="Video" && x.ClassroomPrivate,ct);
     public sealed record RecordingInput(Guid ContentId,int RetentionDays,bool NoticeAndRightsConfirmed);
     private static async Task<IResult> Request(Guid tenant,Guid course,Guid session,RecordingInput input,LearningDbContext db,LibraryDbContext library,TenantAccess access,ClaimsPrincipal user,HttpContext http,IConfiguration config,CancellationToken ct)
     {

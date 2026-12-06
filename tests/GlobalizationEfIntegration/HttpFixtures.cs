@@ -1173,6 +1173,18 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     Check(response.StatusCode==HttpStatusCode.NotFound,"published content cannot be recording import target");
                 using(var response=await Send(HttpMethod.Get,classroomRecordingPath,1))
                     Check(response.StatusCode==HttpStatusCode.OK,"owner recording catalog");
+                // Database guard also protects against accidental state changes outside the API.
+                await using(var privacyScope=app.Services.CreateAsyncScope())
+                {
+                    var libraryDb=privacyScope.ServiceProvider.GetRequiredService<LibraryDbContext>();
+                    var privateDraft=new LibraryContent{TenantId=tenant,Title="Private classroom fixture",Description="",Kind="Program",Structure="Single",MediaKind="Video",Language="en",ClassroomPrivate=true,CreatedUtc=DateTimeOffset.UtcNow};
+                    libraryDb.Contents.Add(privateDraft);await libraryDb.SaveChangesAsync(ct);
+                    Check(!await PlaybackAccess.EntitledAsync(libraryDb,tenant,privateDraft.Id,2,DateTimeOffset.UtcNow,ct),"private classroom excluded from generic playback entitlement");
+                    var blocked=false;
+                    try{await libraryDb.Contents.Where(x=>x.TenantId==tenant && x.Id==privateDraft.Id).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,"Published"),ct);}
+                    catch(Microsoft.Data.SqlClient.SqlException ex) when(ex.Number==547){blocked=true;}
+                    Check(blocked,"database rejects private classroom publication");
+                }
                 app.Configuration["Learning:Interactive:RecordingImportEnabled"]="false";
                 // Seat release after start must be denied; preserve participation evidence.
                 using(var response=await Send(HttpMethod.Delete,classroomPath+"/seat",2))
