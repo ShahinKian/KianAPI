@@ -57,6 +57,9 @@ internal static class HttpFixtures
         builder.Services.AddDbContext<CommercialDbContext>(o=>o.UseSqlServer(commercialConnection));
         var streamingConnection=new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connection){InitialCatalog="KianStreamingFixture"}.ConnectionString;
         builder.Services.AddDbContext<StreamingDbContext>(o=>o.UseSqlServer(streamingConnection));
+        var liveOrigin=new FixtureLiveOrigin();
+        builder.Services.AddSingleton<LiveHlsBudget>();
+        builder.Services.AddHttpClient("live-hls").ConfigurePrimaryHttpMessageHandler(()=>liveOrigin);
         builder.Services.AddScoped<TenantAccess>();
         builder.Services.AddScoped<TenantPermissionService>();
         builder.Services.AddSingleton<TrustedRegionResolver>();
@@ -844,6 +847,42 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     Check(mediaResponse.StatusCode==HttpStatusCode.ServiceUnavailable,"missing private origin fails closed");
                 using(var mediaResponse=await Send(HttpMethod.Get,hlsPath+"?external=1",2))
                     Check(mediaResponse.StatusCode==HttpStatusCode.BadRequest,"unexpected HLS query denied");
+                app.Configuration["LiveStreaming:Hls:Origin"]="https://fixture.invalid/";
+                app.Configuration["LiveStreaming:Hls:OriginSecret"]=new string('a',64);
+                liveOrigin.ExpectedPath=$"/live/{tenant:N}/{liveChannelId:N}/{sourceId:N}/";
+                // Refresh observation before delivery tests; no production clock bypass.
+                await db.LivePublisherLeases.Where(x=>x.Id==pilotLease.Value).ExecuteUpdateAsync(x=>x.SetProperty(y=>y.LastReadyUtc,(DateTimeOffset?)DateTimeOffset.UtcNow),ct);
+                using(var mediaResponse=await Send(HttpMethod.Get,hlsPath,2))
+                {
+                    Check(mediaResponse.StatusCode==HttpStatusCode.OK && mediaResponse.Headers.CacheControl?.NoStore==true,"authorized live manifest");
+                    Check((await mediaResponse.Content.ReadAsStringAsync(ct)).Contains("seg1.mp4"),"manifest relative segment");
+                }
+                var segmentPath=hlsPath.Replace("index.m3u8","seg1.mp4");
+                using(var mediaResponse=await Send(HttpMethod.Get,segmentPath,2))
+                    Check(mediaResponse.StatusCode==HttpStatusCode.OK && (await mediaResponse.Content.ReadAsByteArrayAsync(ct)).SequenceEqual(new byte[]{1,2,3,4}),"authorized live segment");
+                var budget=app.Services.GetRequiredService<LiveHlsBudget>();
+                for(var slot=0;slot<LiveHlsBudget.Maximum;slot++)Check(budget.TryEnter(),"budget slot available");
+                try
+                {
+                    using var mediaResponse=await Send(HttpMethod.Get,hlsPath,2);
+                    Check(mediaResponse.StatusCode==HttpStatusCode.TooManyRequests,"live delivery overload rejected");
+                }
+                finally{for(var slot=0;slot<LiveHlsBudget.Maximum;slot++)budget.Exit();}
+                liveOrigin.Oversize=true;
+                using(var mediaResponse=await Send(HttpMethod.Get,segmentPath,2))
+                    Check(mediaResponse.StatusCode==HttpStatusCode.BadGateway,"oversized origin response rejected");
+                liveOrigin.Oversize=false;
+                liveOrigin.BeforeResponse=async ()=>
+                {
+                    await using var revokedScope=app.Services.CreateAsyncScope();
+                    var revokedDb=revokedScope.ServiceProvider.GetRequiredService<StreamingDbContext>();
+                    await revokedDb.LivePublisherLeases.Where(x=>x.Id==pilotLease.Value)
+                        .ExecuteUpdateAsync(x=>x.SetProperty(y=>y.LastReadyUtc,(DateTimeOffset?)null),ct);
+                };
+                using(var mediaResponse=await Send(HttpMethod.Get,segmentPath,2))
+                    Check(mediaResponse.StatusCode==HttpStatusCode.NotFound,"readiness withdrawn during origin fetch denies delivery");
+                liveOrigin.BeforeResponse=null;
+                await db.LivePublisherLeases.Where(x=>x.Id==pilotLease.Value).ExecuteUpdateAsync(x=>x.SetProperty(y=>y.LastReadyUtc,(DateTimeOffset?)DateTimeOffset.UtcNow),ct);
                 app.Configuration["LiveStreaming:Hls:Enabled"]="false";
                 Check(LiveHlsEndpoints.Rewrite("#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:2,\nseg1.mp4\n") is not null,"relative manifest accepted");
                 Check(LiveHlsEndpoints.Rewrite("#EXTM3U\nhttps://evil.invalid/seg.ts\n") is null,"external manifest URI rejected");
@@ -908,5 +947,25 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 Check(r.StatusCode==HttpStatusCode.NotFound,"new regional restriction invalidates unpinned session");
         }
         finally{await app.StopAsync(CancellationToken.None);}
+    }
+}
+
+internal sealed class FixtureLiveOrigin:HttpMessageHandler
+{
+    internal string ExpectedPath="";
+    internal bool Oversize;
+    internal Func<Task>? BeforeResponse;
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
+    {
+        if(request.RequestUri?.AbsolutePath.StartsWith(ExpectedPath,StringComparison.Ordinal)!=true ||
+            request.Headers.Authorization?.Scheme!="Basic" ||
+            request.Headers.Authorization.Parameter!=Convert.ToBase64String(System.Text.Encoding.ASCII.GetBytes("kian-reader:"+new string('a',64))))
+            throw new InvalidOperationException("Origin scope or credential mismatch");
+        if(BeforeResponse is not null)await BeforeResponse();
+        var body=request.RequestUri.AbsolutePath.EndsWith(".m3u8",StringComparison.Ordinal)?
+            (HttpContent)new StringContent("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:2,\nseg1.mp4\n"):
+            new ByteArrayContent(new byte[]{1,2,3,4});
+        if(Oversize)body.Headers.ContentLength=17L*1024*1024;
+        return new HttpResponseMessage(HttpStatusCode.OK){Content=body};
     }
 }

@@ -21,25 +21,31 @@ internal static partial class LiveHlsEndpoints
     // Standard HLS only: reject arbitrary origins, paths, query strings, encryption keys and LL-HLS tags.
     internal static string? Rewrite(string manifest)
     {
-        if(!manifest.StartsWith("#EXTM3U",StringComparison.Ordinal) || manifest.Length>262144)return null;
+        if(manifest.Length>262144 || manifest.Contains('\0'))return null;
+        var lines=manifest.Replace("\r\n","\n").Split('\n');
+        if(lines.Length==0 || lines[0]!="#EXTM3U")return null;
         var output=new StringBuilder();
-        foreach(var raw in manifest.Replace("\r\n","\n").Split('\n'))
+        foreach(var raw in lines)
         {
             var line=raw.Trim();
             if(line.Length==0){output.AppendLine();continue;}
             if(line.StartsWith('#'))
             {
-                if(line.StartsWith("#EXT-X-KEY",StringComparison.Ordinal) || line.StartsWith("#EXT-X-SESSION-KEY",StringComparison.Ordinal) ||
-                    line.StartsWith("#EXT-X-PART",StringComparison.Ordinal) || line.StartsWith("#EXT-X-PRELOAD-HINT",StringComparison.Ordinal) ||
-                    line.StartsWith("#EXT-X-SERVER-CONTROL",StringComparison.Ordinal) || line.StartsWith("#EXT-X-RENDITION-REPORT",StringComparison.Ordinal) ||
-                    line.StartsWith("#EXT-X-DEFINE",StringComparison.Ordinal) || line.StartsWith("#EXT-X-CONTENT-STEERING",StringComparison.Ordinal))return null;
-                if(line.Contains("URI=",StringComparison.OrdinalIgnoreCase))
+                var colon=line.IndexOf(':');
+                var tag=colon<0?line:line[..colon];
+                if(tag is not ("#EXTM3U" or "#EXT-X-VERSION" or "#EXT-X-TARGETDURATION" or "#EXT-X-MEDIA-SEQUENCE" or
+                    "#EXT-X-DISCONTINUITY-SEQUENCE" or "#EXT-X-DISCONTINUITY" or "#EXT-X-INDEPENDENT-SEGMENTS" or
+                    "#EXT-X-ENDLIST" or "#EXT-X-PLAYLIST-TYPE" or "#EXTINF" or "#EXT-X-PROGRAM-DATE-TIME" or
+                    "#EXT-X-MAP" or "#EXT-X-MEDIA" or "#EXT-X-STREAM-INF" or "#EXT-X-GAP"))return null;
+                if(tag is "#EXT-X-MAP" or "#EXT-X-MEDIA")
                 {
-                    if(!line.StartsWith("#EXT-X-MAP:",StringComparison.Ordinal) && !line.StartsWith("#EXT-X-MEDIA:",StringComparison.Ordinal))return null;
                     var match=UriAttribute().Match(line);
-                    if(!match.Success || line.IndexOf("URI=",StringComparison.OrdinalIgnoreCase)!=match.Index ||
+                    if(!match.Success || (match.Index>0 && line[match.Index-1] is not (':' or ',')) ||
+                        (match.Index+match.Length<line.Length && line[match.Index+match.Length]!=',') ||
+                        line.IndexOf("URI=",StringComparison.OrdinalIgnoreCase)!=match.Index ||
                         line.IndexOf("URI=",match.Index+match.Length,StringComparison.OrdinalIgnoreCase)>=0)return null;
                 }
+                else if(line.Contains("URI=",StringComparison.OrdinalIgnoreCase))return null;
                 output.AppendLine(line);
             }
             else
@@ -52,6 +58,33 @@ internal static partial class LiveHlsEndpoints
         return output.ToString();
     }
     private static async Task<IResult> Read(Guid tenant,Guid channel,Guid session,string resource,StreamingDbContext db,TenantAccess access,
+        ClaimsPrincipal user,HttpContext http,IConfiguration config,CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl="private, no-store";
+        if(!config.GetValue<bool>("LiveStreaming:Hls:Enabled"))return Results.NotFound();
+        var budget=http.RequestServices.GetService<LiveHlsBudget>();
+        if(budget is null)return Results.StatusCode(503);
+        if(!budget.TryEnter())
+        {
+            http.Response.Headers.RetryAfter="1";
+            return Results.StatusCode(429);
+        }
+        try
+        {
+            var result=await Fetch(tenant,channel,session,resource,db,access,user,http,config,ct);
+            return new BudgetedResult(result,budget);
+        }
+        catch {budget.Exit();throw;}
+    }
+    private sealed class BudgetedResult(IResult inner,LiveHlsBudget budget):IResult
+    {
+        public async Task ExecuteAsync(HttpContext context)
+        {
+            try{await inner.ExecuteAsync(context);}
+            finally{budget.Exit();}
+        }
+    }
+    private static async Task<IResult> Fetch(Guid tenant,Guid channel,Guid session,string resource,StreamingDbContext db,TenantAccess access,
         ClaimsPrincipal user,HttpContext http,IConfiguration config,CancellationToken ct)
     {
         http.Response.Headers.CacheControl="private, no-store";
@@ -80,7 +113,7 @@ internal static partial class LiveHlsEndpoints
             var limit=manifest?262144:16*1024*1024;
             if(response.Content.Headers.ContentLength>limit)return Results.StatusCode(502);
             using var stream=await response.Content.ReadAsStreamAsync(timeout.Token);
-            using var buffer=new MemoryStream();
+            using var buffer=new MemoryStream(response.Content.Headers.ContentLength is long length && length>0?(int)length:32768);
             var chunk=new byte[32768];
             int read;
             while((read=await stream.ReadAsync(chunk.AsMemory(),timeout.Token))!=0)
