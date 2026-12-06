@@ -9,6 +9,7 @@ namespace Kian.InternetRadio.Api.Platform;
 internal static class ClassroomCaptureImport
 {
     internal const int Limit=20*1024*1024;
+    internal const long StreamingLimit=2L*1024*1024*1024;
     private static readonly SemaphoreSlim Slots=new(1,1);
     internal static void Map(RouteGroupBuilder room)=>room.MapPost("/capture/import/{recording:guid}",Import);
     internal static string? SourcePath(string? root,Guid tenant,Guid course,Guid session,Guid capture)
@@ -29,6 +30,22 @@ internal static class ClassroomCaptureImport
         if(bytes.Length<12||bytes[4]!=(byte)'f'||bytes[5]!=(byte)'t'||bytes[6]!=(byte)'y'||bytes[7]!=(byte)'p')return null;
         return bytes;
     }
+    // The operator must make completed files immutable and mount the source volume read-only.
+    internal static async Task<FileStream?> OpenSource(string path,long expected,CancellationToken ct)
+    {
+        if(expected is <12 or >StreamingLimit || !LiveRenditionSnapshot.SafeDirectory(Path.GetDirectoryName(path)!))return null;
+        var file=new FileInfo(path);
+        if(!file.Exists||(file.Attributes&FileAttributes.ReparsePoint)!=0||file.Length!=expected)return null;
+        var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,65536,true);
+        try
+        {
+            if(stream.Length!=expected){await stream.DisposeAsync();return null;}
+            var header=new byte[12];await stream.ReadExactlyAsync(header,ct);
+            if(header[4]!=102||header[5]!=116||header[6]!=121||header[7]!=112){await stream.DisposeAsync();return null;}
+            stream.Position=0;return stream;
+        }
+        catch{await stream.DisposeAsync();throw;}
+    }
     private static async Task<IResult> Import(Guid tenant,Guid course,Guid session,Guid recording,LearningDbContext db,LibraryDbContext library,TenantAccess access,TenantPermissionService permissions,ClaimsPrincipal user,HttpContext http,IConfiguration config,CancellationToken ct)
     {
         http.Response.Headers.CacheControl="private, no-store";
@@ -42,7 +59,8 @@ internal static class ClassroomCaptureImport
         var recordings=db.ClassroomRecordings.Where(x=>x.TenantId==tenant&&x.CourseId==course&&x.SessionId==session&&x.Id==recording&&x.Status=="Requested"&&x.WithdrawnUtc==null&&x.RetainUntilUtc>now);
         var row=await recordings.AsNoTracking().SingleOrDefaultAsync(ct);
         if(capture is null||capture.TerminalStatus!=3||capture.ReportedBytes is not long length||row is null)return Results.NotFound();
-        if(length is <=0 or >Limit)return Results.StatusCode(413);
+        var streaming=config.GetValue<bool>("Learning:Interactive:CaptureStreamingImportEnabled");
+        if(length<=0 || length>(streaming?StreamingLimit:Limit))return Results.StatusCode(413);
         if(!await library.Contents.AnyAsync(x=>x.TenantId==tenant&&x.Id==row.ContentId&&x.ClassroomPrivate&&x.Status=="Draft"&&x.MediaKind=="Video",ct))return Results.NotFound();
         var assets=http.RequestServices.GetService<MediaAssetDbContext>();var router=http.RequestServices.GetService<MediaStorageRouter>();var quota=http.RequestServices.GetService<MediaStorageQuota>();
         if(assets is null||router is null||quota is null)return Results.StatusCode(503);
@@ -56,9 +74,15 @@ internal static class ClassroomCaptureImport
                     ?Results.Ok(new{existing.Id,existing.Status,publicationAvailable=false}):Results.Conflict("Import requires reconciliation.");
             var path=SourcePath(config["Learning:Interactive:CaptureImportRoot"],tenant,course,session,capture.Id);
             if(path is null)return Results.StatusCode(503);
-            byte[]? bytes;
-            try{bytes=await ReadSource(path,length,ct);}catch(IOException){return Results.NotFound();}catch(UnauthorizedAccessException){return Results.NotFound();}
-            if(bytes is null)return Results.BadRequest("Capture source failed preliminary validation.");
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromMinutes(30));
+            var transfer=timeout.Token;
+            FileStream? source;
+            try{source=await OpenSource(path,length,transfer);}catch(IOException){return Results.NotFound();}catch(UnauthorizedAccessException){return Results.NotFound();}
+            if(source is null)return Results.BadRequest("Capture source failed preliminary validation.");
+            await using var stream=source;
+            var digest=Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(stream,transfer)).ToLowerInvariant();
+            if(stream.Length!=length)return Results.Conflict("Source changed.");
+            stream.Position=0;
             await using(var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct))
             {
                 if(!await recordings.AnyAsync(x=>x.RetainUntilUtc>DateTimeOffset.UtcNow,ct))return Results.NotFound();
@@ -68,8 +92,7 @@ internal static class ClassroomCaptureImport
                 await tx.CommitAsync(ct);
             }
             if(!await library.Contents.AnyAsync(x=>x.TenantId==tenant&&x.Id==row.ContentId&&x.ClassroomPrivate&&x.Status=="Draft",ct))return Results.Conflict();
-            using var stream=new MemoryStream(bytes,false);
-            return await MediaAssetEndpoints.UploadStream(tenant,row.ContentId,capture.Id,"classroom-recording.mp4","video/mp4",length,stream,assets,library,router,quota,config,permissions,user,ct);
+            return await MediaAssetEndpoints.UploadStream(tenant,row.ContentId,capture.Id,"classroom-recording.mp4","video/mp4",length,stream,assets,library,router,quota,config,permissions,user,transfer,streaming?StreamingLimit:Limit,digest);
         }
         finally{Slots.Release();}
     }

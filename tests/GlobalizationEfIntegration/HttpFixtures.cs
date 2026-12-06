@@ -1166,6 +1166,16 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     byte[] sampleMp4=[0,0,0,12,102,116,121,112,0,0,0,0];
                     await File.WriteAllBytesAsync(importPath,sampleMp4,ct);
                     Check(await ClassroomCaptureImport.ReadSource(importPath,12,ct) is {Length:12},"canonical capture source read");
+                    await using(var captureStream=await ClassroomCaptureImport.OpenSource(importPath,12,ct))
+                    {
+                        Check(captureStream is not null && captureStream.Position==0,"streaming capture source rewound");
+                    }
+                    Check(await ClassroomCaptureImport.OpenSource(importPath,ClassroomCaptureImport.StreamingLimit+1,ct)==null,"streaming capture limit");
+                    await using(var largeCapture=new FileStream(importPath,FileMode.Open,FileAccess.Write,FileShare.None))
+                        largeCapture.SetLength(ClassroomCaptureImport.Limit+1L);
+                    await using(var largeRead=await ClassroomCaptureImport.OpenSource(importPath,ClassroomCaptureImport.Limit+1L,ct))
+                        Check(largeRead is not null && largeRead.Length==ClassroomCaptureImport.Limit+1L,"large capture opened without full allocation");
+                    await File.WriteAllBytesAsync(importPath,sampleMp4,ct);
                     Check(await ClassroomCaptureImport.ReadSource(importPath,13,ct)==null,"capture source size mismatch");
                     Check(await ClassroomCaptureImport.ReadSource(importPath,ClassroomCaptureImport.Limit+1L,ct)==null,"capture source bounded");
                     sampleMp4[4]=0;await File.WriteAllBytesAsync(importPath,sampleMp4,ct);

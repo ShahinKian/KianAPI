@@ -35,11 +35,11 @@ public static class MediaAssetEndpoints
 
     internal static async Task<IResult> UploadStream(Guid tenant,Guid content,Guid assetId,string name,string mediaType,long length,Stream stream,
         MediaAssetDbContext db,LibraryDbContext library,MediaStorageRouter router,MediaStorageQuota quota,IConfiguration configuration,
-        TenantPermissionService permissions,ClaimsPrincipal user,CancellationToken ct)
+        TenantPermissionService permissions,ClaimsPrincipal user,CancellationToken ct,long maxLength=20*1024*1024,string? sourceSha256=null)
     {
         if(!await permissions.AllowsAsync(user,tenant,TenantPermissions.MediaUpload,null,ct) ||
             !await library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==content && x.Status=="Draft",ct))return Results.NotFound();
-        if(length<=0 || length>20*1024*1024 || !AllowedTypes.Contains(mediaType) || string.IsNullOrWhiteSpace(name) || name.Length>255)return Results.BadRequest();
+        if(length<=0 || length>maxLength || maxLength>ClassroomCaptureImport.StreamingLimit || !AllowedTypes.Contains(mediaType) || string.IsNullOrWhiteSpace(name) || name.Length>255)return Results.BadRequest();
         var row = new MediaAsset { Id=assetId,TenantId = tenant, ContentId = content, Name = name,
             SizeBytes = length, ContentType = mediaType, CreatedUtc = DateTimeOffset.UtcNow };
         var limit=await quota.LimitAsync(tenant,ct);
@@ -57,6 +57,12 @@ public static class MediaAssetEndpoints
         var target=router.Resolve(row.StorageLocationCode);
         var storage=new S3MediaStore(target.Client,target.Options);
         row.StorageKey = await storage.UploadAsync(tenant, row.Id, stream, mediaType, ct);
+        if(sourceSha256 is not null)
+        {
+            // Verify stored bytes, not ETag (multipart/S3-compatible ETags need not be hashes).
+            if(!await storage.VerifyAsync(tenant,row.Id,length,sourceSha256,ct))
+                return Results.Conflict("Stored capture hash mismatch; reconciliation required.");
+        }
         // Upload is not publication. A trusted media processor must validate and mark Ready.
         row.Status = "Uploaded";
         var now = DateTimeOffset.UtcNow;
