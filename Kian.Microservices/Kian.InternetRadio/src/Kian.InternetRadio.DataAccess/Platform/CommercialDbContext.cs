@@ -4,6 +4,8 @@ namespace Kian.InternetRadio.DataAccess.Platform;
 
 public sealed class CommercialDbContext(DbContextOptions<CommercialDbContext> options) : DbContext(options)
 {
+    public DbSet<PromotionCoupon> Coupons => Set<PromotionCoupon>();
+    public DbSet<CouponRedemption> CouponRedemptions => Set<CouponRedemption>();
     public DbSet<ChargeRule> ChargeRules => Set<ChargeRule>();
     public DbSet<InvoiceCharge> InvoiceCharges => Set<InvoiceCharge>();
     public DbSet<InvoicePriceSnapshot> PriceSnapshots => Set<InvoicePriceSnapshot>();
@@ -16,6 +18,24 @@ public sealed class CommercialDbContext(DbContextOptions<CommercialDbContext> op
 
     protected override void OnModelCreating(ModelBuilder model)
     {
+        model.Entity<PromotionCoupon>(e=>
+        {
+            e.ToTable("PromotionCoupon"); e.HasKey(x=>x.Id); e.HasAlternateKey(x=>new {x.TenantId,x.Id});
+            e.Property(x=>x.Code).HasMaxLength(40).IsUnicode(false);
+            e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasIndex(x=>new {x.TenantId,x.Code}).IsUnique();
+            e.HasOne<ChargeRule>().WithMany().HasForeignKey(x=>new {x.TenantId,x.RuleId})
+                .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
+        });
+        model.Entity<CouponRedemption>(e=>
+        {
+            e.ToTable("CouponRedemption"); e.HasKey(x=>new {x.TenantId,x.InvoiceId});
+            e.HasIndex(x=>new {x.TenantId,x.CouponId,x.RecordedUtc});
+            e.HasOne<PromotionCoupon>().WithMany().HasForeignKey(x=>new {x.TenantId,x.CouponId})
+                .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<TenantInvoice>().WithMany().HasForeignKey(x=>new {x.TenantId,x.InvoiceId})
+                .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
+        });
         model.Entity<ChargeRule>(e=>
         {
             e.ToTable("ChargeRule"); e.HasKey(x=>x.Id); e.HasAlternateKey(x=>new {x.TenantId,x.Id});

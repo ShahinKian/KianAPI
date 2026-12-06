@@ -43,3 +43,23 @@ BEGIN CATCH
  IF ERROR_NUMBER()<>547 THROW;
 END CATCH;
 PRINT 'Invoice charge constraints passed';
+
+DECLARE @coupon uniqueidentifier=NEWID();
+INSERT dbo.PromotionCoupon(Id,TenantId,RuleId,Code,MaxUses,UsedCount,Enabled,StartsUtc,EndsUtc,RecordedUtc,ActorId)
+VALUES(@coupon,@tenant,@rule,'FIXTURE',1,1,1,@now,DATEADD(day,1,@now),@now,1);
+INSERT dbo.CouponRedemption VALUES(@tenant,@invoice,@coupon,1,@now);
+BEGIN TRY
+ UPDATE dbo.PromotionCoupon SET UsedCount=2 WHERE Id=@coupon;
+ THROW 51004,'Coupon cap bypassed',1;
+END TRY
+BEGIN CATCH
+ IF ERROR_NUMBER()<>547 THROW;
+END CATCH;
+BEGIN TRY
+ INSERT dbo.CouponRedemption VALUES(@tenant,@invoice,@coupon,1,@now);
+ THROW 51005,'Duplicate redemption accepted',1;
+END TRY
+BEGIN CATCH
+ IF ERROR_NUMBER() NOT IN (2601,2627) THROW;
+END CATCH;
+PRINT 'Coupon constraints passed';

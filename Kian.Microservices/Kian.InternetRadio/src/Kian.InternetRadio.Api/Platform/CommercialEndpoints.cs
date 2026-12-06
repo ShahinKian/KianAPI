@@ -15,6 +15,7 @@ public static class CommercialEndpoints
         RegionalPriceEndpoints.Map(g);
         FinancialReferenceEndpoints.Map(g);
         ChargeEndpoints.Map(g);
+        CouponEndpoints.Map(g);
         g.MapPost("/plans", CreatePlan).RequireAuthorization("PlatformAdmin");
         g.MapGet("/plans", ListPlans);
         g.MapPost("/subscriptions", Subscribe).RequireAuthorization("PlatformAdmin");
@@ -43,7 +44,7 @@ public static class CommercialEndpoints
         return Results.Ok(await db.Plans.AsNoTracking().Where(x => x.Active).OrderBy(x => x.MonthlyPrice).Take(100).ToListAsync(ct));
     }
 
-    public sealed record SubscriptionRequest(Guid PlanId, DateTimeOffset StartsUtc, int Months, Guid? PriceId=null, decimal? ExpectedAmount=null, string? ExpectedCurrency=null, Guid? ChargeRuleId=null, decimal? ExpectedFinalAmount=null);
+    public sealed record SubscriptionRequest(Guid PlanId, DateTimeOffset StartsUtc, int Months, Guid? PriceId=null, decimal? ExpectedAmount=null, string? ExpectedCurrency=null, Guid? ChargeRuleId=null, decimal? ExpectedFinalAmount=null,string? CouponCode=null);
     private static async Task<IResult> Subscribe(Guid tenant, SubscriptionRequest input, CommercialDbContext db,
         TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
     {
@@ -74,7 +75,20 @@ public static class CommercialEndpoints
         var subtotal=amount;
         ChargeRule? rule=null;
         ChargeBreakdown breakdown=new(subtotal,0,0,subtotal);
-        if(input.ChargeRuleId is Guid ruleId)
+        PromotionCoupon? coupon=null;
+        var selectedRule=input.ChargeRuleId;
+        if(input.CouponCode is not null)
+        {
+            if(selectedRule is not null || !CouponEndpoints.ValidCode(input.CouponCode)) return Results.BadRequest();
+            var code=input.CouponCode.ToUpperInvariant();
+            var now=DateTimeOffset.UtcNow;
+            coupon=await db.Coupons.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Code==code && x.Enabled &&
+                x.StartsUtc<=now && x.EndsUtc>now,ct);
+            if(coupon is null) return Results.NotFound();
+            if(coupon.UsedCount>=coupon.MaxUses) return Results.Conflict("Coupon exhausted.");
+            selectedRule=coupon.RuleId;
+        }
+        if(selectedRule is Guid ruleId)
         {
             var now=DateTimeOffset.UtcNow;
             rule=await db.ChargeRules.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==ruleId &&
@@ -101,7 +115,14 @@ public static class CommercialEndpoints
         db.InvoiceCharges.Add(new InvoiceCharge{TenantId=tenant,InvoiceId=invoice.Id,RuleId=rule?.Id,Currency=currency,
             Subtotal=subtotal,Discount=breakdown.Discount,Tax=breakdown.Tax,Total=amount,
             TaxPercent=rule?.TaxPercent??0,DiscountKind=rule?.DiscountKind??"None",DiscountValue=rule?.DiscountValue??0});
-        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+        if(coupon is not null)
+        {
+            coupon.UsedCount++;
+            db.CouponRedemptions.Add(new CouponRedemption{TenantId=tenant,CouponId=coupon.Id,InvoiceId=invoice.Id,
+                ActorId=actor,RecordedUtc=invoice.IssuedUtc});
+        }
+        try { await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); }
+        catch(DbUpdateException) { return Results.Conflict(); }
         return Results.Ok(new { subscription.Id, invoiceId = invoice.Id, amount, Currency=currency });
     }
 
