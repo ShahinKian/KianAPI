@@ -1208,6 +1208,24 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     await captureQuery.ExecuteUpdateAsync(s=>s.SetProperty(x=>x.TerminalEvidenceUtc,(DateTimeOffset?)recoveryNow)
                         .SetProperty(x=>x.TerminalStatus,(int?)3).SetProperty(x=>x.ReportedBytes,(long?)100),ct);
                 }
+                await using(var unknownScope=app.Services.CreateAsyncScope())
+                {
+                    var unknownDb=unknownScope.ServiceProvider.GetRequiredService<LearningDbContext>();
+                    var unknownQuery=unknownDb.ClassroomCaptures.Where(x=>x.Id==captureFixtureId);
+                    var stale=DateTimeOffset.UtcNow.AddMinutes(-3);
+                    await unknownQuery.ExecuteUpdateAsync(s=>s.SetProperty(x=>x.ProviderId,(string?)null)
+                        .SetProperty(x=>x.State,"Uncertain").SetProperty(x=>x.RequestedUtc,stale.AddMinutes(-1))
+                        .SetProperty(x=>x.UpdatedUtc,stale).SetProperty(x=>x.TerminalEvidenceUtc,(DateTimeOffset?)null)
+                        .SetProperty(x=>x.TerminalStatus,(int?)null).SetProperty(x=>x.ReportedBytes,(long?)null),ct);
+                    Check(await Webhook(captureEvent,true)==HttpStatusCode.Conflict,"unknown capture recovery disabled by default");
+                    app.Configuration["Learning:Interactive:CaptureUnknownRecoveryEnabled"]="true";
+                    Check(await Webhook(CaptureEvent("EG_other","wrong.mp4",100),true)==HttpStatusCode.BadRequest,"unknown capture wrong attempt path denied");
+                    Check(await Webhook(captureEvent,false)==HttpStatusCode.Unauthorized,"unknown capture unsigned evidence denied");
+                    Check(await Webhook(captureEvent,true)==HttpStatusCode.NoContent,"stale unknown capture recovered from exact signed evidence");
+                    Check(await unknownQuery.AnyAsync(x=>x.ProviderId=="EG_fixture" && x.State=="Accepted" && x.TerminalStatus==3 && x.ReportedBytes==100,ct),"recovered identity and evidence persisted");
+                    Check(await Webhook(captureEvent,true)==HttpStatusCode.NoContent,"recovered evidence replay idempotent");
+                    app.Configuration["Learning:Interactive:CaptureUnknownRecoveryEnabled"]="false";
+                }
                 app.Configuration["Learning:Interactive:CaptureEvidenceEnabled"]="false";
                 app.Configuration["Learning:Interactive:WebhookEnabled"]="false";
                 using(var response=await Send(HttpMethod.Put,interactive+"/hand",2,new{raised=true}))

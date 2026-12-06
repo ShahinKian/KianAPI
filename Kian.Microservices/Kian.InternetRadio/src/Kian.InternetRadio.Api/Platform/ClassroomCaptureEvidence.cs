@@ -10,7 +10,7 @@ internal static class ClassroomCaptureEvidence
     private static string? Text(JsonElement obj,string camel,string snake)=>Field(obj,camel,snake,out var v)&&v.ValueKind==JsonValueKind.String?v.GetString():null;
     private static long? Number(JsonElement v)=>v.ValueKind==JsonValueKind.Number&&v.TryGetInt64(out var n)?n:
         v.ValueKind==JsonValueKind.String&&long.TryParse(v.GetString(),System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out var m)?m:null;
-    internal static async Task<IResult> Receive(JsonElement root,LearningDbContext db,CancellationToken ct)
+    internal static async Task<IResult> Receive(JsonElement root,LearningDbContext db,CancellationToken ct,bool recoverUnknown=false)
     {
         if(!Field(root,"egressInfo","egress_info",out var info)||info.ValueKind!=JsonValueKind.Object)return Results.BadRequest();
         var room=Text(info,"roomName","room_name");var parts=room?.Split('-');
@@ -26,9 +26,10 @@ internal static class ClassroomCaptureEvidence
         var query=db.ClassroomCaptures.Where(x=>x.TenantId==tenant && x.CourseId==course && x.SessionId==session);
         var row=await query.AsNoTracking().SingleOrDefaultAsync(ct);
         if(row is null)return Results.NoContent();
-        // Unknown start IDs are never inferred from room alone.
-        if(row.ProviderId is null)return Results.StatusCode(409);
-        if(!string.Equals(row.ProviderId,id,StringComparison.Ordinal))return Results.NoContent();
+        if(row.ProviderId is not null && !string.Equals(row.ProviderId,id,StringComparison.Ordinal))return Results.NoContent();
+        // Room alone is insufficient; only successful evidence with exact attempt-specific output can recover an unknown ID.
+        if(row.ProviderId is null && (!recoverUnknown || status!=3 || row.State is not ("Starting" or "Uncertain") ||
+            row.UpdatedUtc>DateTimeOffset.UtcNow.AddMinutes(-2)))return Results.Conflict();
         long? size=null;
         if(status==3)
         {
@@ -39,6 +40,15 @@ internal static class ClassroomCaptureEvidence
         }
         if(row.TerminalEvidenceUtc!=null)return row.TerminalStatus==status && row.ReportedBytes==size?Results.NoContent():Results.Conflict();
         var now=DateTimeOffset.UtcNow;
+        if(row.ProviderId is null)
+        {
+            var recovered=await query.Where(x=>x.Id==row.Id && x.ProviderId==null && x.TerminalEvidenceUtc==null &&
+                x.UpdatedUtc==row.UpdatedUtc && (x.State=="Starting" || x.State=="Uncertain"))
+                .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.ProviderId,id).SetProperty(x=>x.State,"Accepted")
+                    .SetProperty(x=>x.UpdatedUtc,now).SetProperty(x=>x.TerminalEvidenceUtc,(DateTimeOffset?)now)
+                    .SetProperty(x=>x.TerminalStatus,(int?)status).SetProperty(x=>x.ReportedBytes,size),ct);
+            return recovered==1?Results.NoContent():Results.Conflict();
+        }
         var changed=await query.Where(x=>x.ProviderId==id && x.TerminalEvidenceUtc==null)
             .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.TerminalEvidenceUtc,(DateTimeOffset?)now).SetProperty(x=>x.TerminalStatus,(int?)status).SetProperty(x=>x.ReportedBytes,size),ct);
         return changed==1?Results.NoContent():Results.Conflict();

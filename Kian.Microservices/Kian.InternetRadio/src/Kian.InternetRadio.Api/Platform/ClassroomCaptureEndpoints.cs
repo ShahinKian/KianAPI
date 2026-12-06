@@ -87,9 +87,14 @@ internal static class ClassroomCaptureEndpoints
         var room=$"kian-{tenant:N}-{course:N}-{session:N}";
         // Operator configures private default Egress storage; no credentials or arbitrary paths from caller.
         var id=await Call(p,"StartEgress",new{room_name=room,template=new{layout="grid"},outputs=new[]{new{file=new{file_type="MP4",filepath=OutputPath(tenant,course,session,row.Id),disable_manifest=true}}}},room,null,ct);
-        row.State=id is null?"Uncertain":"Accepted";row.ProviderId=id;row.UpdatedUtc=DateTimeOffset.UtcNow;
-        await db.SaveChangesAsync(ct);
-        return id is null?Results.StatusCode(502):Results.Ok(new{row.Id,row.State,captureVerified=false});
+        var state=id is null?"Uncertain":"Accepted";
+        // Never overwrite a reconciliation result after a delayed provider response.
+        var changed=await Rows(db,tenant,course,session).Where(x=>x.Id==row.Id && x.State=="Starting" &&
+            x.ProviderId==null && x.TerminalEvidenceUtc==null && x.UpdatedUtc==now)
+            .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.State,state).SetProperty(x=>x.ProviderId,id)
+                .SetProperty(x=>x.UpdatedUtc,DateTimeOffset.UtcNow),ct);
+        if(changed!=1)return Results.Conflict();
+        return id is null?Results.StatusCode(502):Results.Ok(new{row.Id,State=state,captureVerified=false});
     }
     private static async Task<IResult> Stop(Guid tenant,Guid course,Guid session,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,IConfiguration config,CancellationToken ct)
     {
@@ -111,6 +116,6 @@ internal static class ClassroomCaptureEndpoints
         http.Response.Headers.CacheControl="private, no-store";
         if(await LearningEndpoints.Allowed(db,access,user,tenant,course,true,ct) is null)return Results.NotFound();
         var row=await Rows(db,tenant,course,session).AsNoTracking().SingleOrDefaultAsync(ct);
-        return row is null?Results.NotFound():Results.Ok(new{row.Id,row.State,row.RequestedUtc,row.UpdatedUtc,row.TerminalEvidenceUtc,row.TerminalStatus,row.ReportedBytes,row.ImportRecordingId,row.ImportReservedUtc,row.AutomaticStopAttempts,row.NextStopCheckUtc,automaticStopExhausted=row.AutomaticStopAttempts>=12,providerCompletionReported=row.TerminalStatus==3,captureVerified=false,importReady=false});
+        return row is null?Results.NotFound():Results.Ok(new{row.Id,row.State,row.RequestedUtc,row.UpdatedUtc,row.TerminalEvidenceUtc,row.TerminalStatus,row.ReportedBytes,row.ImportRecordingId,row.ImportReservedUtc,row.AutomaticStopAttempts,row.NextStopCheckUtc,automaticStopExhausted=row.AutomaticStopAttempts>=12,requiresStartReconciliation=row.ProviderId==null && (row.State=="Starting" || row.State=="Uncertain"),providerCompletionReported=row.TerminalStatus==3,captureVerified=false,importReady=false});
     }
 }

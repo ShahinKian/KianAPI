@@ -69,7 +69,7 @@ internal static class ClassroomPresenceEndpoints
             var root=json.RootElement;
             if(root.ValueKind!=JsonValueKind.Object)return Results.BadRequest();
             var type=ReadString(root,"event");
-            if(type=="egress_ended" && config.GetValue<bool>("Learning:Interactive:CaptureEvidenceEnabled"))return await ClassroomCaptureEvidence.Receive(root,db,ct);
+            if(type=="egress_ended" && config.GetValue<bool>("Learning:Interactive:CaptureEvidenceEnabled"))return await ClassroomCaptureEvidence.Receive(root,db,ct,config.GetValue<bool>("Learning:Interactive:CaptureUnknownRecoveryEnabled"));
             if(type is not ("participant_joined" or "participant_left"))return Results.NoContent();
             var id=ReadString(root,"id");
             if(!Identifier(id) || !root.TryGetProperty("room",out var r) || r.ValueKind!=JsonValueKind.Object ||
