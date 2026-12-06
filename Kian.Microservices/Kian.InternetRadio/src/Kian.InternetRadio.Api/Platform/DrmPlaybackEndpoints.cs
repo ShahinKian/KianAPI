@@ -31,33 +31,40 @@ public static class DrmPlaybackEndpoints
         if(!config.GetValue<bool>("MediaProtection:Drm:SessionLicenseEnabled")) return Results.StatusCode(503);
         var uid=Uid(user); var now=DateTimeOffset.UtcNow;
         if(uid<=0 || !await access.Centers(user,tenant).AnyAsync(x=>x.PublicId==center,ct)) return Results.NotFound();
-        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
-        var policy=await db.DrmProtectionPolicies.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Required,ct);
-        var package=await db.DrmPackages.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==input.PackageId &&
-            x.ContentId==content && x.Status=="Verified",ct);
-        if(policy is null || package is null || !DrmStructuralEvidence.Allows(package,config) || !Supported(input.System,policy,package) ||
-            !await PlaybackAccess.IsPublishedAsync(db,tenant,center,content,now,ct)) return Results.NotFound();
-        if(!config.GetValue<bool>($"MediaProtection:Drm:Providers:{package.ProviderCode}:Enabled")) return Results.StatusCode(503);
-        var item=await db.Contents.AsNoTracking().SingleAsync(x=>x.TenantId==tenant && x.Id==content,ct);
-        if(item.MediaKind is not ("Audio" or "Video")) return Results.Conflict();
-        var mime=item.MediaKind=="Video"?"video/":"audio/";
-        var asset=await media.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==package.AssetId &&
-            x.ContentId==content && x.Status=="Ready" && x.ContentType.StartsWith(mime) && x.DurationMilliseconds>0 &&
-            x.DurationMilliseconds<=86400000 && x.Sha256==package.SourceSha256,ct);
-        if(asset is null || package.SourceSha256 is null || package.PackageSha256 is null) return Results.Conflict();
-        // No downgrade of existing watermark requirements: DRM packaging has not yet implemented them.
-        if(item.MediaKind=="Video" && (await db.PlaybackWatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled,ct) ||
-            await media.WatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled,ct))) return Results.Conflict("DRM watermark integration unavailable.");
-        if(await db.PlaybackSessions.CountAsync(x=>x.TenantId==tenant && x.UserId==uid && x.EndedUtc==null && x.ExpiresUtc>now,ct)>=3)
-            return Results.Conflict("Concurrent session limit reached.");
-        var row=new PlaybackSession{TenantId=tenant,CenterId=center,ContentId=content,UserId=uid,AssetId=asset.Id,
-            MediaKind=item.MediaKind,DurationSeconds=(int)Math.Ceiling(asset.DurationMilliseconds!.Value/1000d),
-            DrmPackageId=package.Id,DrmPolicyRevision=policy.Revision,DrmSystem=input.System,StartedUtc=now,LastSeenUtc=now,ExpiresUtc=now.AddMinutes(2)};
-        db.PlaybackSessions.Add(row); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
-        http.Response.Headers.CacheControl="private, no-store";
-        return Results.Ok(new {row.Id,row.AssetId,row.DrmPackageId,row.DrmSystem,row.ExpiresUtc,row.DurationSeconds,
-            licenseUrl=$"/api/v1/tenants/{tenant:D}/drm/playback/sessions/{row.Id:D}/license",manifestAvailable=config.GetValue<bool>("MediaProtection:Drm:ManifestDeliveryEnabled"),
-            manifestGrantUrl=$"/api/v1/tenants/{tenant:D}/drm/playback/sessions/{row.Id:D}/manifest"});
+        try
+        {
+            await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+            if(!await PlaybackAdmission.LockAsync(db,tenant,uid,ct))return Results.Conflict("Playback admission busy; retry.");
+            now=DateTimeOffset.UtcNow;
+            var policy=await db.DrmProtectionPolicies.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Required,ct);
+            var package=await db.DrmPackages.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==input.PackageId &&
+                x.ContentId==content && x.Status=="Verified",ct);
+            if(policy is null || package is null || !DrmStructuralEvidence.Allows(package,config) || !Supported(input.System,policy,package) ||
+                !await PlaybackAccess.IsPublishedAsync(db,tenant,center,content,now,ct)) return Results.NotFound();
+            if(!config.GetValue<bool>($"MediaProtection:Drm:Providers:{package.ProviderCode}:Enabled")) return Results.StatusCode(503);
+            var item=await db.Contents.AsNoTracking().SingleAsync(x=>x.TenantId==tenant && x.Id==content,ct);
+            if(item.MediaKind is not ("Audio" or "Video")) return Results.Conflict();
+            var mime=item.MediaKind=="Video"?"video/":"audio/";
+            var asset=await media.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==package.AssetId &&
+                x.ContentId==content && x.Status=="Ready" && x.ContentType.StartsWith(mime) && x.DurationMilliseconds>0 &&
+                x.DurationMilliseconds<=86400000 && x.Sha256==package.SourceSha256,ct);
+            if(asset is null || package.SourceSha256 is null || package.PackageSha256 is null) return Results.Conflict();
+            // No downgrade of existing watermark requirements: DRM packaging has not yet implemented them.
+            if(item.MediaKind=="Video" && (await db.PlaybackWatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled,ct) ||
+                await media.WatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled,ct))) return Results.Conflict("DRM watermark integration unavailable.");
+            if(await PlaybackAdmission.CountAsync(db,tenant,uid,now,ct)>=PlaybackAdmission.UserLimit)
+                return Results.Conflict("Concurrent session limit reached.");
+            var row=new PlaybackSession{TenantId=tenant,CenterId=center,ContentId=content,UserId=uid,AssetId=asset.Id,
+                MediaKind=item.MediaKind,DurationSeconds=(int)Math.Ceiling(asset.DurationMilliseconds!.Value/1000d),
+                DrmPackageId=package.Id,DrmPolicyRevision=policy.Revision,DrmSystem=input.System,StartedUtc=now,LastSeenUtc=now,ExpiresUtc=now.AddMinutes(2)};
+            db.PlaybackSessions.Add(row); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+            http.Response.Headers.CacheControl="private, no-store";
+            return Results.Ok(new {row.Id,row.AssetId,row.DrmPackageId,row.DrmSystem,row.ExpiresUtc,row.DurationSeconds,
+                licenseUrl=$"/api/v1/tenants/{tenant:D}/drm/playback/sessions/{row.Id:D}/license",manifestAvailable=config.GetValue<bool>("MediaProtection:Drm:ManifestDeliveryEnabled"),
+                manifestGrantUrl=$"/api/v1/tenants/{tenant:D}/drm/playback/sessions/{row.Id:D}/manifest"});
+        }
+        catch(Exception ex) when(!ct.IsCancellationRequested && PlaybackAdmission.IsContention(ex))
+        { return Results.Conflict("Playback admission busy; retry."); }
     }
     internal static async Task<DrmPackage?> AuthorizedPackageAsync(LibraryDbContext db,MediaAssetDbContext media,PlaybackSession row,IConfiguration config,CancellationToken ct)
     {

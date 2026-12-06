@@ -213,6 +213,19 @@ VALUES({variant},{tenant},{asset},N'HLS',N'fixture',N'master.m3u8',100,{now})",c
                 Check(r.StatusCode==HttpStatusCode.NoContent,"release playback slot");
             }
 
+            var parallelStarts=await Task.WhenAll(Enumerable.Range(0,6).Select(_=>Send(HttpMethod.Post,start,2)));
+            try
+            {
+                Check(parallelStarts.Count(x=>x.StatusCode==HttpStatusCode.OK)==3,"parallel starts admit exactly three");
+                Check(parallelStarts.Count(x=>x.StatusCode==HttpStatusCode.Conflict)==3,"parallel excess rejected without server error");
+                foreach(var response in parallelStarts.Where(x=>x.StatusCode==HttpStatusCode.OK))
+                {
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                    using var ended=await Send(HttpMethod.Delete,Session(json.RootElement.GetProperty("id").GetGuid()),2);
+                    Check(ended.StatusCode==HttpStatusCode.NoContent,"parallel session released");
+                }
+            }
+            finally{foreach(var response in parallelStarts)response.Dispose();}
             var protectedSession=await Start();
             await using(var scope=app.Services.CreateAsyncScope())
             {

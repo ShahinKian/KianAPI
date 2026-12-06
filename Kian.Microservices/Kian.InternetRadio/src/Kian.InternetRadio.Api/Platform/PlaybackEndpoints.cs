@@ -50,31 +50,38 @@ public static class PlaybackEndpoints
         var selected = assets[0];
         var variant=await media.Variants.AsNoTracking().SingleOrDefaultAsync(v=>v.TenantId==tenant && v.AssetId==selected.Id && v.Format=="HLS" && v.IsActive,ct);
         if(variant is null) return Results.Conflict("No active HLS variant.");
-        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
-        var restricted=await db.RegionalRights.AnyAsync(x=>x.TenantId==tenant && x.ContentId==content,ct);
-        if(!await PlaybackAccess.IsPublishedAsync(db,tenant,center,content,DateTimeOffset.UtcNow,ct,country))return Results.NotFound();
-        if(await DrmProtection.IsRequiredAsync(db,tenant,ct)) return Results.Conflict("DRM delivery is not available yet.");
-        if (await db.PlaybackSessions.CountAsync(x => x.TenantId == tenant && x.UserId == uid && x.EndedUtc == null && x.ExpiresUtc > now, ct) >= 3)
-            return Results.Conflict("Concurrent session limit reached.");
-        var row = new PlaybackSession { TenantId = tenant, CenterId = center, ContentId = content, UserId = uid,
-            AssetId = selected.Id, MediaKind = item.MediaKind, DurationSeconds = (int)Math.Ceiling(selected.DurationMilliseconds!.Value / 1000d),
-            StartedUtc = now, LastSeenUtc = now, ExpiresUtc = now.AddMinutes(2) };
-        var policy=await db.PlaybackWatermarkPolicies.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant,ct);
-        PlaybackWatermark.Assign(row,policy);
-        row.HlsVariantId=variant.Id;
-        row.RegionalCountry=restricted?country:null;
-        row.EmbeddedWatermarkRequired=row.WatermarkCode!=null && configuration.GetValue<bool>("MediaProtection:EmbeddedSessionWatermarkEnabled");
-        if((row.EmbeddedWatermarkRequired || HlsSessionEncryption.Enabled(configuration)) &&
-            !configuration.GetValue<bool>("Storage:HlsSegmentProxyEnabled")) return Results.StatusCode(503);
-        if(HlsSessionEncryption.Enabled(configuration))
+        try
         {
-            try { row.HlsKeyVersion=await HlsKeyLifecycle.ActiveAsync(db,http.RequestServices.GetRequiredService<HlsSessionEncryption>(),configuration,ct); }
-            catch(Exception) { return Results.StatusCode(503); }
+            await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+            if(!await PlaybackAdmission.LockAsync(db,tenant,uid,ct))return Results.Conflict("Playback admission busy; retry.");
+            now=DateTimeOffset.UtcNow;
+            var restricted=await db.RegionalRights.AnyAsync(x=>x.TenantId==tenant && x.ContentId==content,ct);
+            if(!await PlaybackAccess.IsPublishedAsync(db,tenant,center,content,DateTimeOffset.UtcNow,ct,country))return Results.NotFound();
+            if(await DrmProtection.IsRequiredAsync(db,tenant,ct)) return Results.Conflict("DRM delivery is not available yet.");
+            if (await PlaybackAdmission.CountAsync(db,tenant,uid,now,ct) >= PlaybackAdmission.UserLimit)
+                return Results.Conflict("Concurrent session limit reached.");
+            var row = new PlaybackSession { TenantId = tenant, CenterId = center, ContentId = content, UserId = uid,
+                AssetId = selected.Id, MediaKind = item.MediaKind, DurationSeconds = (int)Math.Ceiling(selected.DurationMilliseconds!.Value / 1000d),
+                StartedUtc = now, LastSeenUtc = now, ExpiresUtc = now.AddMinutes(2) };
+            var policy=await db.PlaybackWatermarkPolicies.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant,ct);
+            PlaybackWatermark.Assign(row,policy);
+            row.HlsVariantId=variant.Id;
+            row.RegionalCountry=restricted?country:null;
+            row.EmbeddedWatermarkRequired=row.WatermarkCode!=null && configuration.GetValue<bool>("MediaProtection:EmbeddedSessionWatermarkEnabled");
+            if((row.EmbeddedWatermarkRequired || HlsSessionEncryption.Enabled(configuration)) &&
+                !configuration.GetValue<bool>("Storage:HlsSegmentProxyEnabled")) return Results.StatusCode(503);
+            if(HlsSessionEncryption.Enabled(configuration))
+            {
+                try { row.HlsKeyVersion=await HlsKeyLifecycle.ActiveAsync(db,http.RequestServices.GetRequiredService<HlsSessionEncryption>(),configuration,ct); }
+                catch(Exception) { return Results.StatusCode(503); }
+            }
+            var deliveryEdge=await RegionalCdnEndpoints.SelectAsync(media,tenant,http,configuration,ct);
+            db.PlaybackSessions.Add(row); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+            http.Response.Headers.CacheControl="private, no-store";
+            return Results.Ok(new { row.Id, row.AssetId, row.ExpiresUtc, row.DurationSeconds, row.HlsVariantId, deliveryEdge, encrypted=row.HlsKeyVersion!=null, embeddedWatermark=row.EmbeddedWatermarkRequired, watermark=PlaybackWatermark.Describe(row) });
         }
-        var deliveryEdge=await RegionalCdnEndpoints.SelectAsync(media,tenant,http,configuration,ct);
-        db.PlaybackSessions.Add(row); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
-        http.Response.Headers.CacheControl="private, no-store";
-        return Results.Ok(new { row.Id, row.AssetId, row.ExpiresUtc, row.DurationSeconds, row.HlsVariantId, deliveryEdge, encrypted=row.HlsKeyVersion!=null, embeddedWatermark=row.EmbeddedWatermarkRequired, watermark=PlaybackWatermark.Describe(row) });
+        catch(Exception ex) when(!ct.IsCancellationRequested && PlaybackAdmission.IsContention(ex))
+        { return Results.Conflict("Playback admission busy; retry."); }
     }
 
     public sealed record ProgressRequest(int PositionSeconds);
