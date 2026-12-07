@@ -50,6 +50,9 @@ jobs:
       - name: Compile baseline (legacy warnings reported)
         timeout-minutes: 6
         run: dotnet build KianAPI.sln --no-restore -c Release -p:TreatWarningsAsErrors=false -p:CodeAnalysisTreatWarningsAsErrors=false
+      - name: Check frontend starter SDK types
+        run: |
+          npx --yes --package typescript@5.9.3 tsc --strict --noEmit --target ES2022 --lib ES2022,DOM sdk/typescript/client.ts
       - name: Solution tests
         timeout-minutes: 3
         run: dotnet test KianAPI.sln --no-build --no-restore -c Release
