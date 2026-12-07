@@ -109,6 +109,7 @@ internal static class HttpFixtures
         BroadcastEndpoints.Map(app);
         CommercialEndpoints.Map(app);
         PortalEndpoints.Map(app);
+        TenantBootstrapEndpoints.Map(app);
         ClassroomPresenceEndpoints.MapWebhook(app);
         ClassroomOperationsEndpoints.Map(app);
         MediaTrackEndpoints.Map(app);
@@ -185,7 +186,7 @@ VALUES({variant},{tenant},{asset},N'HLS',N'fixture',N'master.m3u8',100,{now})",c
             Check(ClassroomOperationsEndpoints.Alerts(0,0,0,0,null,null).SequenceEqual(new[]{"media-status-unavailable"}),"unavailable media alert");
             Check(ClassroomOperationsEndpoints.Alerts(1,1,1,1,1,1).Length==6,"backlog alert codes");
             var portalPath=$"/api/v1/tenants/{tenant:D}/portal";
-            var portalInput=new{title="Fixture portal",logoKey="",theme=new{primary="#123456"},seoDescription="Fixture"};
+            var portalInput=new{title="Fixture portal",logoKey="",theme=new{primary="#123456",secondary="url(https://example.com)",customCss="unsafe"},seoDescription="Fixture"};
             using(var response=await Send(HttpMethod.Put,portalPath+"/",2,portalInput))
                 Check(response.StatusCode==HttpStatusCode.NotFound,"viewer portal edit denied");
             using(var response=await Send(HttpMethod.Put,portalPath+"/",1,portalInput))
@@ -204,6 +205,18 @@ VALUES({variant},{tenant},{asset},N'HLS',N'fixture',N'master.m3u8',100,{now})",c
             {
                 Check(response.StatusCode==HttpStatusCode.OK,"portal domain added");
                 using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));portalDomainId=json.RootElement.GetProperty("id").GetGuid();
+            }
+            var bootstrap=$"/api/v1/tenants/{tenant:D}/bootstrap";
+            using(var response=await Send(HttpMethod.Get,bootstrap,3))Check(response.StatusCode==HttpStatusCode.NotFound,"foreign bootstrap denied");
+            using(var response=await Send(HttpMethod.Get,bootstrap,2))
+            {
+                Check(response.StatusCode==HttpStatusCode.OK&&response.Headers.CacheControl?.NoStore==true,"member bootstrap");
+                using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                var root=json.RootElement;
+                Check(root.GetProperty("contractVersion").GetInt32()==1&&!root.GetProperty("roleHints").GetProperty("owner").GetBoolean(),"bootstrap role hints");
+                Check(root.GetProperty("modules").GetProperty("learning").GetBoolean()&&root.GetProperty("moduleFlagsAreDeploymentHints").GetBoolean(),"bootstrap deployment hints");
+                var theme=root.GetProperty("branding").GetProperty("theme");
+                Check(theme.GetProperty("primary").GetString()=="#123456"&&!theme.TryGetProperty("secondary",out _)&&!theme.TryGetProperty("customCss",out _),"safe theme projection");
             }
             var resolvePortal="/api/v1/portal/resolve?host="+portalHost;
             using(var response=await Send(HttpMethod.Get,resolvePortal))

@@ -26,6 +26,19 @@ public static class PortalEndpoints
     private static Task<bool> Own(TenantAccess access, ClaimsPrincipal user, Guid tenant, CancellationToken ct) =>
         access.Companies(user, true).AnyAsync(x => x.PublicId == tenant, ct);
 
+    // Public theme is a fixed set of opaque hex colors; never expose arbitrary CSS or URLs.
+    internal static Dictionary<string,string> SafeTheme(string json)
+    {
+        var result=new Dictionary<string,string>(StringComparer.Ordinal);
+        using var doc=JsonDocument.Parse(json);
+        if(doc.RootElement.ValueKind!=JsonValueKind.Object)return result;
+        foreach(var name in new[]{"primary","secondary","accent","background","foreground"})
+            if(doc.RootElement.TryGetProperty(name,out var v)&&v.ValueKind==JsonValueKind.String&&
+                v.GetString() is {Length:7} color&&color[0]=='#'&&color.Skip(1).All(char.IsAsciiHexDigit))
+                result[name]=color;
+        return result;
+    }
+
     private static bool ValidSlug(string slug) => slug.Length is > 0 and <= 100 &&
         slug.All(c => char.IsAsciiLetterOrDigit(c) || c == '-');
 
@@ -143,7 +156,7 @@ public static class PortalEndpoints
         var page = await db.Pages.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == domain.TenantId && x.Slug == slug.ToLowerInvariant() && x.Published, ct);
         if (page is null) return Results.NotFound();
         return Results.Ok(new { portal.TenantId, portal.Title, portal.LogoKey, portal.SeoDescription,
-            theme = JsonSerializer.Deserialize<JsonElement>(portal.ThemeJson), page = new { page.Title, page.Slug,
+            theme = SafeTheme(portal.ThemeJson), page = new { page.Title, page.Slug,
             layout = JsonSerializer.Deserialize<JsonElement>(page.LayoutJson) } });
     }
 }

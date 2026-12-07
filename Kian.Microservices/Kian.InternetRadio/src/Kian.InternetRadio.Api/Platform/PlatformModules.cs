@@ -58,6 +58,7 @@ public static class PlatformModules
 
     public static void Map(WebApplication app)
     {
+        TenantBootstrapEndpoints.Map(app);
         if (app.Services.GetService<Kian.InternetRadio.Api.Platform.Infrastructure.IPrivateMediaStore>() != null &&
             !string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Media")) &&
             !string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Library")))
