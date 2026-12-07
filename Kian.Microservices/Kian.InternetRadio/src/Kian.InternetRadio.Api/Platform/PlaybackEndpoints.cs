@@ -165,7 +165,7 @@ public static class PlaybackEndpoints
 
     private static async Task<IResult?> RenewalGuardAsync(LibraryDbContext db,PlaybackSession row,IConfiguration configuration,HttpContext http,CancellationToken ct)
     {
-        if(!await PlaybackAccess.EntitledAsync(db,row.TenantId,row.ContentId,row.UserId,DateTimeOffset.UtcNow,ct))return Results.NotFound();
+        if(!await LearningPlaybackAccess.AllowedAsync(http,row.TenantId,row.CenterId,row.ContentId,row.UserId,row.LearningCourseId,row.LearningLessonId,DateTimeOffset.UtcNow,ct) || !await PlaybackAccess.EntitledAsync(db,row.TenantId,row.ContentId,row.UserId,DateTimeOffset.UtcNow,ct))return Results.NotFound();
         if(PlaybackAdmission.Enforced(configuration))
         {
             var limit=await PlaybackAdmission.TenantLimitAsync(http.RequestServices,row.TenantId,DateTimeOffset.UtcNow,ct);

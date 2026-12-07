@@ -24,7 +24,7 @@ public static class DrmPlaybackEndpoints
         "FairPlay"=>policy.FairPlay && package.FairPlay,
         _=>false
     };
-    public sealed record StartRequest(Guid PackageId,string System);
+    public sealed record StartRequest(Guid PackageId,string System,Guid? LearningCourseId=null,Guid? LearningLessonId=null);
     private static async Task<IResult> Start(Guid tenant,Guid center,Guid content,StartRequest input,LibraryDbContext db,
         MediaAssetDbContext media,TenantAccess access,ClaimsPrincipal user,IConfiguration config,HttpContext http,CancellationToken ct)
     {
@@ -40,7 +40,7 @@ public static class DrmPlaybackEndpoints
             now=DateTimeOffset.UtcNow;
             var tenantGuard=await PlaybackAdmission.CheckTenantAsync(db,http,config,tenant,now,ct);
             if(tenantGuard is not null)return tenantGuard;
-            if(!await PlaybackAccess.EntitledAsync(db,tenant,content,uid,now,ct))return Results.NotFound();
+            if(!await LearningPlaybackAccess.AllowedAsync(http,tenant,center,content,uid,input.LearningCourseId,input.LearningLessonId,now,ct) || !await PlaybackAccess.EntitledAsync(db,tenant,content,uid,now,ct))return Results.NotFound();
             var policy=await db.DrmProtectionPolicies.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Required,ct);
             var package=await db.DrmPackages.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==input.PackageId &&
                 x.ContentId==content && x.Status=="Verified",ct);
@@ -61,7 +61,7 @@ public static class DrmPlaybackEndpoints
             if(await PlaybackAdmission.CountAsync(db,tenant,uid,now,ct)>=PlaybackAdmission.UserLimit)
                 return Results.Conflict("Concurrent session limit reached.");
             var row=new PlaybackSession{TenantId=tenant,CenterId=center,ContentId=content,UserId=uid,AssetId=asset.Id,
-                MediaKind=item.MediaKind,DurationSeconds=(int)Math.Ceiling(asset.DurationMilliseconds!.Value/1000d),
+                LearningCourseId=input.LearningCourseId,LearningLessonId=input.LearningLessonId,MediaKind=item.MediaKind,DurationSeconds=(int)Math.Ceiling(asset.DurationMilliseconds!.Value/1000d),
                 DrmPackageId=package.Id,DrmPolicyRevision=policy.Revision,DrmSystem=input.System,StartedUtc=now,LastSeenUtc=now,ExpiresUtc=now.AddMinutes(2)};
             db.PlaybackSessions.Add(row); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
             http.Response.Headers.CacheControl="private, no-store";
@@ -103,7 +103,7 @@ public static class DrmPlaybackEndpoints
         if(row is null || !await access.Centers(user,tenant).AnyAsync(x=>x.PublicId==row.CenterId,ct)) return Results.NotFound();
         if(!await PlaybackAdmission.DeliveryAllowedAsync(db,http,config,tenant,DateTimeOffset.UtcNow,ct))return Results.StatusCode(403);
         var package=await AuthorizedPackageAsync(db,media,row,config,ct);
-        if(package is null) return Results.StatusCode(410);
+        if(package is null || !await LearningPlaybackAccess.AllowedAsync(http,tenant,row.CenterId,row.ContentId,uid,row.LearningCourseId,row.LearningLessonId,DateTimeOffset.UtcNow,ct)) return Results.StatusCode(410);
         var lifetime=Math.Min(60,(int)Math.Floor((row.ExpiresUtc-DateTimeOffset.UtcNow).TotalSeconds)-5);
         if(lifetime<1) return Results.StatusCode(410);
         DrmManifestGrant grant;
@@ -116,7 +116,7 @@ public static class DrmPlaybackEndpoints
             x.UserId==uid && x.EndedUtc==null && x.ExpiresUtc>DateTimeOffset.UtcNow,ct);
         if(current is null || grant.ExpiresUtc<=DateTimeOffset.UtcNow || grant.ExpiresUtc>current.ExpiresUtc ||
             !await access.Centers(user,tenant).AnyAsync(x=>x.PublicId==current.CenterId,ct) ||
-            !await PlaybackAdmission.DeliveryAllowedAsync(db,http,config,tenant,DateTimeOffset.UtcNow,ct) || await AuthorizedPackageAsync(db,media,current,config,ct) is null) return Results.StatusCode(410);
+            !await PlaybackAdmission.DeliveryAllowedAsync(db,http,config,tenant,DateTimeOffset.UtcNow,ct) || await AuthorizedPackageAsync(db,media,current,config,ct) is null || !await LearningPlaybackAccess.AllowedAsync(http,tenant,current.CenterId,current.ContentId,uid,current.LearningCourseId,current.LearningLessonId,DateTimeOffset.UtcNow,ct)) return Results.StatusCode(410);
         return Results.Ok(new {manifestUrl=grant.Url,grant.Format,grant.ExpiresUtc});
     }
     private static async Task<IResult> License(Guid tenant,Guid session,LibraryDbContext db,MediaAssetDbContext media,
@@ -153,7 +153,7 @@ public static class DrmPlaybackEndpoints
             var current=await db.PlaybackSessions.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==session && x.TenantId==tenant &&
                 x.UserId==uid && x.EndedUtc==null && x.ExpiresUtc>DateTimeOffset.UtcNow,ct);
             if(current is null || !await access.Centers(user,tenant).AnyAsync(x=>x.PublicId==row.CenterId,ct) ||
-                !await PlaybackAdmission.DeliveryAllowedAsync(db,http,config,tenant,DateTimeOffset.UtcNow,ct) || await AuthorizedPackageAsync(db,media,current,config,ct) is null) return Results.StatusCode(410);
+                !await PlaybackAdmission.DeliveryAllowedAsync(db,http,config,tenant,DateTimeOffset.UtcNow,ct) || await AuthorizedPackageAsync(db,media,current,config,ct) is null || !await LearningPlaybackAccess.AllowedAsync(http,tenant,current.CenterId,current.ContentId,uid,current.LearningCourseId,current.LearningLessonId,DateTimeOffset.UtcNow,ct)) return Results.StatusCode(410);
             // IResult owns and clears the response bytes even on disconnect.
             var result=new HlsKeyResponse(license); license=null; return result;
         }

@@ -13,6 +13,7 @@ public static class PlaybackHistoryEndpoints
         group.MapGet("/centers/{center:guid}/me/history",History);
         group.MapGet("/centers/{center:guid}/me/continue",Continue);
         group.MapGet("/centers/{center:guid}/me/resume/{content:guid}",Resume);
+        group.MapGet("/centers/{center:guid}/me/learning-resume/{course:guid}/{lesson:guid}/{content:guid}",LearningResume);
     }
     private static long Actor(ClaimsPrincipal user)=>
         long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var id)?id:0;
@@ -22,7 +23,7 @@ public static class PlaybackHistoryEndpoints
     {
         var available=OnDemandCatalogEndpoints.Available(db,tenant,center,DateTimeOffset.UtcNow,country);
         return db.PlaybackSessions.AsNoTracking().Where(s=>s.TenantId==tenant && s.CenterId==center &&
-            s.UserId==actor && s.AssetId!=null && (s.PositionUpdatedUtc!=null || s.PositionSeconds>0) && s.DurationSeconds>0 &&
+            s.UserId==actor && s.LearningCourseId==null && s.LearningLessonId==null && s.AssetId!=null && (s.PositionUpdatedUtc!=null || s.PositionSeconds>0) && s.DurationSeconds>0 &&
             available.Any(c=>c.Id==s.ContentId));
     }
     private static IQueryable<PlaybackSession> Latest(IQueryable<PlaybackSession> rows)=>
@@ -50,6 +51,14 @@ public static class PlaybackHistoryEndpoints
             .Skip((page-1)*size).Take(size+1).ToListAsync(ct);
         http.Response.Headers.CacheControl="private, no-store";
         return Results.Ok(new {page,size,hasMore=items.Count>size,items=items.Take(size)});
+    }
+    private static async Task<IResult> LearningResume(Guid tenant,Guid center,Guid course,Guid lesson,Guid content,Guid assetId,LibraryDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct)
+    {
+        var actor=Actor(user);var now=DateTimeOffset.UtcNow;
+        if(actor<=0 || assetId==Guid.Empty || !await Allowed(access,user,tenant,center,ct) || !await LearningPlaybackAccess.AllowedAsync(http,tenant,center,content,actor,course,lesson,now,ct) || !await PlaybackAccess.EntitledAsync(db,tenant,content,actor,now,ct) || !await PlaybackAccess.IsPublishedAsync(db,tenant,center,content,now,ct,PlaybackAccess.Region(http,http.RequestServices.GetRequiredService<IConfiguration>())))return Results.NotFound();
+        var row=await db.PlaybackSessions.AsNoTracking().Where(x=>x.TenantId==tenant && x.CenterId==center && x.UserId==actor && x.LearningCourseId==course && x.LearningLessonId==lesson && x.ContentId==content && x.AssetId==assetId && x.PositionUpdatedUtc!=null).OrderByDescending(x=>x.PositionUpdatedUtc).ThenByDescending(x=>x.Id).Select(x=>new{x.PositionSeconds,x.DurationSeconds}).FirstOrDefaultAsync(ct);
+        http.Response.Headers.CacheControl="private, no-store";
+        return Results.Ok(new{resumeSeconds=row is null || row.PositionSeconds>=row.DurationSeconds?0:row.PositionSeconds});
     }
     private static async Task<IResult> Resume(Guid tenant,Guid center,Guid content,Guid assetId,LibraryDbContext db,
         TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct)
