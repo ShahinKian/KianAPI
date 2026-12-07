@@ -22,8 +22,18 @@ using Microsoft.IdentityModel.JsonWebTokens;
 
 internal static class HttpFixtures
 {
+    private static void CheckTelemetry()
+    {
+        if(ClassroomTelemetry.Endpoint("https://collector.example/v1/metrics") is null ||
+            ClassroomTelemetry.Endpoint("http://collector.example/v1/metrics") is not null ||
+            ClassroomTelemetry.Endpoint("https://user:pass@collector.example/v1/metrics") is not null ||
+            ClassroomTelemetry.Endpoint("https://collector.example/v1/metrics?token=x") is not null ||
+            ClassroomTelemetry.Endpoint("https://collector.example/v1/traces") is not null)
+            throw new InvalidOperationException("Telemetry endpoint validation failed.");
+    }
     internal static async Task RunAsync(string connection)
     {
+        CheckTelemetry();
         var rejected=false;
         try
         {

@@ -27,3 +27,6 @@ After starting the isolated stack, run `bash tests/MediaIntegration/classroom-ru
 
 ## Operational alert consumption
 Poll the authenticated tenant operations endpoint from an authorized monitoring client; treat 401/403/404 as authorization/configuration failures and 503 as database probe failure. The alerts array is a snapshot, not an incident history. Alert on repeated nonzero unresolved starts, exhausted retries, overdue terminal evidence or expired multipart; route archive pending according to retention SLA. Do not equate providerConfigured with runtime readiness. Collect Kian.Classroom meter through an operator-configured .NET metrics collector; no exporter is enabled by this release. Never expose admin credentials in dashboards or collector logs.
+
+## Centralized metrics export
+Set Telemetry__Metrics__Enabled=true and Telemetry__Metrics__Endpoint=https://collector.internal/v1/metrics only after configuring trusted TLS, network egress allowlist and collector authentication (use protected OTEL_EXPORTER_OTLP_HEADERS configuration if needed). The application exports only Kian.Classroom and Kian.Live meters through OTLP HTTP/protobuf. Disable the flag to turn off export. Configure collector-to-Prometheus/Grafana separately; verify actual samples and alerts in staging. Do not treat absence of metrics as healthy. No collector deployment is bundled here.

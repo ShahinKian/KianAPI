@@ -40,6 +40,7 @@ builder.Services.AddScoped<TenantAccess>();
 builder.Services.AddSingleton<Kian.InternetRadio.Api.Platform.Infrastructure.TrustedRegionResolver>();
 builder.Services.AddScoped<TenantMembershipService>();
 builder.Services.AddHealthChecks();
+Kian.InternetRadio.Api.Platform.ClassroomTelemetry.Register(builder.Services,builder.Configuration);
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
