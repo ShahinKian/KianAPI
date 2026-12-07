@@ -398,11 +398,54 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
             }
             using(var r=await Send(HttpMethod.Post,start,2))
                 Check(r.StatusCode==HttpStatusCode.Forbidden,"unpaid subscription denied");
+            var invoicePath=commerce+$"/invoices/{invoice:D}";
+            var intentId=Guid.NewGuid();var intentPath=invoicePath+$"/payment-intents/{intentId:D}";
+            var intentInput=new{expectedAmount=10m,expectedCurrency="EUR"};
+            using(var response=await Send(HttpMethod.Put,intentPath,1,intentInput,platformAdmin:true))
+                Check(response.StatusCode==HttpStatusCode.ServiceUnavailable,"payment staging disabled by default");
+            app.Configuration["Commerce:PaymentIntents:Enabled"]="true";
+            using(var response=await Send(HttpMethod.Put,intentPath,1,intentInput,platformAdmin:true))
+                Check(response.StatusCode==HttpStatusCode.OK,"stage payment intent");
+            using(var response=await Send(HttpMethod.Put,intentPath,1,intentInput,platformAdmin:true))
+                Check(response.StatusCode==HttpStatusCode.OK,"payment intent replay");
+            var manualReference="fixture-"+Guid.NewGuid().ToString("N");
+            var partialPayment=new{amount=4m,reference=manualReference};
+            using(var response=await Send(HttpMethod.Post,invoicePath+"/payments",1,partialPayment,platformAdmin:true))
+                Check(response.StatusCode==HttpStatusCode.Conflict,"pending intent blocks manual payment");
+            using(var response=await Send(HttpMethod.Post,invoicePath+"/payment-intents/expire",1,platformAdmin:true))
+            {
+                Check(response.StatusCode==HttpStatusCode.OK,"expiry report");
+                using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                Check(json.RootElement.GetProperty("cancelledExpiredIntents").GetInt32()==0,"fresh intent retained");
+            }
             await using(var scope=app.Services.CreateAsyncScope())
             {
                 var commercial=scope.ServiceProvider.GetRequiredService<CommercialDbContext>();
-                await commercial.Database.ExecuteSqlInterpolatedAsync($"UPDATE dbo.TenantInvoice SET Status=N'Paid' WHERE TenantId={tenant} AND Id={invoice}",ct);
+                var past=DateTimeOffset.UtcNow.AddHours(-2);
+                await commercial.PaymentIntents.Where(x=>x.TenantId==tenant&&x.Id==intentId)
+                    .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.CreatedUtc,past).SetProperty(x=>x.ExpiresUtc,past.AddMinutes(30)),ct);
             }
+            using(var response=await Send(HttpMethod.Post,invoicePath+"/payment-intents/expire",1,platformAdmin:true))
+            {
+                Check(response.StatusCode==HttpStatusCode.OK,"expire unassigned intent");
+                using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                Check(json.RootElement.GetProperty("cancelledExpiredIntents").GetInt32()==1,"expired intent cancelled");
+            }
+            using(var response=await Send(HttpMethod.Post,invoicePath+"/payments",1,partialPayment,platformAdmin:true))
+                Check(response.StatusCode==HttpStatusCode.NoContent,"partial manual payment");
+            using(var response=await Send(HttpMethod.Post,invoicePath+"/payments",1,partialPayment,platformAdmin:true))
+                Check(response.StatusCode==HttpStatusCode.NoContent,"manual payment idempotent");
+            using(var response=await Send(HttpMethod.Get,invoicePath+"/summary",1))
+            {
+                Check(response.StatusCode==HttpStatusCode.OK,"invoice balance summary");
+                using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                Check(json.RootElement.GetProperty("remainingBalance").GetDecimal()==6m&&!json.RootElement.GetProperty("onlineCheckoutAvailable").GetBoolean(),"partial balance and no online checkout");
+            }
+            using(var response=await Send(HttpMethod.Post,invoicePath+"/payments",1,new{amount=7m,reference=manualReference+"-excess"},platformAdmin:true))
+                Check(response.StatusCode==HttpStatusCode.BadRequest,"overpayment denied");
+            using(var response=await Send(HttpMethod.Post,invoicePath+"/payments",1,new{amount=6m,reference=manualReference+"-final"},platformAdmin:true))
+                Check(response.StatusCode==HttpStatusCode.NoContent,"manual payment fully recorded");
+            app.Configuration["Commerce:PaymentIntents:Enabled"]="false";
             var paid=await Start();
             Guid paidOther;
             using(var r=await Send(HttpMethod.Post,start,1))

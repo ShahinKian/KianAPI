@@ -13,6 +13,7 @@ public static class PaymentIntentEndpoints
         group.MapPut("/invoices/{invoice:guid}/payment-intents/{intent:guid}",Create).RequireAuthorization("PlatformAdmin");
         group.MapGet("/invoices/{invoice:guid}/payment-intents",List);
         group.MapPut("/invoices/{invoice:guid}/payment-intents/{intent:guid}/cancel",Cancel).RequireAuthorization("PlatformAdmin");
+        group.MapPost("/invoices/{invoice:guid}/payment-intents/expire",Expire).RequireAuthorization("PlatformAdmin");
     }
     private static Task<bool> Allowed(TenantAccess access,ClaimsPrincipal user,Guid tenant,CancellationToken ct)=>
         access.Companies(user,true).AnyAsync(x=>x.PublicId==tenant,ct);
@@ -57,6 +58,20 @@ public static class PaymentIntentEndpoints
             .OrderByDescending(x=>x.CreatedUtc).ThenBy(x=>x.Id).Take(100).ToListAsync(ct);
         http.Response.Headers.CacheControl="private, no-store";
         return Results.Ok(rows.Select(View));
+    }
+    // Only unassigned staging intents can be expired locally. Never assume external funds were not collected.
+    private static async Task<IResult> Expire(Guid tenant,Guid invoice,CommercialDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl="private, no-store";
+        if(!await Allowed(access,user,tenant,ct))return Results.NotFound();
+        if(!long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor)||actor<=0)return Results.BadRequest();
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+        if(!await db.Invoices.AnyAsync(x=>x.TenantId==tenant&&x.Id==invoice,ct))return Results.NotFound();
+        var now=DateTimeOffset.UtcNow;
+        var count=await db.PaymentIntents.Where(x=>x.TenantId==tenant&&x.InvoiceId==invoice&&x.Status=="Pending"&&x.Provider=="Unassigned"&&x.ExpiresUtc<=now)
+            .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,"Cancelled").SetProperty(x=>x.CancelledUtc,(DateTimeOffset?)now).SetProperty(x=>x.CancelledBy,(long?)actor),ct);
+        await tx.CommitAsync(ct);
+        return Results.Ok(new{cancelledExpiredIntents=count,providerSettlementVerified=false});
     }
     public sealed record CancelRequest(byte[] RowVersion);
     private static async Task<IResult> Cancel(Guid tenant,Guid invoice,Guid intent,CancelRequest input,CommercialDbContext db,

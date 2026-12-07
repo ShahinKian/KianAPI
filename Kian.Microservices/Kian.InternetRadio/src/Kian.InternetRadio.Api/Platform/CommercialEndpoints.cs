@@ -181,6 +181,7 @@ public static class CommercialEndpoints
         db.Payments.Add(new InvoicePayment { InvoiceId = invoice, TenantId = tenant, Amount = input.Amount,
             Currency = row.Currency, Reference = input.Reference, RecordedUtc = DateTimeOffset.UtcNow, RecordedByUserId = uid });
         if (paid + input.Amount == row.Amount) row.Status = "Paid";
-        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); return Results.NoContent();
+        try{await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);}catch(DbUpdateException){return Results.Conflict();}
+        return Results.NoContent();
     }
 }
