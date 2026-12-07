@@ -168,6 +168,9 @@ VALUES({variant},{tenant},{asset},N'HLS',N'fixture',N'master.m3u8',100,{now})",c
             {
                 Check(response.StatusCode==HttpStatusCode.OK,"operations authorized tenant admin");
                 using var report=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                Check(report.RootElement.GetProperty("contractVersion").GetInt32()==1 &&
+                    !report.RootElement.GetProperty("capabilities").GetProperty("capture").GetBoolean() &&
+                    !report.RootElement.GetProperty("capabilities").GetProperty("metricsExport").GetBoolean(),"operations contract and safe defaults");
                 Check(response.Headers.CacheControl?.NoStore==true &&
                     !report.RootElement.GetProperty("providerRuntimeVerified").GetBoolean() &&
                     report.RootElement.GetProperty("pendingTransfers").GetInt32()==0 &&

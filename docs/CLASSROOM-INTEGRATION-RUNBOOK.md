@@ -30,3 +30,6 @@ Poll the authenticated tenant operations endpoint from an authorized monitoring 
 
 ## Centralized metrics export
 Set Telemetry__Metrics__Enabled=true and Telemetry__Metrics__Endpoint=https://collector.internal/v1/metrics only after configuring trusted TLS, network egress allowlist and collector authentication (use protected OTEL_EXPORTER_OTLP_HEADERS configuration if needed). The application exports only Kian.Classroom and Kian.Live meters through OTLP HTTP/protobuf. Disable the flag to turn off export. Configure collector-to-Prometheus/Grafana separately; verify actual samples and alerts in staging. Do not treat absence of metrics as healthy. No collector deployment is bundled here.
+
+## Frontend-ready checkpoint
+The operations endpoint exposes contractVersion=1 and a capabilities object with raw configured flags; these are neither effective permission nor runtime readiness. A frontend must hide disabled options and still honor 401/403/404/409/503 responses. LiveKit, S3 and OTLP acceptance remain explicit deployment gates, not prerequisites for building disabled-feature UI. Build #303 verified the patched OpenTelemetry dependency restore and existing integration fixtures; new changes require CI.

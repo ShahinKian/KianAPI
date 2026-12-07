@@ -23,17 +23,32 @@ internal static class ClassroomOperationsEndpoints
         if(expired is null || transfers is null)alerts.Add("media-status-unavailable");
         return alerts.ToArray();
     }
+    // Configuration flags, not proof of runtime health or authorization to perform an operation.
+    internal static object Capabilities(IConfiguration config)=>new
+    {
+        interactive=config.GetValue<bool>("Learning:Interactive:Enabled"),
+        capture=config.GetValue<bool>("Learning:Interactive:CaptureEnabled"),
+        captureImport=config.GetValue<bool>("Learning:Interactive:CaptureImportEnabled"),
+        recordingImport=config.GetValue<bool>("Learning:Interactive:RecordingImportEnabled"),
+        archive=config.GetValue<bool>("Learning:Interactive:ArchiveEnabled"),
+        archiveOriginal=config.GetValue<bool>("Learning:Interactive:ArchiveOriginalEnabled"),
+        automaticStop=config.GetValue<bool>("Learning:Interactive:CaptureAutomaticStopEnabled"),
+        automaticMultipartRecovery=config.GetValue<bool>("Learning:Interactive:CaptureAutomaticMultipartRecoveryEnabled"),
+        multipartCleanup=config.GetValue<bool>("Learning:Interactive:CaptureMultipartCleanupEnabled"),
+        retention=config.GetValue<bool>("Learning:Interactive:RecordingRetentionEnabled"),
+        metricsExport=config.GetValue<bool>("Telemetry:Metrics:Enabled")
+    };
     private static async Task<IResult> Read(Guid tenant,LearningDbContext learning,TenantAccess access,ClaimsPrincipal user,
         HttpContext http,IConfiguration config,CancellationToken ct)
     {
         http.Response.Headers.CacheControl="private, no-store";
-        if(!await access.MemberCompanies(user).AnyAsync(x=>x.PublicId==tenant,ct))return Results.NotFound();
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
         var token=timeout.Token;
         var now=DateTimeOffset.UtcNow;
         try
         {
+            if(!await access.MemberCompanies(user).AnyAsync(x=>x.PublicId==tenant,token))return Results.NotFound();
             var captures=learning.ClassroomCaptures.AsNoTracking().Where(x=>x.TenantId==tenant && x.TerminalEvidenceUtc==null);
             var unknown=await captures.CountAsync(x=>x.ProviderId==null && x.UpdatedUtc<=now.AddMinutes(-2),token);
             var exhausted=await captures.CountAsync(x=>x.AutomaticStopAttempts>=12,token);
@@ -49,7 +64,7 @@ internal static class ClassroomOperationsEndpoints
                 transferExhausted=await journals.CountAsync(x=>x.RecoveryAttempts>=8,token);
             }
             var alerts=Alerts(unknown,exhausted,stopAccepted,archive,expired,transferExhausted);
-            return Results.Ok(new{alerts,asOfUtc=now,learningDatabaseReachable=true,mediaDatabaseReachable=media!=null,
+            return Results.Ok(new{alerts,asOfUtc=now,contractVersion=1,capabilities=Capabilities(config),learningDatabaseReachable=true,mediaDatabaseReachable=media!=null,
                 providerConfigured=ClassroomCaptureEndpoints.Settings(http.RequestServices,config)!=null,
                 storageRouterConfigured=http.RequestServices.GetService<MediaStorageRouter>()!=null,
                 providerRuntimeVerified=false,storageRuntimeVerified=false,

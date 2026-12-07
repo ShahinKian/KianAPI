@@ -1,0 +1,21 @@
+# Backend v0.9 — Frontend Ready release gates
+
+Target: a stable development baseline, not a production certification. Branch feature/multitenant-aod-vod. AI remains last. Preserve security, tenant isolation, modular data ownership and server-side authorization.
+
+Baseline: CI #303 success at 9311ffdd80581ceb7928c59ddc6474ece6095d5e.
+
+## Release work packages
+- A — Classroom and monitoring closure: stable operations contract and disabled-feature visibility; real provider acceptance remains gated. Candidate changes in this commit; CI required.
+- B — Assessment foundation: question banks, immutable published assessments, attempts, scoring and reviewer authorization; tenant isolation and integrity tests.
+- C — Broadcast and advertising: audit existing endpoints, complete essential scheduling and campaign flows, document unsupported provider-dependent actions.
+- D — Commerce: audit essential plan/order/payment and entitlement flows; no simulated payment success; real provider reconciliation remains gated.
+- E — White label and tenant settings: branding, locale and tenant routing contracts, secure public discovery.
+- F — Notification foundation: tenant-scoped inbox, read state, bounded delivery and authorization.
+- G — API contract: enumerate frontend endpoints, OpenAPI/DTO/error/pagination consistency, authentication and role matrix, typed-client generation feasibility.
+- H — Integration and handoff: repeatable synthetic seed, end-to-end core scenarios, migration ordering, staging setup, acceptance checklist, release tag only after review.
+
+## Required to start frontend
+All eight packages reviewed, required CI green, no known critical/high security blockers in enabled flows, API contracts and permission matrix published, reproducible dev setup and seed, core login/tenant/catalog/content/enrollment workflows tested. Unsupported integrations must be explicitly disabled or exposed as unavailable, never falsely reported successful. Any new major dependency must pass NuGet audit. No arbitrary percentage is a release gate.
+
+## Deferred production gates
+Real LiveKit/Egress, MediaMTX, storage and DRM interoperability, payment providers, OTLP collector and alert delivery, load/failover tests, backup/restore drills, production secrets and deployment review. OpenSearch, ClickHouse, advanced analytics and AI are parallel/later work, not frontend start blockers. Reassess scope at package H; do not declare v0.9 released merely because this document exists.
