@@ -23,6 +23,7 @@ internal static class LearningEndpoints
         LearningCommerceEndpoints.Map(g);
         LearningAnalytics.Map(g);
         LearningCertificates.Map(g);
+        LearningAssessmentEndpoints.Map(g);
         ClassroomEndpoints.Map(g);
         ClassroomLiveEndpoints.Map(g);
         ClassroomInteractiveEndpoints.Map(g);

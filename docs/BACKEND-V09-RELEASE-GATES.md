@@ -19,3 +19,5 @@ All eight packages reviewed, required CI green, no known critical/high security 
 
 ## Deferred production gates
 Real LiveKit/Egress, MediaMTX, storage and DRM interoperability, payment providers, OTLP collector and alert delivery, load/failover tests, backup/restore drills, production secrets and deployment review. OpenSearch, ClickHouse, advanced analytics and AI are parallel/later work, not frontend start blockers. Reassess scope at package H; do not declare v0.9 released merely because this document exists.
+
+Package B1 candidate: migration 019, course-scoped immutable published single-choice assessments, owner authoring, enrolled learner reads and one server-scored submission. No timer, randomization, retake, shared bank or reviewer workflow yet; B remains open pending dedicated fixtures and further scope. CI pending.

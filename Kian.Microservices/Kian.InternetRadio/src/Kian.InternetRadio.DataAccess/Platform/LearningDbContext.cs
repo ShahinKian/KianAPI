@@ -28,8 +28,27 @@ public sealed class LearningDbContext(DbContextOptions<LearningDbContext> option
     public DbSet<ClassroomPresenceEvent> ClassroomPresenceEvents=>Set<ClassroomPresenceEvent>();
     public DbSet<ClassroomRecording> ClassroomRecordings=>Set<ClassroomRecording>();
     public DbSet<ClassroomCapture> ClassroomCaptures=>Set<ClassroomCapture>();
+    public DbSet<LearningAssessment> Assessments=>Set<LearningAssessment>();
+    public DbSet<LearningQuestion> Questions=>Set<LearningQuestion>();
+    public DbSet<LearningAssessmentAttempt> AssessmentAttempts=>Set<LearningAssessmentAttempt>();
     protected override void OnModelCreating(ModelBuilder b)
     {
+        b.Entity<LearningAssessment>(e=>{
+            e.ToTable("LearningAssessment");e.HasKey(x=>new{x.TenantId,x.CourseId,x.Id});
+            e.Property(x=>x.Title).HasMaxLength(300);e.Property(x=>x.Status).HasMaxLength(20);e.Property(x=>x.RowVersion).IsRowVersion();
+            e.HasOne<LearningCourse>().WithMany().HasForeignKey(x=>new{x.TenantId,Id=x.CourseId}).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<LearningQuestion>(e=>{
+            e.ToTable("LearningQuestion");e.HasKey(x=>new{x.TenantId,x.CourseId,x.AssessmentId,x.Id});
+            e.Property(x=>x.Prompt).HasMaxLength(2000);e.Property(x=>x.OptionsJson).HasMaxLength(4000);
+            e.HasOne<LearningAssessment>().WithMany().HasForeignKey(x=>new{x.TenantId,x.CourseId,Id=x.AssessmentId}).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<LearningAssessmentAttempt>(e=>{
+            e.ToTable("LearningAssessmentAttempt");e.HasKey(x=>new{x.TenantId,x.CourseId,x.AssessmentId,x.UserId});
+            e.Property(x=>x.AnswersJson).HasMaxLength(4000);
+            e.HasOne<LearningAssessment>().WithMany().HasForeignKey(x=>new{x.TenantId,x.CourseId,Id=x.AssessmentId}).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<LearningEnrollment>().WithMany().HasForeignKey(x=>new{x.TenantId,x.CourseId,x.UserId}).OnDelete(DeleteBehavior.Restrict);
+        });
         b.Entity<ClassroomCapture>(e=>{
             e.ToTable("ClassroomCapture");e.HasKey(x=>new{x.TenantId,x.CourseId,x.SessionId});
             e.HasIndex(x=>x.Id).IsUnique();e.Property(x=>x.State).HasMaxLength(20);e.Property(x=>x.ProviderId).HasMaxLength(100);
