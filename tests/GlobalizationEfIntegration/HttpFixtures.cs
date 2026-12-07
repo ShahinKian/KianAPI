@@ -105,6 +105,7 @@ internal static class HttpFixtures
         LearningEndpoints.Map(app);
         AdvertisingEndpoints.Map(app);
         BroadcastEndpoints.Map(app);
+        CommercialEndpoints.Map(app);
         ClassroomPresenceEndpoints.MapWebhook(app);
         ClassroomOperationsEndpoints.Map(app);
         MediaTrackEndpoints.Map(app);
@@ -380,6 +381,13 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
             using(var r=await Send(HttpMethod.Post,start,2))
                 Check(r.StatusCode==HttpStatusCode.Forbidden,"missing subscription denied");
             var plan=Guid.NewGuid();var subscription=Guid.NewGuid();var invoice=Guid.NewGuid();
+            var commerce=$"/api/v1/tenants/{tenant:D}/commercial";
+            using(var response=await Send(HttpMethod.Get,commerce+"/plans",3))
+                Check(response.StatusCode==HttpStatusCode.NotFound,"foreign commercial plans denied");
+            using(var response=await Send(HttpMethod.Get,commerce+"/plans",1))
+                Check(response.StatusCode==HttpStatusCode.OK,"owner commercial plans");
+            using(var response=await Send(HttpMethod.Get,commerce+$"/invoices/{Guid.NewGuid():D}/summary",1))
+                Check(response.StatusCode==HttpStatusCode.NotFound,"unknown invoice summary denied");
             await using(var scope=app.Services.CreateAsyncScope())
             {
                 var commercial=scope.ServiceProvider.GetRequiredService<CommercialDbContext>();

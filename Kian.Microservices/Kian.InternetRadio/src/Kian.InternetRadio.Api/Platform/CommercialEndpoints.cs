@@ -23,6 +23,7 @@ public static class CommercialEndpoints
         g.MapPost("/subscriptions", Subscribe).RequireAuthorization("PlatformAdmin");
         g.MapGet("/subscriptions", Subscriptions);
         g.MapGet("/invoices", Invoices);
+        g.MapGet("/invoices/{invoice:guid}/summary", InvoiceSummary);
         g.MapPost("/invoices/{invoice:guid}/payments", Pay).RequireAuthorization("PlatformAdmin");
     }
     private static Task<bool> Allowed(TenantAccess access, ClaimsPrincipal user, Guid tenant, CancellationToken ct) =>
@@ -104,6 +105,8 @@ public static class CommercialEndpoints
                 return Results.Conflict("Final price changed.");
         }
         else if(input.ExpectedFinalAmount is decimal expected && expected!=subtotal) return Results.Conflict("Final price changed.");
+        if(input.ExpectedCurrency is not null && input.ExpectedCurrency!=currency ||
+            input.ExpectedAmount is decimal expectedBase && expectedBase!=subtotal) return Results.Conflict("Price changed.");
         amount=breakdown.Total;
         if (await db.Subscriptions.AnyAsync(x => x.TenantId == tenant && x.Status == "Active" && x.StartsUtc < end && x.EndsUtc > start, ct))
             return Results.Conflict("Overlapping subscription.");
@@ -141,6 +144,22 @@ public static class CommercialEndpoints
         return Results.Ok(await db.Invoices.AsNoTracking().Where(x => x.TenantId == tenant).OrderByDescending(x => x.IssuedUtc).Take(100).ToListAsync(ct));
     }
 
+    private static async Task<IResult> InvoiceSummary(Guid tenant,Guid invoice,CommercialDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,IConfiguration config,CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl="private, no-store";
+        if(!await Allowed(access,user,tenant,ct))return Results.NotFound();
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+        var row=await db.Invoices.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant&&x.Id==invoice,ct);
+        if(row is null)return Results.NotFound();
+        var paid=await db.Payments.Where(x=>x.TenantId==tenant&&x.InvoiceId==invoice).SumAsync(x=>x.Amount,ct);
+        var pending=await db.PaymentIntents.AsNoTracking().AnyAsync(x=>x.TenantId==tenant&&x.InvoiceId==invoice&&x.Status=="Pending",ct);
+        var balance=row.Amount-paid;
+        await tx.CommitAsync(ct);
+        return Results.Ok(new{row.Id,row.SubscriptionId,row.Currency,row.Amount,row.Status,row.IssuedUtc,row.DueUtc,
+            recordedPayments=paid,remainingBalance=balance,requiresReconciliation=balance<0||(row.Status=="Paid"&&balance!=0),
+            pendingIntent=pending,canRecordManualPayment=user.IsInRole("Admin")&&row.Status=="Issued"&&balance>0&&!pending,
+            paymentIntentEnabled=config.GetValue<bool>("Commerce:PaymentIntents:Enabled"),onlineCheckoutAvailable=false});
+    }
     public sealed record PaymentRequest(decimal Amount, string Reference);
     private static async Task<IResult> Pay(Guid tenant, Guid invoice, PaymentRequest input, CommercialDbContext db,
         TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
