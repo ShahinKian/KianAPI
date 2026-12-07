@@ -11,6 +11,18 @@ internal static class ClassroomOperationsEndpoints
 {
     internal static void Map(WebApplication app)=>app.MapGet("/api/v1/tenants/{tenant:guid}/learning/operations/classroom",Read)
         .RequireAuthorization("PlatformAdmin").RequireRateLimiting("tenant-api");
+    internal static string[] Alerts(int unknown,int exhausted,int overdue,int archive,int? expired,int? transfers)
+    {
+        var alerts=new List<string>();
+        if(unknown>0)alerts.Add("capture-start-unresolved");
+        if(exhausted>0)alerts.Add("capture-stop-exhausted");
+        if(overdue>0)alerts.Add("capture-terminal-evidence-overdue");
+        if(archive>0)alerts.Add("archive-pending");
+        if(expired>0)alerts.Add("multipart-expired");
+        if(transfers>0)alerts.Add("multipart-recovery-exhausted");
+        if(expired is null || transfers is null)alerts.Add("media-status-unavailable");
+        return alerts.ToArray();
+    }
     private static async Task<IResult> Read(Guid tenant,LearningDbContext learning,TenantAccess access,ClaimsPrincipal user,
         HttpContext http,IConfiguration config,CancellationToken ct)
     {
@@ -36,7 +48,8 @@ internal static class ClassroomOperationsEndpoints
                 expired=await journals.CountAsync(x=>x.ExpiresUtc<=now,token);
                 transferExhausted=await journals.CountAsync(x=>x.RecoveryAttempts>=8,token);
             }
-            return Results.Ok(new{asOfUtc=now,learningDatabaseReachable=true,mediaDatabaseReachable=media!=null,
+            var alerts=Alerts(unknown,exhausted,stopAccepted,archive,expired,transferExhausted);
+            return Results.Ok(new{alerts,asOfUtc=now,learningDatabaseReachable=true,mediaDatabaseReachable=media!=null,
                 providerConfigured=ClassroomCaptureEndpoints.Settings(http.RequestServices,config)!=null,
                 storageRouterConfigured=http.RequestServices.GetService<MediaStorageRouter>()!=null,
                 providerRuntimeVerified=false,storageRuntimeVerified=false,

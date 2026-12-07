@@ -94,6 +94,7 @@ internal static class HttpFixtures
         StreamingEndpoints.Map(app);
         LearningEndpoints.Map(app);
         ClassroomPresenceEndpoints.MapWebhook(app);
+        ClassroomOperationsEndpoints.Map(app);
         MediaTrackEndpoints.Map(app);
         var asset=Guid.NewGuid();var variant=Guid.NewGuid();
         byte[] version;
@@ -146,6 +147,24 @@ VALUES({variant},{tenant},{asset},N'HLS',N'fixture',N'master.m3u8',100,{now})",c
             }
             static void Check(bool success,string name)
             {if(!success)throw new InvalidOperationException("HTTP fixture failed: "+name);Console.WriteLine("Passed HTTP: "+name);}
+            var operations=$"/api/v1/tenants/{tenant:D}/learning/operations/classroom";
+            using(var response=await Send(HttpMethod.Get,operations))
+                Check(response.StatusCode==HttpStatusCode.Unauthorized,"operations anonymous denied");
+            using(var response=await Send(HttpMethod.Get,operations,1))
+                Check(response.StatusCode==HttpStatusCode.Forbidden,"operations requires platform admin");
+            using(var response=await Send(HttpMethod.Get,operations,3,platformAdmin:true))
+                Check(response.StatusCode==HttpStatusCode.NotFound,"operations foreign admin denied");
+            using(var response=await Send(HttpMethod.Get,operations,1,platformAdmin:true))
+            {
+                Check(response.StatusCode==HttpStatusCode.OK,"operations authorized tenant admin");
+                using var report=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                Check(response.Headers.CacheControl?.NoStore==true &&
+                    !report.RootElement.GetProperty("providerRuntimeVerified").GetBoolean() &&
+                    report.RootElement.GetProperty("pendingTransfers").GetInt32()==0 &&
+                    report.RootElement.GetProperty("alerts").GetArrayLength()==0,"operations explicit unverified health and tenant isolation");
+            }
+            Check(ClassroomOperationsEndpoints.Alerts(0,0,0,0,null,null).SequenceEqual(new[]{"media-status-unavailable"}),"unavailable media alert");
+            Check(ClassroomOperationsEndpoints.Alerts(1,1,1,1,1,1).Length==6,"backlog alert codes");
             var catalog=$"/api/v1/tenants/{tenant:D}/library/centers/{center:D}/on-demand";
             var rights=$"/api/v1/tenants/{tenant:D}/library/contents/{content:D}/rights/regions";
             using(var r=await Send(HttpMethod.Get,catalog))Check(r.StatusCode==HttpStatusCode.Unauthorized,"anonymous denied");

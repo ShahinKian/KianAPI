@@ -72,3 +72,6 @@ Adds bounded loopback readiness probes and an operator-run synthetic multipart r
 
 ## 10-B4c scoped operational backlog and process metrics
 PlatformAdmin-only GET /api/v1/tenants/{tenant}/learning/operations/classroom requires tenant membership, returns bounded-time counts of unknown captures, exhausted stops, overdue terminal evidence, pending archives and server multipart journals. Missing Media module yields null counts; configuration presence is not runtime health. No provider identifiers, URLs, credentials or user details returned. Kian.Classroom meter records fixed low-cardinality stop, transfer, cleanup and retention outcomes. No exporter, alert delivery or real provider health certification included. No migration. CI pending.
+
+## 10-B4d operational alert classification and authorization fixtures
+Operations report includes deterministic alert codes for nonzero unresolved backlogs and unavailable Media module. Codes are current observations, not notifications or incident state. HTTP fixtures cover anonymous, nonadmin, foreign admin and authorized tenant admin; pure alert classification tested. Meter includes operation unit and description. No OTLP exporter dependency or external delivery configured. No migration. CI pending.
