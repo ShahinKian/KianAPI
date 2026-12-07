@@ -52,7 +52,8 @@ jobs:
         run: dotnet build KianAPI.sln --no-restore -c Release -p:TreatWarningsAsErrors=false -p:CodeAnalysisTreatWarningsAsErrors=false
       - name: Check frontend starter SDK types
         run: |
-          npx --yes --package typescript@5.9.3 tsc --strict --noEmit --target ES2022 --lib ES2022,DOM sdk/typescript/client.ts
+          npx --yes --package typescript@5.9.3 tsc --strict --target ES2022 --module commonjs --lib ES2022,DOM --outDir "$RUNNER_TEMP/kian-sdk" sdk/typescript/client.ts sdk/typescript/client.test.ts
+          node "$RUNNER_TEMP/kian-sdk/client.test.js"
       - name: Solution tests
         timeout-minutes: 3
         run: dotnet test KianAPI.sln --no-build --no-restore -c Release
