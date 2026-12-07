@@ -101,9 +101,7 @@ internal static class HttpFixtures
         app.UseRouting();app.UseAuthentication();app.UseAuthorization();app.UseRateLimiter();
         app.UseMiddleware<TrustedRegionMiddleware>();
         var group=app.MapGroup("/api/v1/tenants/{tenant:guid}/library").RequireAuthorization().RequireRateLimiting("tenant-api");
-        OnDemandCatalogEndpoints.Map(group);
-        RegionalRightsEndpoints.Map(group);
-        ContentAccessEndpoints.Map(group);
+        LibraryEndpoints.Map(app);
         PlaybackEndpoints.Map(app);
         StreamingEndpoints.Map(app);
         LearningEndpoints.Map(app);
@@ -167,6 +165,17 @@ VALUES({variant},{tenant},{asset},N'HLS',N'fixture',N'master.m3u8',100,{now})",c
             }
             static void Check(bool success,string name)
             {if(!success)throw new InvalidOperationException("HTTP fixture failed: "+name);Console.WriteLine("Passed HTTP: "+name);}
+            var initialCatalog=$"/api/v1/tenants/{tenant:D}/library/centers/{center:D}/catalog";
+            using(var response=await Send(HttpMethod.Get,initialCatalog))
+                Check(response.StatusCode==HttpStatusCode.Unauthorized,"frontend catalog requires authentication");
+            using(var response=await Send(HttpMethod.Get,initialCatalog,3))
+                Check(response.StatusCode==HttpStatusCode.NotFound,"frontend catalog cross-tenant denied");
+            using(var response=await Send(HttpMethod.Get,initialCatalog,2))
+            {
+                Check(response.StatusCode==HttpStatusCode.OK,"frontend licensed catalog");
+                using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                Check(json.RootElement.EnumerateArray().Any(x=>x.GetProperty("id").GetGuid()==content),"seed content visible to member");
+            }
             var operations=$"/api/v1/tenants/{tenant:D}/learning/operations/classroom";
             using(var response=await Send(HttpMethod.Get,operations))
                 Check(response.StatusCode==HttpStatusCode.Unauthorized,"operations anonymous denied");

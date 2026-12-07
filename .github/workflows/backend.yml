@@ -50,6 +50,8 @@ jobs:
       - name: Compile baseline (legacy warnings reported)
         timeout-minutes: 6
         run: dotnet build KianAPI.sln --no-restore -c Release -p:TreatWarningsAsErrors=false -p:CodeAnalysisTreatWarningsAsErrors=false
+      - name: Verify migration sequence and integration coverage
+        run: python3 tests/DrmSqlIntegration/check-migrations.py
       - name: Check frontend starter SDK types
         run: |
           npx --yes --package typescript@5.9.3 tsc --strict --target ES2022 --module commonjs --lib ES2022,DOM --outDir "$RUNNER_TEMP/kian-sdk" sdk/typescript/client.ts sdk/typescript/client.test.ts

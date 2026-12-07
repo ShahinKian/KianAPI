@@ -43,3 +43,5 @@ Package E closed at CI #314. Package F candidate: optional Notifications databas
 Package F closed at CI #315. G1 candidate: documented frontend gateway/auth/role/error conventions and initial manually typed TypeScript client for bootstrap and inbox. Existing development OpenAPI confirmed; full schema coverage and generated SDK remain pending. No new dependencies in backend. CI pending.
 
 Package G2 candidate: expanded manually typed SDK for initial screen discovery, catalog, courses, live channels, invoices and broadcast validation; mocked transport fixtures run in CI; panel-level access matrix. This is not comprehensive OpenAPI schema coverage or generated SDK. G may close for initial frontend scaffolding after green CI; H must review remaining contract gaps and core end-to-end gates.
+
+Package G closed at CI #317 for initial frontend scaffolding. H1 candidate: migration sequence and runner coverage check, access-control schema added to disposable SQL runner, actual licensed library catalog HTTP fixture, consolidated development handoff. Real identity/gateway and persistent dev seed not yet verified; H remains open. CI pending.
