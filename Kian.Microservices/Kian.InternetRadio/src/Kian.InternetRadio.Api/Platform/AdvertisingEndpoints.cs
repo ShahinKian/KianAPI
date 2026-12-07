@@ -19,6 +19,7 @@ public static class AdvertisingEndpoints
         root.MapGet("/centers/{center:guid}/policy", GetPolicy);
         root.MapPost("/centers/{center:guid}/decision", Decide);
         root.MapPost("/events/{delivery:guid}", RecordEvent);
+        OnDemandAdDelivery.Map(root);
         root.MapPost("/advertisers", CreateAdvertiser);
         root.MapPost("/campaigns", CreateCampaign);
         root.MapGet("/campaigns", ListCampaigns);
