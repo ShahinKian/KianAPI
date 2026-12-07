@@ -36,7 +36,7 @@ internal static class TenantBootstrapEndpoints
             modules=new{library,streaming,broadcast=streaming,learning=library&&available.IsService(typeof(LearningDbContext)),
                 media=library&&available.IsService(typeof(MediaAssetDbContext))&&available.IsService(typeof(Kian.InternetRadio.Api.Platform.Infrastructure.IPrivateMediaStore)),
                 advertising=available.IsService(typeof(AdvertisingDbContext)),commercial=available.IsService(typeof(CommercialDbContext)),
-                portal=portal is not null,tenantProfile=profile is not null,accessControl=available.IsService(typeof(AccessControlDbContext))},
+                portal=portal is not null,tenantProfile=profile is not null,accessControl=available.IsService(typeof(AccessControlDbContext)),notifications=available.IsService(typeof(NotificationDbContext))},
             moduleFlagsAreDeploymentHints=true,onlineCheckoutAvailable=false});
     }
 }

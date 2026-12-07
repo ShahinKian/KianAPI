@@ -27,6 +27,8 @@ public static class PlatformModules
             services.AddDbContext<TenantProfileDbContext>(options => options.UseSqlServer(tenantProfile));
         if (configuration.GetConnectionString("AccessControl") is { Length: > 0 } accessControl)
             services.AddDbContext<AccessControlDbContext>(options => options.UseSqlServer(accessControl));
+        if (configuration.GetConnectionString("Notifications") is { Length: > 0 } notifications)
+            services.AddDbContext<NotificationDbContext>(options => options.UseSqlServer(notifications));
         if (configuration.GetConnectionString("Portal") is { Length: > 0 } portal)
             services.AddDbContext<PortalDbContext>(options => options.UseSqlServer(portal));
         if (configuration.GetConnectionString("Commercial") is { Length: > 0 } commercial)
@@ -59,6 +61,8 @@ public static class PlatformModules
     public static void Map(WebApplication app)
     {
         TenantBootstrapEndpoints.Map(app);
+        if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Notifications")))
+            NotificationEndpoints.Map(app);
         if (app.Services.GetService<Kian.InternetRadio.Api.Platform.Infrastructure.IPrivateMediaStore>() != null &&
             !string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Media")) &&
             !string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Library")))

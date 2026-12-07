@@ -82,6 +82,12 @@ for migration in database/portal/[0-9][0-9][0-9]_*.sql; do
   sql -d KianPortalFixture < "$migration"
 done
 
+sql -Q 'CREATE DATABASE KianNotificationFixture'
+for migration in database/notifications/[0-9][0-9][0-9]_*.sql; do
+  echo "Applying $migration"
+  sql -d KianNotificationFixture < "$migration"
+done
+
 # Bind only loopback, use dynamically allocated port and ephemeral masked password.
 port="$(docker port "$name" 1433/tcp | sed -n 's/^127\.0\.0\.1://p')"
 [[ "$port" =~ ^[0-9]+$ ]]

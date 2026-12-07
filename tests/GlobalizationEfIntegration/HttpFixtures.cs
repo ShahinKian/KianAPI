@@ -74,6 +74,8 @@ internal static class HttpFixtures
         builder.Services.AddDbContext<LearningDbContext>(o=>o.UseSqlServer(learningConnection));
         var portalConnection=new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connection){InitialCatalog="KianPortalFixture"}.ConnectionString;
         builder.Services.AddDbContext<PortalDbContext>(o=>o.UseSqlServer(portalConnection));
+        var notificationConnection=new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connection){InitialCatalog="KianNotificationFixture"}.ConnectionString;
+        builder.Services.AddDbContext<NotificationDbContext>(o=>o.UseSqlServer(notificationConnection));
         var liveOrigin=new FixtureLiveOrigin();
         builder.Services.AddSingleton<LiveHlsBudget>();
         builder.Services.AddHttpClient("live-hls").ConfigurePrimaryHttpMessageHandler(()=>liveOrigin);
@@ -110,6 +112,7 @@ internal static class HttpFixtures
         CommercialEndpoints.Map(app);
         PortalEndpoints.Map(app);
         TenantBootstrapEndpoints.Map(app);
+        NotificationEndpoints.Map(app);
         ClassroomPresenceEndpoints.MapWebhook(app);
         ClassroomOperationsEndpoints.Map(app);
         MediaTrackEndpoints.Map(app);
@@ -185,6 +188,34 @@ VALUES({variant},{tenant},{asset},N'HLS',N'fixture',N'master.m3u8',100,{now})",c
             }
             Check(ClassroomOperationsEndpoints.Alerts(0,0,0,0,null,null).SequenceEqual(new[]{"media-status-unavailable"}),"unavailable media alert");
             Check(ClassroomOperationsEndpoints.Alerts(1,1,1,1,1,1).Length==6,"backlog alert codes");
+            var inbox=$"/api/v1/tenants/{tenant:D}/notifications";
+            var notificationId=Guid.NewGuid();
+            var dispatch=inbox+$"/dispatch/{notificationId:D}";
+            var message=new{recipientId=2,title="پیام آزمایشی",body="Fixture notification"};
+            using(var response=await Send(HttpMethod.Put,dispatch,2,message))Check(response.StatusCode==HttpStatusCode.Forbidden,"notification dispatch requires admin");
+            using(var response=await Send(HttpMethod.Put,dispatch,3,message,platformAdmin:true))Check(response.StatusCode==HttpStatusCode.NotFound,"foreign admin dispatch denied");
+            using(var response=await Send(HttpMethod.Put,dispatch,1,new{recipientId=3,title="Foreign",body="Foreign"},platformAdmin:true))Check(response.StatusCode==HttpStatusCode.NotFound,"foreign recipient denied");
+            using(var response=await Send(HttpMethod.Put,dispatch,1,message,platformAdmin:true))Check(response.StatusCode==HttpStatusCode.NoContent,"notification dispatched");
+            using(var response=await Send(HttpMethod.Put,dispatch,1,message,platformAdmin:true))Check(response.StatusCode==HttpStatusCode.NoContent,"notification retry idempotent");
+            using(var response=await Send(HttpMethod.Get,inbox+"/",3,platformAdmin:true))Check(response.StatusCode==HttpStatusCode.NotFound,"foreign admin inbox denied");
+            using(var response=await Send(HttpMethod.Get,inbox+"/",1))
+            {
+                using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                Check(response.StatusCode==HttpStatusCode.OK&&json.RootElement.GetProperty("items").GetArrayLength()==0,"sender cannot see recipient inbox");
+            }
+            using(var response=await Send(HttpMethod.Get,inbox+"/",2))
+            {
+                using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                Check(response.StatusCode==HttpStatusCode.OK&&response.Headers.CacheControl?.NoStore==true&&json.RootElement.GetProperty("unreadCount").GetInt32()==1,"recipient unread inbox");
+            }
+            using(var response=await Send(HttpMethod.Put,inbox+$"/{notificationId:D}/read",1))Check(response.StatusCode==HttpStatusCode.NotFound,"sender cannot mark recipient read");
+            using(var response=await Send(HttpMethod.Put,inbox+$"/{notificationId:D}/read",2))Check(response.StatusCode==HttpStatusCode.NoContent,"recipient marks read");
+            using(var response=await Send(HttpMethod.Put,inbox+$"/{notificationId:D}/read",2))Check(response.StatusCode==HttpStatusCode.NoContent,"read retry idempotent");
+            using(var response=await Send(HttpMethod.Get,inbox+"/?unreadOnly=true",2))
+            {
+                using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                Check(response.StatusCode==HttpStatusCode.OK&&json.RootElement.GetProperty("unreadCount").GetInt32()==0&&json.RootElement.GetProperty("items").GetArrayLength()==0,"read state persisted");
+            }
             var portalPath=$"/api/v1/tenants/{tenant:D}/portal";
             var portalInput=new{title="Fixture portal",logoKey="",theme=new{primary="#123456",secondary="url(https://example.com)",customCss="unsafe"},seoDescription="Fixture"};
             using(var response=await Send(HttpMethod.Put,portalPath+"/",2,portalInput))
