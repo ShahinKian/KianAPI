@@ -76,6 +76,12 @@ for migration in database/learning/[0-9][0-9][0-9]_*.sql; do
   sql -d KianLearningFixture < "$migration"
 done
 
+sql -Q 'CREATE DATABASE KianPortalFixture'
+for migration in database/portal/[0-9][0-9][0-9]_*.sql; do
+  echo "Applying $migration"
+  sql -d KianPortalFixture < "$migration"
+done
+
 # Bind only loopback, use dynamically allocated port and ephemeral masked password.
 port="$(docker port "$name" 1433/tcp | sed -n 's/^127\.0\.0\.1://p')"
 [[ "$port" =~ ^[0-9]+$ ]]

@@ -13,6 +13,10 @@ public static class PortalEndpoints
     {
         var g = app.MapGroup("/api/v1/tenants/{tenant:guid}/portal").RequireAuthorization().RequireRateLimiting("tenant-api");
         g.MapPut("/", Configure);
+        g.MapGet("/", ReadSettings);
+        g.MapGet("/pages", ListPages);
+        g.MapGet("/domains", ListDomains);
+        g.MapDelete("/domains/{domain:guid}", RemoveDomain).RequireAuthorization("PlatformAdmin");
         g.MapPut("/pages/{slug}", SavePage);
         g.MapPost("/domains", AddDomain).RequireAuthorization("PlatformAdmin");
         g.MapPut("/domains/{domain:guid}/verified", VerifyDomain).RequireAuthorization("PlatformAdmin");
@@ -25,7 +29,36 @@ public static class PortalEndpoints
     private static bool ValidSlug(string slug) => slug.Length is > 0 and <= 100 &&
         slug.All(c => char.IsAsciiLetterOrDigit(c) || c == '-');
 
-    public sealed record PortalRequest(string Title, string LogoKey, JsonElement Theme, string SeoDescription);
+    private static async Task<IResult> ReadSettings(Guid tenant,PortalDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl="private, no-store";
+        if(!await Own(access,user,tenant,ct))return Results.NotFound();
+        var row=await db.Portals.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant,ct);
+        return row is null?Results.NotFound():Results.Ok(new{row.Title,row.LogoKey,row.SeoDescription,theme=JsonSerializer.Deserialize<JsonElement>(row.ThemeJson),row.RowVersion});
+    }
+    private static async Task<IResult> ListPages(Guid tenant,PortalDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct,int page=1,int size=25)
+    {
+        http.Response.Headers.CacheControl="private, no-store";
+        if(!await Own(access,user,tenant,ct))return Results.NotFound();
+        if(page is <1 or >1000||size is <1 or >100)return Results.BadRequest();
+        var rows=await db.Pages.AsNoTracking().Where(x=>x.TenantId==tenant).OrderBy(x=>x.Slug).Skip((page-1)*size).Take(size).ToListAsync(ct);
+        return Results.Ok(new{items=rows.Select(x=>new{x.Id,x.Slug,x.Title,x.Published,layout=JsonSerializer.Deserialize<JsonElement>(x.LayoutJson)}),page,size});
+    }
+    private static async Task<IResult> ListDomains(Guid tenant,PortalDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct,int page=1,int size=25)
+    {
+        http.Response.Headers.CacheControl="private, no-store";
+        if(!await Own(access,user,tenant,ct))return Results.NotFound();
+        if(page is <1 or >1000||size is <1 or >100)return Results.BadRequest();
+        var items=await db.Domains.AsNoTracking().Where(x=>x.TenantId==tenant).OrderBy(x=>x.Host).Skip((page-1)*size).Take(size).Select(x=>new{x.Id,x.Host,x.Verified,x.CreatedUtc}).ToListAsync(ct);
+        return Results.Ok(new{items,page,size});
+    }
+    private static async Task<IResult> RemoveDomain(Guid tenant,Guid domain,PortalDbContext db,TenantAccess access,ClaimsPrincipal user,CancellationToken ct)
+    {
+        if(!await Own(access,user,tenant,ct))return Results.NotFound();
+        var count=await db.Domains.Where(x=>x.TenantId==tenant&&x.Id==domain).ExecuteDeleteAsync(ct);
+        return count==0?Results.NotFound():Results.NoContent();
+    }
+    public sealed record PortalRequest(string Title, string LogoKey, JsonElement Theme, string SeoDescription,byte[]? RowVersion=null);
     private static async Task<IResult> Configure(Guid tenant, PortalRequest input, PortalDbContext db,
         TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
     {
@@ -37,10 +70,17 @@ public static class PortalEndpoints
             input.LogoKey.Contains("..", StringComparison.Ordinal) || input.LogoKey.Contains('\\'))) return Results.BadRequest();
         var theme = input.Theme.GetRawText();
         if (theme.Length > 16000) return Results.BadRequest();
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row = await db.Portals.SingleOrDefaultAsync(x => x.TenantId == tenant, ct);
-        if (row is null) { row = new TenantPortal { TenantId = tenant }; db.Portals.Add(row); }
+        if (row is null)
+        {
+            if(input.RowVersion is not null)return Results.Conflict();
+            row = new TenantPortal { TenantId = tenant }; db.Portals.Add(row);
+        }
+        else if(input.RowVersion is not {Length:8}||!row.RowVersion.SequenceEqual(input.RowVersion))return Results.Conflict();
         row.Title = input.Title; row.LogoKey = input.LogoKey; row.ThemeJson = theme; row.SeoDescription = input.SeoDescription;
-        await db.SaveChangesAsync(ct); return Results.NoContent();
+        try{await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);}catch(DbUpdateException){return Results.Conflict();}
+        return Results.Ok(new{row.RowVersion});
     }
 
     public sealed record PageRequest(string Title, JsonElement Layout, bool Published);
@@ -79,7 +119,7 @@ public static class PortalEndpoints
         if (host is null) return Results.BadRequest();
         if (await db.Domains.AnyAsync(x => x.Host == host, ct)) return Results.Conflict();
         var row = new PortalDomain { TenantId = tenant, Host = host, CreatedUtc = DateTimeOffset.UtcNow };
-        db.Domains.Add(row); await db.SaveChangesAsync(ct); return Results.Ok(new { row.Id, row.Verified });
+        db.Domains.Add(row); try{await db.SaveChangesAsync(ct);}catch(DbUpdateException){return Results.Conflict();} return Results.Ok(new { row.Id, row.Verified });
     }
     // Administrator must verify DNS ownership externally before marking the record verified.
     private static async Task<IResult> VerifyDomain(Guid tenant, Guid domain, PortalDbContext db,
@@ -90,14 +130,16 @@ public static class PortalEndpoints
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.Verified, true), ct);
         return n == 0 ? Results.NotFound() : Results.NoContent();
     }
-    private static async Task<IResult> Resolve(string host, PortalDbContext db, RadioDbContext radio, CancellationToken ct, string slug = "home")
+    private static async Task<IResult> Resolve(string host, PortalDbContext db, RadioDbContext radio, HttpContext http,CancellationToken ct, string slug = "home")
     {
+        http.Response.Headers.CacheControl="no-store";
         var normalized = NormalizeHost(host);
         if (normalized is null || !ValidSlug(slug)) return Results.BadRequest();
         var domain = await db.Domains.AsNoTracking().SingleOrDefaultAsync(x => x.Host == normalized && x.Verified, ct);
         if (domain is null || !await radio.Companies.AnyAsync(x => x.PublicId == domain.TenantId && x.IsActive && !x.IsDeleted, ct))
             return Results.NotFound();
-        var portal = await db.Portals.AsNoTracking().SingleAsync(x => x.TenantId == domain.TenantId, ct);
+        var portal = await db.Portals.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == domain.TenantId, ct);
+        if(portal is null)return Results.NotFound();
         var page = await db.Pages.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == domain.TenantId && x.Slug == slug.ToLowerInvariant() && x.Published, ct);
         if (page is null) return Results.NotFound();
         return Results.Ok(new { portal.TenantId, portal.Title, portal.LogoKey, portal.SeoDescription,

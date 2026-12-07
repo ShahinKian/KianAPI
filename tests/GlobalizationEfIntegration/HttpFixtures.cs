@@ -72,6 +72,8 @@ internal static class HttpFixtures
         builder.Services.AddScoped<AdDecisionService>();
         var learningConnection=new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connection){InitialCatalog="KianLearningFixture"}.ConnectionString;
         builder.Services.AddDbContext<LearningDbContext>(o=>o.UseSqlServer(learningConnection));
+        var portalConnection=new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connection){InitialCatalog="KianPortalFixture"}.ConnectionString;
+        builder.Services.AddDbContext<PortalDbContext>(o=>o.UseSqlServer(portalConnection));
         var liveOrigin=new FixtureLiveOrigin();
         builder.Services.AddSingleton<LiveHlsBudget>();
         builder.Services.AddHttpClient("live-hls").ConfigurePrimaryHttpMessageHandler(()=>liveOrigin);
@@ -106,6 +108,7 @@ internal static class HttpFixtures
         AdvertisingEndpoints.Map(app);
         BroadcastEndpoints.Map(app);
         CommercialEndpoints.Map(app);
+        PortalEndpoints.Map(app);
         ClassroomPresenceEndpoints.MapWebhook(app);
         ClassroomOperationsEndpoints.Map(app);
         MediaTrackEndpoints.Map(app);
@@ -181,6 +184,38 @@ VALUES({variant},{tenant},{asset},N'HLS',N'fixture',N'master.m3u8',100,{now})",c
             }
             Check(ClassroomOperationsEndpoints.Alerts(0,0,0,0,null,null).SequenceEqual(new[]{"media-status-unavailable"}),"unavailable media alert");
             Check(ClassroomOperationsEndpoints.Alerts(1,1,1,1,1,1).Length==6,"backlog alert codes");
+            var portalPath=$"/api/v1/tenants/{tenant:D}/portal";
+            var portalInput=new{title="Fixture portal",logoKey="",theme=new{primary="#123456"},seoDescription="Fixture"};
+            using(var response=await Send(HttpMethod.Put,portalPath+"/",2,portalInput))
+                Check(response.StatusCode==HttpStatusCode.NotFound,"viewer portal edit denied");
+            using(var response=await Send(HttpMethod.Put,portalPath+"/",1,portalInput))
+                Check(response.StatusCode==HttpStatusCode.OK,"portal created");
+            using(var response=await Send(HttpMethod.Put,portalPath+"/",1,portalInput))
+                Check(response.StatusCode==HttpStatusCode.Conflict,"portal update requires version");
+            using(var response=await Send(HttpMethod.Get,portalPath+"/",3))
+                Check(response.StatusCode==HttpStatusCode.NotFound,"foreign portal read denied");
+            using(var response=await Send(HttpMethod.Get,portalPath+"/",1))
+                Check(response.StatusCode==HttpStatusCode.OK&&response.Headers.CacheControl?.NoStore==true,"owner portal settings");
+            using(var response=await Send(HttpMethod.Put,portalPath+"/pages/home",1,new{title="Home",layout=new[]{new{type="Text",text="Fixture"}},published=true}))
+                Check(response.StatusCode==HttpStatusCode.NoContent,"portal page published");
+            var portalHost="fixture-"+Guid.NewGuid().ToString("N")+".example.com";
+            Guid portalDomainId;
+            using(var response=await Send(HttpMethod.Post,portalPath+"/domains",1,new{host=portalHost},platformAdmin:true))
+            {
+                Check(response.StatusCode==HttpStatusCode.OK,"portal domain added");
+                using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));portalDomainId=json.RootElement.GetProperty("id").GetGuid();
+            }
+            var resolvePortal="/api/v1/portal/resolve?host="+portalHost;
+            using(var response=await Send(HttpMethod.Get,resolvePortal))
+                Check(response.StatusCode==HttpStatusCode.NotFound,"unverified portal hidden");
+            using(var response=await Send(HttpMethod.Put,portalPath+$"/domains/{portalDomainId:D}/verified",1,platformAdmin:true))
+                Check(response.StatusCode==HttpStatusCode.NoContent,"fixture operator verifies domain");
+            using(var response=await Send(HttpMethod.Get,resolvePortal))
+                Check(response.StatusCode==HttpStatusCode.OK&&response.Headers.CacheControl?.NoStore==true,"verified published portal resolved");
+            using(var response=await Send(HttpMethod.Delete,portalPath+$"/domains/{portalDomainId:D}",1,platformAdmin:true))
+                Check(response.StatusCode==HttpStatusCode.NoContent,"domain removed");
+            using(var response=await Send(HttpMethod.Get,resolvePortal))
+                Check(response.StatusCode==HttpStatusCode.NotFound,"removed domain no longer resolves");
             var adRoot=$"/api/v1/tenants/{tenant:D}/advertising";
             using(var response=await Send(HttpMethod.Get,adRoot+"/advertisers",3))Check(response.StatusCode==HttpStatusCode.NotFound,"foreign advertiser catalog denied");
             using(var response=await Send(HttpMethod.Get,adRoot+"/advertisers",2))Check(response.StatusCode==HttpStatusCode.NotFound,"viewer advertiser catalog denied");
