@@ -22,6 +22,10 @@ public static class AdvertisingEndpoints
         root.MapPost("/advertisers", CreateAdvertiser);
         root.MapPost("/campaigns", CreateCampaign);
         root.MapGet("/campaigns", ListCampaigns);
+        root.MapGet("/advertisers", ListAdvertisers);
+        root.MapGet("/categories", ListCategories);
+        root.MapGet("/campaigns/{campaign:guid}/details", CampaignDetails);
+        root.MapPost("/campaigns/{campaign:guid}/deactivate", DeactivateCampaign);
         root.MapPost("/campaigns/{campaign:guid}/creatives", CreateCreative);
         root.MapPost("/campaigns/{campaign:guid}/targets", CreateTarget);
         root.MapPost("/campaigns/{campaign:guid}/approve", ApproveCampaign).RequireAuthorization("PlatformAdmin");
@@ -161,6 +165,44 @@ public static class AdvertisingEndpoints
             (user.IsInRole("Admin") && x.OwnerTenantId == null)).OrderBy(x => x.Id).Skip((page-1)*size).Take(size).ToListAsync(ct));
     }
 
+    private static async Task<IResult> ListAdvertisers(Guid tenant, AdvertisingDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct,int page=1,int size=25)
+    {
+        http.Response.Headers.CacheControl="private, no-store";
+        if(!await Owner(access,user,tenant,ct))return Results.NotFound();
+        if(page is <1 or >1000||size is <1 or >100)return Results.BadRequest();
+        var items=await db.AdvertiserRows.AsNoTracking().Where(x=>x.OwnerTenantId==tenant||(user.IsInRole("Admin")&&x.OwnerTenantId==null))
+            .OrderBy(x=>x.Name).ThenBy(x=>x.Id).Skip((page-1)*size).Take(size).Select(x=>new{x.Id,x.Name,x.Industry,x.Active,platformOwned=x.OwnerTenantId==null}).ToListAsync(ct);
+        return Results.Ok(new{items,page,size});
+    }
+    private static async Task<IResult> ListCategories(Guid tenant,AdvertisingDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct,int page=1,int size=25)
+    {
+        http.Response.Headers.CacheControl="private, no-store";
+        if(!await Owner(access,user,tenant,ct))return Results.NotFound();
+        if(page is <1 or >1000||size is <1 or >100)return Results.BadRequest();
+        var items=await db.AdCategoryRows.AsNoTracking().Where(x=>x.Active).OrderBy(x=>x.Name).ThenBy(x=>x.Id)
+            .Skip((page-1)*size).Take(size).Select(x=>new{x.Id,x.ParentId,x.Name}).ToListAsync(ct);
+        return Results.Ok(new{items,page,size});
+    }
+    private static async Task<IResult> CampaignDetails(Guid tenant,Guid campaign,AdvertisingDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl="private, no-store";
+        if(!await Owner(access,user,tenant,ct))return Results.NotFound();
+        var row=await db.AdCampaignRows.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==campaign&&(x.OwnerTenantId==tenant||(user.IsInRole("Admin")&&x.OwnerTenantId==null)),ct);
+        if(row is null)return Results.NotFound();
+        var creatives=await db.AdCreativeRows.AsNoTracking().Where(x=>x.CampaignId==campaign).OrderBy(x=>x.Id).Take(101)
+            .Select(x=>new{x.Id,x.Name,x.MediaKind,x.DurationSeconds,x.Approved,x.Active}).ToListAsync(ct);
+        var targets=await db.AdTargetRows.AsNoTracking().Where(x=>x.CampaignId==campaign&&x.TenantId==tenant).OrderBy(x=>x.Id).Take(101)
+            .Select(x=>new{x.Id,x.CenterId,x.CategoryId,x.Placement,x.Excluded}).ToListAsync(ct);
+        return Results.Ok(new{campaign=row,creatives=creatives.Take(100),targets=targets.Take(100),creativesTruncated=creatives.Count>100,targetsTruncated=targets.Count>100});
+    }
+    private static async Task<IResult> DeactivateCampaign(Guid tenant,Guid campaign,AdvertisingDbContext db,TenantAccess access,ClaimsPrincipal user,CancellationToken ct)
+    {
+        if(!await Owner(access,user,tenant,ct))return Results.NotFound();
+        var query=db.AdCampaignRows.Where(x=>x.Id==campaign&&x.OwnerTenantId==tenant);
+        if(!await query.AnyAsync(ct))return Results.NotFound();
+        await query.Where(x=>x.Active).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Active,false),ct);
+        return Results.NoContent();
+    }
     private static Task<bool> CampaignAllowed(AdvertisingDbContext db, ClaimsPrincipal user, Guid tenant, Guid campaign, CancellationToken ct) =>
         db.AdCampaignRows.AnyAsync(x => x.Id == campaign && (x.OwnerTenantId == tenant || (user.IsInRole("Admin") && x.OwnerTenantId == null)), ct);
 

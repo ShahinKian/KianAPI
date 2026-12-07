@@ -103,6 +103,8 @@ internal static class HttpFixtures
         PlaybackEndpoints.Map(app);
         StreamingEndpoints.Map(app);
         LearningEndpoints.Map(app);
+        AdvertisingEndpoints.Map(app);
+        BroadcastEndpoints.Map(app);
         ClassroomPresenceEndpoints.MapWebhook(app);
         ClassroomOperationsEndpoints.Map(app);
         MediaTrackEndpoints.Map(app);
@@ -178,6 +180,18 @@ VALUES({variant},{tenant},{asset},N'HLS',N'fixture',N'master.m3u8',100,{now})",c
             }
             Check(ClassroomOperationsEndpoints.Alerts(0,0,0,0,null,null).SequenceEqual(new[]{"media-status-unavailable"}),"unavailable media alert");
             Check(ClassroomOperationsEndpoints.Alerts(1,1,1,1,1,1).Length==6,"backlog alert codes");
+            var adRoot=$"/api/v1/tenants/{tenant:D}/advertising";
+            using(var response=await Send(HttpMethod.Get,adRoot+"/advertisers",3))Check(response.StatusCode==HttpStatusCode.NotFound,"foreign advertiser catalog denied");
+            using(var response=await Send(HttpMethod.Get,adRoot+"/advertisers",2))Check(response.StatusCode==HttpStatusCode.NotFound,"viewer advertiser catalog denied");
+            using(var response=await Send(HttpMethod.Get,adRoot+"/advertisers",1))
+            {
+                Check(response.StatusCode==HttpStatusCode.OK,"owner advertiser catalog");
+                using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                Check(response.Headers.CacheControl?.NoStore==true&&json.RootElement.GetProperty("items").ValueKind==JsonValueKind.Array,"advertiser catalog contract");
+            }
+            using(var response=await Send(HttpMethod.Get,adRoot+"/categories",1))Check(response.StatusCode==HttpStatusCode.OK,"owner category catalog");
+            using(var response=await Send(HttpMethod.Get,adRoot+$"/campaigns/{Guid.NewGuid():D}/details",1))Check(response.StatusCode==HttpStatusCode.NotFound,"missing campaign detail denied");
+            using(var response=await Send(HttpMethod.Post,adRoot+$"/campaigns/{Guid.NewGuid():D}/deactivate",1))Check(response.StatusCode==HttpStatusCode.NotFound,"missing campaign deactivate denied");
             var catalog=$"/api/v1/tenants/{tenant:D}/library/centers/{center:D}/on-demand";
             var rights=$"/api/v1/tenants/{tenant:D}/library/contents/{content:D}/rights/regions";
             using(var r=await Send(HttpMethod.Get,catalog))Check(r.StatusCode==HttpStatusCode.Unauthorized,"anonymous denied");

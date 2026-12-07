@@ -29,7 +29,7 @@ public static class BroadcastEndpoints
         TenantAccess access, ClaimsPrincipal user, bool owner, CancellationToken ct)
     {
         var row = await db.LiveChannelRows.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant && x.Id == channel, ct);
-        if (row is null || !await access.Centers(user, tenant, owner).AnyAsync(x => x.PublicId == row.CenterId, ct)) return null;
+        if (row is null || row.ClassroomOnly || !await access.Centers(user, tenant, owner).AnyAsync(x => x.PublicId == row.CenterId, ct)) return null;
         return row;
     }
 
@@ -159,7 +159,7 @@ public static class BroadcastEndpoints
     private static async Task<IResult> ReplaceSlots(Guid tenant, Guid plan, SlotsRequest input, StreamingDbContext db,
         TenantAccess access, ClaimsPrincipal user, HttpContext http, TenantPermissionService permissions, CancellationToken ct)
     {
-        if (input.Slots is null || input.Slots.Length > 2000 || input.RowVersion is null) return Results.BadRequest();
+        if (input.Slots is null || input.Slots.Length > 2000 || input.Slots.Any(s=>s is null) || input.RowVersion is not {Length:8}) return Results.BadRequest();
         var row = await Plan(tenant, plan, db, access, user, ct, TenantPermissions.BroadcastEdit, permissions);
         if (row is null) return Results.NotFound();
         if (row.Status != "Draft" || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
