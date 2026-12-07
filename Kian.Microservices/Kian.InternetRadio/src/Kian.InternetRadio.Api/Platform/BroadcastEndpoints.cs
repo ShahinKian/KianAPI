@@ -17,6 +17,7 @@ public static class BroadcastEndpoints
         g.MapPost("/plans/{plan:guid}/approve", Approve);
         g.MapPost("/plans/{plan:guid}/publish", Publish);
         g.MapGet("/plans/{plan:guid}/slots", GetSlots);
+        g.MapPost("/plans/{plan:guid}/validate", ValidateDraft);
         g.MapGet("/channels/{channel:guid}/epg", Epg);
         g.MapGet("/channels/{channel:guid}/rundown", Rundown).RequireAuthorization("PlatformAdmin");
         g.MapPost("/plans/{plan:guid}/events", RecordEvent).RequireAuthorization("PlatformAdmin");
@@ -133,7 +134,8 @@ public static class BroadcastEndpoints
                     x.Status == "Ready", ct);
                 if (asset is null || !asset.ContentType.StartsWith(ch.MediaKind == "Audio" ? "audio/" : "video/", StringComparison.Ordinal))
                     return "Media unavailable or incompatible.";
-                if (await library.RegionalRights.AnyAsync(g=>g.TenantId==plan.TenantId && g.ContentId==asset.ContentId,ct) || !await library.Rights.AnyAsync(r => r.TenantId == plan.TenantId && r.ContentId == asset.ContentId &&
+                if (!await library.Contents.AnyAsync(c=>c.TenantId==plan.TenantId && c.Id==asset.ContentId && !c.ClassroomPrivate && c.Status=="Published",ct) ||
+                    await library.RegionalRights.AnyAsync(g=>g.TenantId==plan.TenantId && g.ContentId==asset.ContentId,ct) || !await library.Rights.AnyAsync(r => r.TenantId == plan.TenantId && r.ContentId == asset.ContentId &&
                     r.AllowLinear && r.ValidFromUtc <= s.StartUtc && (r.ValidUntilUtc == null || r.ValidUntilUtc >= s.EndUtc) &&
                     (!s.AllowAds || r.AllowAdvertising),ct)) return "Media rights do not cover the broadcast slot.";
                 var duration = asset.DurationMilliseconds;
@@ -181,6 +183,20 @@ public static class BroadcastEndpoints
         }
         catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
         return Results.Ok(new { row.RowVersion });
+    }
+
+    private static async Task<IResult> ValidateDraft(Guid tenant,Guid plan,StreamingDbContext db,TenantAccess access,
+        ClaimsPrincipal user,HttpContext http,TenantPermissionService permissions,CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl="private, no-store";
+        var row=await Plan(tenant,plan,db,access,user,ct,TenantPermissions.BroadcastEdit,permissions);
+        if(row is null)return Results.NotFound();
+        var ch=await Channel(tenant,row.ChannelId,db,access,user,false,ct);
+        if(ch is null)return Results.NotFound();
+        var slots=await db.BroadcastSlots.AsNoTracking().Where(x=>x.PlanId==plan).OrderBy(x=>x.StartUtc).Take(2001).ToListAsync(ct);
+        var error=slots.Count>2000?"Slot limit exceeded.":await ValidateSlots(row,ch,slots,db,http,true,ct);
+        return Results.Ok(new{valid=error is null,error,row.RowVersion,row.Status,slotCount=slots.Count,
+            scheduledOnly=true,runtimeVerified=false});
     }
 
     private static async Task<IResult> Approve(Guid tenant, Guid plan, StreamingDbContext db, TenantAccess access,

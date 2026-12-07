@@ -26,6 +26,7 @@ public static class AdvertisingEndpoints
         root.MapGet("/categories", ListCategories);
         root.MapGet("/campaigns/{campaign:guid}/details", CampaignDetails);
         root.MapPost("/campaigns/{campaign:guid}/deactivate", DeactivateCampaign);
+        root.MapPost("/creatives/{creative:guid}/deactivate", DeactivateCreative);
         root.MapPost("/campaigns/{campaign:guid}/creatives", CreateCreative);
         root.MapPost("/campaigns/{campaign:guid}/targets", CreateTarget);
         root.MapPost("/campaigns/{campaign:guid}/approve", ApproveCampaign).RequireAuthorization("PlatformAdmin");
@@ -199,6 +200,14 @@ public static class AdvertisingEndpoints
     {
         if(!await Owner(access,user,tenant,ct))return Results.NotFound();
         var query=db.AdCampaignRows.Where(x=>x.Id==campaign&&x.OwnerTenantId==tenant);
+        if(!await query.AnyAsync(ct))return Results.NotFound();
+        await query.Where(x=>x.Active).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Active,false),ct);
+        return Results.NoContent();
+    }
+    private static async Task<IResult> DeactivateCreative(Guid tenant,Guid creative,AdvertisingDbContext db,TenantAccess access,ClaimsPrincipal user,CancellationToken ct)
+    {
+        if(!await Owner(access,user,tenant,ct))return Results.NotFound();
+        var query=db.AdCreativeRows.Where(x=>x.Id==creative&&db.AdCampaignRows.Any(c=>c.Id==x.CampaignId&&c.OwnerTenantId==tenant));
         if(!await query.AnyAsync(ct))return Results.NotFound();
         await query.Where(x=>x.Active).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Active,false),ct);
         return Results.NoContent();

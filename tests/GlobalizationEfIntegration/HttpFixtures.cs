@@ -770,6 +770,26 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 using var json=JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
                 liveChannelId=json.RootElement.GetProperty("id").GetGuid();channelVersion=json.RootElement.GetProperty("rowVersion").GetString()!;
             }
+            var broadcast=$"/api/v1/tenants/{tenant:D}/broadcast";
+            var plans=broadcast+$"/channels/{liveChannelId:D}/plans";
+            var broadcastDate=DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1));
+            Guid draftPlan;
+            using(var response=await Send(HttpMethod.Post,plans,3,new{broadcastDate}))
+                Check(response.StatusCode==HttpStatusCode.NotFound,"foreign broadcast creation denied");
+            using(var response=await Send(HttpMethod.Post,plans,1,new{broadcastDate}))
+            {
+                Check(response.StatusCode==HttpStatusCode.OK,"broadcast draft created");
+                using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));draftPlan=json.RootElement.GetProperty("id").GetGuid();
+            }
+            var validatePlan=broadcast+$"/plans/{draftPlan:D}/validate";
+            using(var response=await Send(HttpMethod.Post,validatePlan,3))
+                Check(response.StatusCode==HttpStatusCode.NotFound,"foreign broadcast validation denied");
+            using(var response=await Send(HttpMethod.Post,validatePlan,1))
+            {
+                Check(response.StatusCode==HttpStatusCode.OK,"draft validation report");
+                using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                Check(!json.RootElement.GetProperty("valid").GetBoolean()&&!json.RootElement.GetProperty("runtimeVerified").GetBoolean(),"empty plan invalid and runtime unverified");
+            }
             var manageChannel=streaming+$"/channels/{liveChannelId:D}/manage";
             using(var r=await Send(HttpMethod.Get,manageChannel,3))
                 Check(r.StatusCode==HttpStatusCode.NotFound,"foreign channel management denied");
@@ -1590,6 +1610,11 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     Check(replay?.DeliveryId==choice!.DeliveryId,"live decision idempotent");
                     Check(await decisions.SelectAsync(tenant,center,2,adRequest with{SessionId=Guid.NewGuid()},ct) is null,"cross-session live cooldown");
                     Check(await decisions.SelectAsync(other,center,2,adRequest,ct) is null,"foreign advertising decision denied");
+                    using(var response=await Send(HttpMethod.Post,adRoot+$"/creatives/{creative.Id:D}/deactivate",3))
+                        Check(response.StatusCode==HttpStatusCode.NotFound,"foreign creative deactivation denied");
+                    using(var response=await Send(HttpMethod.Post,adRoot+$"/creatives/{creative.Id:D}/deactivate",1))
+                        Check(response.StatusCode==HttpStatusCode.NoContent,"owner deactivates creative");
+                    Check(await decisions.SelectAsync(tenant,center,2,adRequest,ct) is null,"deactivated creative replay denied");
                 }
                 using(var adResponse=await Send(HttpMethod.Get,streaming+$"/centers/{center:D}/advertising/live-report",1))
                 {
