@@ -186,9 +186,23 @@ jobs:
           bash -n tests/MediaIntegration/classroom-runtime.sh
           bash -n tests/MediaIntegration/classroom-s3-smoke.sh
           bash tests/MediaIntegration/classroom-config.sh
+  identity-gateway:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - name: Build central services
+        run: dotnet build KianAPI.sln -c Release -p:TreatWarningsAsErrors=false -p:CodeAnalysisTreatWarningsAsErrors=false
+      - name: Run real identity and gateway smoke
+        run: bash tests/ReleaseIntegration/identity-gateway.sh
   validation:
     if: always()
-    needs: [build, changes, drm-fixtures, drm-sql, media-fixtures, classroom-config]
+    needs: [build, changes, drm-fixtures, drm-sql, media-fixtures, classroom-config, identity-gateway]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     env:
@@ -198,12 +212,13 @@ jobs:
       SQL: ${{ needs.drm-sql.result }}
       MEDIA: ${{ needs.media-fixtures.result }}
       CLASSROOM: ${{ needs.classroom-config.result }}
+      IDENTITY: ${{ needs.identity-gateway.result }}
       SQL_REQUIRED: ${{ needs.changes.outputs.sql }}
     steps:
       - name: Enforce validation result
         run: |
           set -euo pipefail
-          [[ "$BUILD" == success && "$CHANGES" == success && "$FIXTURES" == success && "$MEDIA" == success && "$CLASSROOM" == success ]]
+          [[ "$BUILD" == success && "$CHANGES" == success && "$FIXTURES" == success && "$MEDIA" == success && "$CLASSROOM" == success && "$IDENTITY" == success ]]
           if [[ "$SQL_REQUIRED" == true ]]; then
             [[ "$SQL" == success ]]
           else

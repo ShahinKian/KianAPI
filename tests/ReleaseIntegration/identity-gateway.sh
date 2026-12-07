@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+name="kian-identity-smoke-$RANDOM-$$"
+work="$(mktemp -d)"
+chmod 700 "$work"
+pids=()
+cleanup(){ for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done; docker rm -f "$name" >/dev/null 2>&1 || true; rm -rf "$work"; }
+trap cleanup EXIT
+password="Aa1!$(openssl rand -hex 24)"
+admin="Aa1!$(openssl rand -hex 24)"
+jwt="$(openssl rand -hex 48)"
+echo "::add-mask::$password"; echo "::add-mask::$admin"; echo "::add-mask::$jwt"
+export MSSQL_SA_PASSWORD="$password"
+docker run -d --name "$name" -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD -e MSSQL_PID=Developer -p 127.0.0.1::1433 mcr.microsoft.com/mssql/server:2022-latest >/dev/null
+ready=0
+for i in $(seq 1 90); do
+  if docker exec -e SQLCMDPASSWORD="$password" "$name" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -Q 'SELECT 1' >/dev/null 2>&1; then ready=1; break; fi
+  sleep 2
+done
+[[ "$ready" == 1 ]]
+sqlport="$(docker port "$name" 1433/tcp | sed -n 's/^127\.0\.0\.1://p')"
+[[ "$sqlport" =~ ^[0-9]+$ ]]
+read -r authport radioport gatewayport < <(python3 -c 'import socket; s=[socket.socket() for _ in range(3)]; [x.bind(("127.0.0.1",0)) for x in s]; print(*(x.getsockname()[1] for x in s))')
+export ASPNETCORE_ENVIRONMENT=Production DOTNET_ENVIRONMENT=Production
+export BearerTokens__Key="$jwt" BearerTokens__Issuer=kian-smoke BearerTokens__Audience=kian-smoke
+export BearerTokens__AccessTokenExpirationMinutes=15 BearerTokens__RefreshTokenExpirationMinutes=60
+export BearerTokens__AllowMultipleLoginsFromTheSameUser=false BearerTokens__AllowSignoutAllUserActiveClients=false
+export BootstrapAdmin__Password="$admin" BootstrapAdmin__PhoneNumber=09120000000
+connection="Server=127.0.0.1,$sqlport;User ID=sa;Password=$password;Encrypt=True;TrustServerCertificate=True;Connect Timeout=10"
+authdir="Kian.Microservices/Kian.Authorization/src/Kian.Authorization.Api"
+radiodir="Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api"
+start(){ local dir="$1" dll="$2" port="$3" db="$4"; (cd "$dir"; export ASPNETCORE_URLS="http://127.0.0.1:$port" ConnectionStrings__DefaultConnection="$connection;Database=$db"; exec dotnet "bin/Release/net10.0/$dll.dll") >"$work/$dll.log" 2>&1 & pids+=("$!"); }
+wait_http(){ local url="$1"; for i in $(seq 1 90); do if curl -sS --max-time 2 -o /dev/null "$url" 2>/dev/null; then return; fi; sleep 2; done; echo "Service did not start: $url"; exit 1; }
+start "$authdir" Kian.Authorization.Api "$authport" KianSmokeAuth
+wait_http "http://127.0.0.1:$authport/internal/session/validate"
+unset BootstrapAdmin__Password BootstrapAdmin__PhoneNumber
+export Authorization__InternalBaseUrl="http://127.0.0.1:$authport/"
+start "$radiodir" Kian.InternetRadio.Api "$radioport" KianSmokeRadio
+wait_http "http://127.0.0.1:$radioport/health/live"
+export Downstream__AuthorizationHost=127.0.0.1 Downstream__AuthorizationPort="$authport" Downstream__RadioHost=127.0.0.1 Downstream__RadioPort="$radioport"
+start Kian.ApiGateway Kian.ApiGateway "$gatewayport" KianSmokeUnused
+wait_http "http://127.0.0.1:$gatewayport/gateway/tenants/"
+# Keep secrets out of command arguments and logs; same client UA for all calls.
+export SMOKE_GATEWAY="http://127.0.0.1:$gatewayport" SMOKE_ADMIN_PASSWORD="$admin"
+python3 - <<'PY'
+import os,json,urllib.request,urllib.error,base64
+base=os.environ["SMOKE_GATEWAY"]
+def call(path,method="GET",body=None,token=None):
+    headers={"User-Agent":"KianSmoke/1.0","Accept":"application/json"}
+    if token: headers["Authorization"]="Bearer "+token
+    if body is not None: headers["Content-Type"]="application/json"
+    req=urllib.request.Request(base+path,data=None if body is None else json.dumps(body).encode(),headers=headers,method=method)
+    try:
+        with urllib.request.urlopen(req,timeout=20) as r:
+            raw=r.read()
+            return r.status,json.loads(raw) if raw else None
+    except urllib.error.HTTPError as e:
+        return e.code,None
+def expect(actual,wanted,label):
+    if actual!=wanted: raise SystemExit(f"{label}: expected {wanted}, got {actual}")
+expect(call("/gateway/tenants/")[0],401,"anonymous tenant access")
+status,login=call("/gateway/Auth/login","POST",{"username":"admin","password":os.environ["SMOKE_ADMIN_PASSWORD"]})
+expect(status,200,"real login")
+access=login["accessToken"]; refresh=login["refreshToken"]
+expect(call("/gateway/tenants/",token=access)[0],200,"central token validation")
+claims=json.loads(base64.urlsafe_b64decode(access.split(".")[1]+"==="))
+actor=int(claims.get("http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier") or claims.get("nameid") or claims.get("sub"))
+status,tenant=call("/gateway/tenants/","POST",{"name":"Synthetic tenant","description":"Development smoke","ownerUserId":actor},access)
+expect(status,201,"tenant provisioning")
+tid=tenant["publicId"]
+expect(call("/gateway/tenants/"+tid+"/bootstrap",token=access)[0],200,"bootstrap")
+status,rotated=call("/gateway/Auth/refreshToken","POST",{"refreshToken":refresh})
+expect(status,200,"refresh")
+expect(call("/gateway/tenants/",token=access)[0],401,"old access revoked")
+access=rotated["accessToken"]; refresh=rotated["refreshToken"]
+expect(call("/gateway/tenants/",token=access)[0],200,"rotated access")
+expect(call("/gateway/Auth/logout","POST",{"refreshToken":refresh},access)[0],200,"logout")
+expect(call("/gateway/tenants/",token=access)[0],401,"logout revoked access")
+print("Identity/gateway smoke passed")
+PY
