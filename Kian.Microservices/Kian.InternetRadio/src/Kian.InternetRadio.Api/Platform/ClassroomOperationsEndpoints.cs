@@ -27,7 +27,7 @@ internal static class ClassroomOperationsEndpoints
         HttpContext http,IConfiguration config,CancellationToken ct)
     {
         http.Response.Headers.CacheControl="private, no-store";
-        if(!await access.Companies(user).AnyAsync(x=>x.PublicId==tenant,ct))return Results.NotFound();
+        if(!await access.MemberCompanies(user).AnyAsync(x=>x.PublicId==tenant,ct))return Results.NotFound();
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
         var token=timeout.Token;

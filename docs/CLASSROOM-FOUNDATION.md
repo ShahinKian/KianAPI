@@ -75,3 +75,5 @@ PlatformAdmin-only GET /api/v1/tenants/{tenant}/learning/operations/classroom re
 
 ## 10-B4d operational alert classification and authorization fixtures
 Operations report includes deterministic alert codes for nonzero unresolved backlogs and unavailable Media module. Codes are current observations, not notifications or incident state. HTTP fixtures cover anonymous, nonadmin, foreign admin and authorized tenant admin; pure alert classification tested. Meter includes operation unit and description. No OTLP exporter dependency or external delivery configured. No migration. CI pending.
+
+10-B4d authorization correction: TenantAccess.Companies intentionally grants global Admin access. Classroom operations explicitly requires membership even for Admin, using MemberCompanies without altering the established global administrator behavior elsewhere. Existing foreign-admin denial fixture remains unchanged. CI pending.
