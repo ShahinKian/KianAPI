@@ -1103,6 +1103,49 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
                     Check(json.RootElement.GetProperty("items").GetArrayLength()==1,"assessment results scoped");
                 }
+                Guid timedId;byte[] timedVersion;
+                using(var response=await Send(HttpMethod.Post,exams,1,new{title="Timed assessment",passPercent=50,durationMinutes=5}))
+                {
+                    Check(response.StatusCode==HttpStatusCode.OK,"timed assessment create");
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                    timedId=json.RootElement.GetProperty("id").GetGuid();timedVersion=json.RootElement.GetProperty("rowVersion").GetBytesFromBase64();
+                }
+                var timed=exams+$"/{timedId:D}";
+                Guid timedQuestion;
+                using(var response=await Send(HttpMethod.Post,timed+"/questions/copy",1,new{sourceAssessmentId=examId,sourceQuestionId=questionId}))
+                {
+                    Check(response.StatusCode==HttpStatusCode.OK,"question snapshot copy");
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));timedQuestion=json.RootElement.GetProperty("id").GetGuid();
+                }
+                using(var response=await Send(HttpMethod.Put,timed+"/publish",1,new{rowVersion=timedVersion}))
+                    Check(response.StatusCode==HttpStatusCode.OK,"timed publish");
+                using(var response=await Send(HttpMethod.Get,timed,2))
+                {
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                    Check(response.StatusCode==HttpStatusCode.OK&&json.RootElement.GetProperty("questions").GetArrayLength()==0,"timed questions hidden before start");
+                }
+                using(var response=await Send(HttpMethod.Post,timed+"/submit",2,new{answers=new[]{new{questionId=timedQuestion,optionIndex=1}}}))
+                    Check(response.StatusCode==HttpStatusCode.Conflict,"timed submit before start denied");
+                DateTimeOffset timedDeadline;
+                using(var response=await Send(HttpMethod.Post,timed+"/start",2))
+                {
+                    Check(response.StatusCode==HttpStatusCode.OK,"timed start");
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));timedDeadline=json.RootElement.GetProperty("deadlineUtc").GetDateTimeOffset();
+                }
+                using(var response=await Send(HttpMethod.Post,timed+"/start",2))
+                {
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                    Check(response.StatusCode==HttpStatusCode.OK&&json.RootElement.GetProperty("deadlineUtc").GetDateTimeOffset()==timedDeadline,"timed retry cannot extend deadline");
+                }
+                await using(var timingScope=app.Services.CreateAsyncScope())
+                {
+                    var timingDb=timingScope.ServiceProvider.GetRequiredService<LearningDbContext>();
+                    var past=DateTimeOffset.UtcNow.AddMinutes(-10);
+                    await timingDb.AssessmentStarts.Where(x=>x.TenantId==tenant&&x.CourseId==courseId&&x.AssessmentId==timedId&&x.UserId==2)
+                        .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.StartedUtc,past).SetProperty(x=>x.DeadlineUtc,past.AddMinutes(5)),ct);
+                }
+                using(var response=await Send(HttpMethod.Post,timed+"/submit",2,new{answers=new[]{new{questionId=timedQuestion,optionIndex=1}}}))
+                    Check(response.StatusCode==HttpStatusCode.Gone,"expired timed attempt denied");
                 var sessionsPath=coursePath+"/sessions";
                 var sessionInput=new{title="Classroom",culture="en",mode="Hybrid",venue="Room 1",startsUtc=DateTimeOffset.UtcNow.AddHours(1),endsUtc=DateTimeOffset.UtcNow.AddHours(2),capacity=1};
                 using(var response=await Send(HttpMethod.Post,sessionsPath,2,sessionInput))Check(response.StatusCode==HttpStatusCode.NotFound,"student cannot schedule classroom");

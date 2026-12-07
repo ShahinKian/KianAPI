@@ -8,6 +8,7 @@ public sealed class LearningAssessment
     public string Title {get;set;}="";
     public string Status {get;set;}="Draft";
     public int PassPercent {get;set;}
+    public int DurationMinutes {get;set;}
     public byte[] RowVersion {get;set;}=Array.Empty<byte>();
 }
 public sealed class LearningQuestion
@@ -29,4 +30,13 @@ public sealed class LearningAssessmentAttempt
     public string AnswersJson {get;set;}="";
     public int ScorePercent {get;set;}
     public DateTimeOffset SubmittedUtc {get;set;}
+}
+public sealed class LearningAssessmentStart
+{
+    public Guid TenantId {get;set;}
+    public Guid CourseId {get;set;}
+    public Guid AssessmentId {get;set;}
+    public long UserId {get;set;}
+    public DateTimeOffset StartedUtc {get;set;}
+    public DateTimeOffset DeadlineUtc {get;set;}
 }
