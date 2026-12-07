@@ -1056,6 +1056,53 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 var enrollment=new{startsUtc=DateTimeOffset.UtcNow.AddMinutes(-1),endsUtc=DateTimeOffset.UtcNow.AddDays(1),rowVersion=(byte[]?)null};
                 using(var response=await Send(HttpMethod.Put,coursePath+"/enrollments/3",1,enrollment))Check(response.StatusCode==HttpStatusCode.NotFound,"foreign enrollment denied");
                 using(var response=await Send(HttpMethod.Put,coursePath+"/enrollments/2",1,enrollment))Check(response.StatusCode==HttpStatusCode.OK,"owner enrolls member");
+                var exams=coursePath+"/assessments";
+                Guid examId,questionId;byte[] examVersion;
+                using(var response=await Send(HttpMethod.Post,exams,2,new{title="Forbidden",passPercent=50}))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"assessment learner cannot author");
+                using(var response=await Send(HttpMethod.Post,exams,1,new{title="Fixture assessment",passPercent=75}))
+                {
+                    Check(response.StatusCode==HttpStatusCode.OK,"assessment create");
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                    examId=json.RootElement.GetProperty("id").GetGuid();examVersion=json.RootElement.GetProperty("rowVersion").GetBytesFromBase64();
+                }
+                var exam=exams+$"/{examId:D}";
+                using(var response=await Send(HttpMethod.Get,exam,2))Check(response.StatusCode==HttpStatusCode.NotFound,"draft assessment hidden");
+                using(var response=await Send(HttpMethod.Post,exam+"/questions",1,new{prompt="Choose",options=new[]{"A","B"},correctIndex=2}))
+                    Check(response.StatusCode==HttpStatusCode.BadRequest,"invalid answer key denied");
+                using(var response=await Send(HttpMethod.Post,exam+"/questions",1,new{prompt="Choose",options=new[]{"A","B"},correctIndex=1}))
+                {
+                    Check(response.StatusCode==HttpStatusCode.OK,"assessment question");
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));questionId=json.RootElement.GetProperty("id").GetGuid();
+                }
+                using(var response=await Send(HttpMethod.Put,exam+"/publish",1,new{rowVersion=examVersion}))
+                    Check(response.StatusCode==HttpStatusCode.OK,"assessment publish");
+                using(var response=await Send(HttpMethod.Post,exam+"/questions",1,new{prompt="Late",options=new[]{"A","B"},correctIndex=0}))
+                    Check(response.StatusCode==HttpStatusCode.Conflict,"published assessment immutable");
+                using(var response=await Send(HttpMethod.Get,exam,3))Check(response.StatusCode==HttpStatusCode.NotFound,"foreign assessment denied");
+                using(var response=await Send(HttpMethod.Get,exam,2))
+                {
+                    Check(response.StatusCode==HttpStatusCode.OK,"enrolled learner assessment");
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                    Check(json.RootElement.GetProperty("questions")[0].GetProperty("correctIndex").ValueKind==JsonValueKind.Null,"answer key redacted");
+                }
+                using(var response=await Send(HttpMethod.Post,exam+"/submit",2,new{answers=new[]{new{questionId=Guid.NewGuid(),optionIndex=1}}}))
+                    Check(response.StatusCode==HttpStatusCode.BadRequest,"foreign question rejected");
+                using(var response=await Send(HttpMethod.Post,exam+"/submit",2,new{answers=new[]{new{questionId,optionIndex=1}}}))
+                {
+                    Check(response.StatusCode==HttpStatusCode.OK,"assessment submit");
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                    Check(json.RootElement.GetProperty("scorePercent").GetInt32()==100&&json.RootElement.GetProperty("passed").GetBoolean(),"server scoring");
+                }
+                using(var response=await Send(HttpMethod.Post,exam+"/submit",2,new{answers=new[]{new{questionId,optionIndex=0}}}))
+                    Check(response.StatusCode==HttpStatusCode.Conflict,"assessment replay denied");
+                using(var response=await Send(HttpMethod.Get,exam+"/results",2))Check(response.StatusCode==HttpStatusCode.NotFound,"learner roster denied");
+                using(var response=await Send(HttpMethod.Get,exam+"/results",1))
+                {
+                    Check(response.StatusCode==HttpStatusCode.OK,"owner assessment results");
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                    Check(json.RootElement.GetProperty("items").GetArrayLength()==1,"assessment results scoped");
+                }
                 var sessionsPath=coursePath+"/sessions";
                 var sessionInput=new{title="Classroom",culture="en",mode="Hybrid",venue="Room 1",startsUtc=DateTimeOffset.UtcNow.AddHours(1),endsUtc=DateTimeOffset.UtcNow.AddHours(2),capacity=1};
                 using(var response=await Send(HttpMethod.Post,sessionsPath,2,sessionInput))Check(response.StatusCode==HttpStatusCode.NotFound,"student cannot schedule classroom");

@@ -16,10 +16,13 @@ internal static class LearningAssessmentEndpoints
         a.MapPut("/{assessment:guid}/publish",Publish);
         a.MapGet("/{assessment:guid}",Read);
         a.MapPost("/{assessment:guid}/submit",Submit);
+        a.MapGet("/{assessment:guid}/results",ResultsForOwner);
+        a.MapPost("/{assessment:guid}/questions/copy",CopyQuestion);
     }
     public sealed record CreateInput(string Title,int PassPercent);
     public sealed record QuestionInput(string Prompt,string[] Options,int CorrectIndex);
     public sealed record PublishInput(byte[]? RowVersion);
+    public sealed record CopyInput(Guid SourceAssessmentId,Guid SourceQuestionId);
     public sealed record Answer(Guid QuestionId,int OptionIndex);
     public sealed record SubmitInput(Answer[] Answers);
     private static IQueryable<LearningAssessment> Rows(LearningDbContext db,Guid tenant,Guid course)=>db.Assessments.Where(x=>x.TenantId==tenant && x.CourseId==course);
@@ -44,10 +47,35 @@ internal static class LearningAssessmentEndpoints
             input.CorrectIndex<0||input.CorrectIndex>=input.Options.Length)return Results.BadRequest();
         var options=JsonSerializer.Serialize(input.Options.Select(x=>x.Trim()));if(options.Length>4000)return Results.BadRequest();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
-        if(!await Rows(db,tenant,course).AnyAsync(x=>x.Id==assessment && x.Status=="Draft",ct)||await Questions(db,tenant,course,assessment).CountAsync(ct)>=50)return Results.Conflict();
+        if(!await db.Courses.AnyAsync(x=>x.TenantId==tenant&&x.Id==course&&x.Status!="Archived",ct)||!await Rows(db,tenant,course).AnyAsync(x=>x.Id==assessment && x.Status=="Draft",ct)||await Questions(db,tenant,course,assessment).CountAsync(ct)>=50)return Results.Conflict();
         var row=new LearningQuestion{TenantId=tenant,CourseId=course,AssessmentId=assessment,Prompt=input.Prompt.Trim(),OptionsJson=options,CorrectIndex=input.CorrectIndex};
         db.Questions.Add(row);try{await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);}catch(DbUpdateException){return Results.Conflict();}
         return Results.Ok(new{row.Id});
+    }
+    // Course-local reuse snapshots the question; never links mutable or foreign answer keys.
+    private static async Task<IResult> CopyQuestion(Guid tenant,Guid course,Guid assessment,CopyInput input,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,CancellationToken ct)
+    {
+        if(await LearningEndpoints.Allowed(db,access,user,tenant,course,true,ct) is not {Status:"Draft" or "Published"})return Results.NotFound();
+        if(input.SourceAssessmentId==assessment)return Results.BadRequest();
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+        if(!await db.Courses.AnyAsync(x=>x.TenantId==tenant&&x.Id==course&&x.Status!="Archived",ct))return Results.Conflict();
+        if(!await Rows(db,tenant,course).AnyAsync(x=>x.Id==assessment&&x.Status=="Draft",ct)||await Questions(db,tenant,course,assessment).CountAsync(ct)>=50)return Results.Conflict();
+        var source=await Questions(db,tenant,course,input.SourceAssessmentId).AsNoTracking().SingleOrDefaultAsync(x=>x.Id==input.SourceQuestionId,ct);
+        if(source is null)return Results.NotFound();
+        var row=new LearningQuestion{TenantId=tenant,CourseId=course,AssessmentId=assessment,Prompt=source.Prompt,OptionsJson=source.OptionsJson,CorrectIndex=source.CorrectIndex};
+        db.Questions.Add(row);try{await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);}catch(DbUpdateException){return Results.Conflict();}
+        return Results.Ok(new{row.Id});
+    }
+    private static async Task<IResult> ResultsForOwner(Guid tenant,Guid course,Guid assessment,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct,int page=1,int size=25)
+    {
+        http.Response.Headers.CacheControl="private, no-store";
+        if(await LearningEndpoints.Allowed(db,access,user,tenant,course,true,ct) is null)return Results.NotFound();
+        if(page is <1 or >1000||size is <1 or >100)return Results.BadRequest();
+        var row=await Rows(db,tenant,course).AsNoTracking().SingleOrDefaultAsync(x=>x.Id==assessment,ct);
+        if(row is null)return Results.NotFound();
+        var attempts=await db.AssessmentAttempts.AsNoTracking().Where(x=>x.TenantId==tenant&&x.CourseId==course&&x.AssessmentId==assessment)
+            .OrderBy(x=>x.UserId).Skip((page-1)*size).Take(size).Select(x=>new{x.UserId,x.ScorePercent,x.SubmittedUtc,passed=x.ScorePercent>=row.PassPercent}).ToListAsync(ct);
+        return Results.Ok(new{items=attempts,page,size});
     }
     private static async Task<IResult> Publish(Guid tenant,Guid course,Guid assessment,PublishInput input,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,CancellationToken ct)
     {
@@ -55,7 +83,7 @@ internal static class LearningAssessmentEndpoints
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await Rows(db,tenant,course).SingleOrDefaultAsync(x=>x.Id==assessment,ct);
         if(row is null)return Results.NotFound();
-        if(row.Status!="Draft"||!LearningEndpoints.Version(row.RowVersion,input.RowVersion)||!await Questions(db,tenant,course,assessment).AnyAsync(ct))return Results.Conflict();
+        if(!await db.Courses.AnyAsync(x=>x.TenantId==tenant&&x.Id==course&&x.Status=="Published",ct)||row.Status!="Draft"||!LearningEndpoints.Version(row.RowVersion,input.RowVersion)||!await Questions(db,tenant,course,assessment).AnyAsync(ct))return Results.Conflict();
         row.Status="Published";try{await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);}catch(DbUpdateException){return Results.Conflict();}
         return Results.Ok(new{row.Id,row.Status,row.RowVersion});
     }
@@ -84,7 +112,8 @@ internal static class LearningAssessmentEndpoints
     {
         http.Response.Headers.CacheControl="private, no-store";
         var actor=AudienceEntitlement.Actor(user);
-        if(actor<=0||await LearningEndpoints.Allowed(db,access,user,tenant,course,false,ct) is not {Status:"Published"})return Results.NotFound();
+        if(actor<=0||await LearningEndpoints.Allowed(db,access,user,tenant,course,false,ct) is not {Status:"Published"} parent)return Results.NotFound();
+        if(await access.Centers(user,tenant,true).AnyAsync(x=>x.PublicId==parent.CenterId,ct))return Results.NotFound();
         if(input.Answers is not {Length:>=1 and <=50}||input.Answers.Any(x=>x is null)||input.Answers.Select(x=>x.QuestionId).Distinct().Count()!=input.Answers.Length)return Results.BadRequest();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var now=DateTimeOffset.UtcNow;
