@@ -27,13 +27,15 @@ public static class PlaybackEndpoints
         PlaybackAccess.IsPublishedAsync(db,tenant,center,content,now,ct);
 
     private static async Task<IResult> Start(Guid tenant, Guid center, Guid content, LibraryDbContext db,
-        TenantAccess access, ClaimsPrincipal user, HttpContext http, CancellationToken ct, Guid? assetId = null)
+        TenantAccess access, ClaimsPrincipal user, HttpContext http, CancellationToken ct, Guid? assetId = null, Guid? learningCourseId = null, Guid? learningLessonId = null)
     {
         var uid = Uid(user);
         if (uid <= 0 || !await access.Centers(user, tenant).AnyAsync(x => x.PublicId == center, ct)) return Results.NotFound();
         var now = DateTimeOffset.UtcNow;
         var configuration=http.RequestServices.GetRequiredService<IConfiguration>();
         var country=PlaybackAccess.Region(http,configuration);
+        if((learningCourseId is not null || learningLessonId is not null) && !configuration.GetValue<bool>("Storage:HlsSegmentProxyEnabled"))return Results.StatusCode(503);
+        if(!await LearningPlaybackAccess.AllowedAsync(http,tenant,center,content,uid,learningCourseId,learningLessonId,now,ct))return Results.NotFound();
         var item = await db.Contents.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant &&
             x.Id == content && x.Status == "Published", ct);
         if (item is null ||
@@ -64,14 +66,14 @@ public static class PlaybackEndpoints
             now=DateTimeOffset.UtcNow;
             var tenantGuard=await PlaybackAdmission.CheckTenantAsync(db,http,configuration,tenant,now,ct);
             if(tenantGuard is not null)return tenantGuard;
-            if(!await PlaybackAccess.EntitledAsync(db,tenant,content,uid,now,ct))return Results.NotFound();
+            if(!await LearningPlaybackAccess.AllowedAsync(http,tenant,center,content,uid,learningCourseId,learningLessonId,now,ct) || !await PlaybackAccess.EntitledAsync(db,tenant,content,uid,now,ct))return Results.NotFound();
             var restricted=await db.RegionalRights.AnyAsync(x=>x.TenantId==tenant && x.ContentId==content,ct);
             if(!await PlaybackAccess.IsPublishedAsync(db,tenant,center,content,DateTimeOffset.UtcNow,ct,country))return Results.NotFound();
             if(await DrmProtection.IsRequiredAsync(db,tenant,ct)) return Results.Conflict("DRM delivery is not available yet.");
             if (await PlaybackAdmission.CountAsync(db,tenant,uid,now,ct) >= PlaybackAdmission.UserLimit)
                 return Results.Conflict("Concurrent session limit reached.");
             var row = new PlaybackSession { TenantId = tenant, CenterId = center, ContentId = content, UserId = uid,
-                AssetId = selected.Id, MediaKind = item.MediaKind, DurationSeconds = (int)Math.Ceiling(selected.DurationMilliseconds!.Value / 1000d),
+                LearningCourseId=learningCourseId, LearningLessonId=learningLessonId, AssetId = selected.Id, MediaKind = item.MediaKind, DurationSeconds = (int)Math.Ceiling(selected.DurationMilliseconds!.Value / 1000d),
                 StartedUtc = now, LastSeenUtc = now, ExpiresUtc = now.AddMinutes(2) };
             var policy=await db.PlaybackWatermarkPolicies.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant,ct);
             PlaybackWatermark.Assign(row,policy);

@@ -34,6 +34,7 @@ public static class PlaybackAccess
         IConfiguration config,DateTimeOffset now,CancellationToken ct)
     {
         if(session.DrmPackageId is not null)return false;
+        if((session.LearningCourseId is not null || session.LearningLessonId is not null) && (!config.GetValue<bool>("Storage:HlsSegmentProxyEnabled") || !await LearningPlaybackAccess.AllowedAsync(http,session.TenantId,session.CenterId,session.ContentId,session.UserId,session.LearningCourseId,session.LearningLessonId,now,ct)))return false;
         var country=Region(http,config);
         if(session.RegionalCountry is not null && !string.Equals(session.RegionalCountry,country,StringComparison.Ordinal))return false;
         return await IsPublishedAsync(db,session.TenantId,session.CenterId,session.ContentId,now,ct,session.RegionalCountry) &&

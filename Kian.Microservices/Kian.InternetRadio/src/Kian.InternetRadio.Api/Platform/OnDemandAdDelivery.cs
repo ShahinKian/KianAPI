@@ -31,7 +31,7 @@ internal static class OnDemandAdDelivery
     {
         var now=DateTimeOffset.UtcNow;var actor=AudienceEntitlement.Actor(user);
         if(actor<=0)return null;
-        var parent=await db.PlaybackSessions.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==session && x.UserId==actor && x.EndedUtc==null && x.ExpiresUtc>now && x.DrmPackageId==null && x.RegionalCountry==null,ct);
+        var parent=await db.PlaybackSessions.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==session && x.UserId==actor && x.EndedUtc==null && x.ExpiresUtc>now && x.DrmPackageId==null && x.LearningCourseId==null && x.RegionalCountry==null,ct);
         if(parent is null || !await access.Centers(user,tenant).AnyAsync(x=>x.PublicId==parent.CenterId,ct))return null;
         var config=http.RequestServices.GetRequiredService<IConfiguration>();
         if(!await PlaybackAccess.HlsAuthorizedAsync(db,parent,http,config,now,ct) || !await PlaybackAdmission.DeliveryAllowedAsync(db,http,config,tenant,now,ct) ||
