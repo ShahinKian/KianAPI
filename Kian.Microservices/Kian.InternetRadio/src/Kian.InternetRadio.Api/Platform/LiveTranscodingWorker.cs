@@ -79,7 +79,7 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
     // Run only under an existing short-lived distributed reservation, and stop on loss of readiness.
     // Probe output is discarded; a future publisher must implement destination fencing separately.
     internal async Task RunReservedProbeAsync(LiveTranscodingAdmission admission,Guid tenant,Guid channel,Guid publisher,
-        Guid lease,Guid worker,Guid source,LiveTranscodingProfiles.Profile profile,string directory,CancellationToken ct,string? relaySecret=null,bool outputProbe=false,bool rollingProbe=false,string? snapshotRoot=null,bool videoProbe=false)
+        Guid lease,Guid worker,Guid source,LiveTranscodingProfiles.Profile profile,string directory,CancellationToken ct,string? relaySecret=null,bool outputProbe=false,bool rollingProbe=false,string? snapshotRoot=null,bool videoProbe=false,bool capture=false)
     {
         var reason="Failed";
         var elapsed=Stopwatch.StartNew();
@@ -90,13 +90,13 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
         using var watchdog=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         try
         {
-            var deadline=await admission.RenewAsync(tenant,channel,publisher,lease,worker,source,stop.Token,rollingProbe||videoProbe?25:10);
+            var deadline=await admission.RenewAsync(tenant,channel,publisher,lease,worker,source,stop.Token,rollingProbe||videoProbe||capture?25:10);
             if(deadline is null){reason="LeaseLost";return;}
             var initialRemaining=deadline.Value-DateTimeOffset.UtcNow;
             if(initialRemaining<=TimeSpan.FromSeconds(1)){reason="LeaseLost";return;}
             watchdog.CancelAfter(initialRemaining<TimeSpan.FromSeconds(6)?initialRemaining-TimeSpan.FromMilliseconds(500):TimeSpan.FromSeconds(6));
             task=outputProbe
-                ? OutputProbeAsync(tenant,channel,source,lease,worker,relaySecret!,watchdog.Token,rollingProbe,snapshotRoot,publisher,videoProbe)
+                ? OutputProbeAsync(tenant,channel,source,lease,worker,relaySecret!,watchdog.Token,rollingProbe,snapshotRoot,publisher,videoProbe,capture)
                 : ProbeAsync(tenant,channel,source,profile,directory,watchdog.Token,relaySecret,lease,worker);
             var timer=Stopwatch.StartNew();
             while(!task.IsCompleted)
@@ -136,16 +136,16 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
         }
     }
 
-    private async Task<bool> OutputProbeAsync(Guid tenant,Guid channel,Guid source,Guid lease,Guid worker,string secret,CancellationToken ct,bool rolling,string? snapshotRoot,Guid publisher,bool video)
+    private async Task<bool> OutputProbeAsync(Guid tenant,Guid channel,Guid source,Guid lease,Guid worker,string secret,CancellationToken ct,bool rolling,string? snapshotRoot,Guid publisher,bool video,bool capture)
     {
         using var reservation=TryReserve(tenant,video?LiveVideoProbe.MaximumUnits:2);
         if(reservation is null)return false;
         var profiles=video?await LiveVideoProbe.InspectAsync(tenant,channel,source,lease,worker,secret,ct):null;
         if(video && profiles?.Count!=2)return false;
-        var args=video?LiveVideoProbe.Arguments(tenant,channel,source,lease,worker,secret,profiles!):LiveRenditionOutput.Arguments(tenant,channel,source,lease,worker,secret,rolling);
+        var args=video?LiveVideoProbe.Arguments(tenant,channel,source,lease,worker,secret,profiles!,capture):LiveRenditionOutput.Arguments(tenant,channel,source,lease,worker,secret,rolling,capture);
         using var output=LiveRenditionOutput.Create(lease);
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var task=MediaProcessRunner.RunAsync("ffmpeg",args,output.DirectoryPath,TimeSpan.FromSeconds(rolling?18:15),stop.Token);
+        var task=MediaProcessRunner.RunAsync("ffmpeg",args,output.DirectoryPath,TimeSpan.FromSeconds(rolling||capture?18:15),stop.Token);
         try
         {
             while(!task.IsCompleted)

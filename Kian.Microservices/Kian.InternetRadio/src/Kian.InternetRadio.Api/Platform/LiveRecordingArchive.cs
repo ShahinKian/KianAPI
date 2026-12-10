@@ -24,13 +24,13 @@ internal static class LiveRecordingArchive
         var policy=await db.LiveChannelRows.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==channel && x.Enabled && x.RecordingEnabled,ct);
         var lease=await db.LiveTranscodingLeases.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==generation && x.TenantId==tenant &&
             x.ChannelId==channel && x.PublisherLeaseId==publisher && x.EndReason=="Completed" && x.EndedUtc!=null && x.EndedUtc>=now.AddSeconds(-20),ct);
-        if(policy is null || lease is null)return false;
+        if(policy is null || lease is null || lease.EndedUtc<=lease.StartedUtc)return false;
         if(await db.LiveRecordingRows.AnyAsync(x=>x.GenerationId==generation,ct))return false;
         var used=await db.LiveRecordingRows.Where(x=>x.TenantId==tenant && x.Status!="Deleted").SumAsync(x=>(long?)x.SizeBytes,ct)??0;
-        if(bytes>tenantLimit-used)return false;
+        if(used<0 || used>tenantLimit || bytes>tenantLimit-used)return false;
         // The archive stores the capture interval as observed by the worker, not a frame-accurate timestamp.
         var row=new LiveRecording{TenantId=tenant,ChannelId=channel,PublisherLeaseId=publisher,GenerationId=generation,
-            StartedUtc=lease.StartedUtc,EndedUtc=lease.EndedUtc,RetainUntilUtc=now.AddSeconds(Math.Clamp(policy.DvrSeconds,60,86400)),
+            StartedUtc=lease.StartedUtc,EndedUtc=lease.EndedUtc,RetainUntilUtc=lease.EndedUtc!.Value.AddSeconds(Math.Clamp(policy.DvrSeconds,60,86400)),
             SizeBytes=bytes,Status="Archived",StorageKey=generation.ToString("N")};
         db.LiveRecordingRows.Add(row);await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);return true;
     }

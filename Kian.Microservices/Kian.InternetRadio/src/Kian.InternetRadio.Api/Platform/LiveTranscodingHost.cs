@@ -21,6 +21,11 @@ internal static class LiveTranscodingHost
         if(config.GetValue<bool>("LiveStreaming:Transcoding:VideoProbeEnabled") &&
             (!config.GetValue<bool>("LiveStreaming:Transcoding:OutputProbeEnabled") || tenant<LiveVideoProbe.MaximumUnits))
             throw new InvalidOperationException("Video diagnostics require output mode and five tenant capacity units.");
+        if(config.GetValue<bool>("LiveStreaming:Recording:SequentialCaptureEnabled") &&
+            (!config.GetValue<bool>("LiveStreaming:Recording:Enabled") || !config.GetValue<bool>("LiveStreaming:Transcoding:OutputProbeEnabled") ||
+             !config.GetValue<bool>("LiveStreaming:Transcoding:SnapshotPublishingEnabled") || tenant<2 ||
+             string.IsNullOrWhiteSpace(config["LiveStreaming:Recording:Root"]) || string.IsNullOrWhiteSpace(config["LiveStreaming:Transcoding:SnapshotRoot"])))
+            throw new InvalidOperationException("Sequential capture requires private archive, snapshot and output mode.");
         builder.Services.AddDbContext<StreamingDbContext>(o=>o.UseSqlServer(connection));
         builder.Services.AddSingleton(new LiveTranscodingWorker(global,tenant));
         builder.Services.AddHostedService<LiveTranscodingScheduler>();

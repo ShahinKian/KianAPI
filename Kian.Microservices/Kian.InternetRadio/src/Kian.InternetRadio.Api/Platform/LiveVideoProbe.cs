@@ -64,7 +64,7 @@ internal static class LiveVideoProbe
     }
 
     internal static IReadOnlyList<string> Arguments(Guid tenant,Guid channel,Guid source,Guid lease,Guid worker,string secret,
-        IReadOnlyList<LiveTranscodingProfiles.Profile> profiles)
+        IReadOnlyList<LiveTranscodingProfiles.Profile> profiles,bool capture=false)
     {
         if(profiles.Count!=2 || LiveTranscodingWorker.Cost(profiles)>MaximumUnits ||
             profiles.Any(p=>p.Width is null or <2 or >1920 || p.Height is null or <2 or >480 ||
@@ -78,7 +78,7 @@ internal static class LiveVideoProbe
             "-c:v","libx264","-preset","ultrafast","-threads:v","2","-pix_fmt","yuv420p",
             "-b:v:0",N(profiles[0].VideoKbps)+"k","-b:v:1",N(profiles[1].VideoKbps)+"k",
             "-g","60","-keyint_min","60","-sc_threshold","0","-flags","+cgop",
-            "-c:a","aac","-b:a","128k","-threads:a","1","-t","6","-f","hls","-hls_time","2","-hls_list_size","6",
+            "-c:a","aac","-b:a","128k","-threads:a","1","-t",capture?"12":"6","-f","hls","-hls_time","2","-hls_list_size","6",
             "-hls_flags","temp_file+independent_segments","-master_pl_name","master.m3u8",
             "-var_stream_map","v:0,a:0 v:1,a:1","-hls_segment_filename","v%v_seg%06d.ts","v%v_index.m3u8"];
     }

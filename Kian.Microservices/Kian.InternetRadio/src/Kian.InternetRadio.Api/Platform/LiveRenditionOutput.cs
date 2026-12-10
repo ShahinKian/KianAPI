@@ -36,7 +36,7 @@ internal sealed partial class LiveRenditionOutput : IDisposable
         }
     }
 
-    internal static IReadOnlyList<string> Arguments(Guid tenant,Guid channel,Guid source,Guid lease,Guid worker,string secret,bool rolling=false)
+    internal static IReadOnlyList<string> Arguments(Guid tenant,Guid channel,Guid source,Guid lease,Guid worker,string secret,bool rolling=false,bool capture=false)
     {
         if(tenant==Guid.Empty || channel==Guid.Empty || source==Guid.Empty || lease==Guid.Empty || worker==Guid.Empty ||
             secret is not {Length:64} || !secret.All(char.IsAsciiHexDigit))
@@ -48,6 +48,12 @@ internal sealed partial class LiveRenditionOutput : IDisposable
             "-f","hls","-hls_time","1","-hls_list_size","6","-hls_flags","temp_file+independent_segments",
             "-master_pl_name","master.m3u8","-var_stream_map","a:0 a:1",
             "-hls_segment_filename","a%v_seg%06d.ts","a%v_index.m3u8"};
+        if(capture && rolling)throw new ArgumentException("Capture cannot use rolling deletion.");
+        if(capture)
+        {
+            args[args.IndexOf("-t")+1]="12";
+            args[args.IndexOf("-hls_time")+1]="2";
+        }
         if(rolling)
         {
             args[args.IndexOf("-t")+1]="12";

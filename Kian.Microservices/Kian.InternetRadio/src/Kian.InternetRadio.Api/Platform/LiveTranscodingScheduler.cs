@@ -16,7 +16,7 @@ internal sealed class LiveTranscodingScheduler(IServiceScopeFactory scopes,LiveT
             try{await TickAsync(stoppingToken);LivePlatformMetrics.Iteration("completed");}
             catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
             catch(Exception){LivePlatformMetrics.Iteration("failed");logger.LogWarning("Live encoder probe iteration failed; will retry.");}
-            await Task.Delay(TimeSpan.FromSeconds(5),stoppingToken);
+            await Task.Delay(TimeSpan.FromSeconds(config.GetValue<bool>("LiveStreaming:Recording:SequentialCaptureEnabled")?1:5),stoppingToken);
         }
     }
 
@@ -36,25 +36,41 @@ internal sealed class LiveTranscodingScheduler(IServiceScopeFactory scopes,LiveT
              !LiveRenditionSnapshot.SafeDirectory(snapshotRoot)))return;
         var archiveRoot=config.GetValue<bool>("LiveStreaming:Recording:Enabled")?config["LiveStreaming:Recording:Root"]:null;
         if(archiveRoot is not null && (!Path.IsPathFullyQualified(archiveRoot) || !LiveRenditionSnapshot.SafeDirectory(archiveRoot) ||
-            snapshotRoot is null || Path.GetFullPath(archiveRoot).TrimEnd(Path.DirectorySeparatorChar).Equals(Path.GetFullPath(snapshotRoot).TrimEnd(Path.DirectorySeparatorChar),StringComparison.OrdinalIgnoreCase)))return;
+            snapshotRoot is null || !DvrCapturePolicy.DistinctRoots(snapshotRoot,archiveRoot)))return;
         if(archiveRoot is not null)await LiveRecordingArchive.SweepAsync(db,archiveRoot,now,ct);
         if(snapshotRoot is not null)
             await LiveRenditionCleanup.SweepAsync(db,snapshotRoot,now,ct);
         var rolling=config.GetValue<bool>("LiveStreaming:Transcoding:RollingProbeEnabled") && config.GetValue<bool>("LiveStreaming:Transcoding:OutputProbeEnabled");
         var videoEnabled=config.GetValue<bool>("LiveStreaming:Transcoding:VideoProbeEnabled") && config.GetValue<bool>("LiveStreaming:Transcoding:OutputProbeEnabled");
-        var requiredUntil=now.AddSeconds(rolling||videoEnabled?28:12);
+        var capture=config.GetValue<bool>("LiveStreaming:Recording:SequentialCaptureEnabled");
+        var tenantBytes=config.GetValue<long>("LiveStreaming:Recording:TenantBytes",67108864);
+        if(capture)
+        {
+            if(archiveRoot is null || snapshotRoot is null || !config.GetValue<bool>("LiveStreaming:Transcoding:OutputProbeEnabled"))return;
+            var minimum=config.GetValue<long>("LiveStreaming:Recording:MinimumFreeBytes",268435456);
+            if(!DvrCapturePolicy.ValidLimits(tenantBytes,new DriveInfo(Path.GetPathRoot(Path.GetFullPath(archiveRoot))!).AvailableFreeSpace,minimum) ||
+                !DvrCapturePolicy.ValidLimits(tenantBytes,new DriveInfo(Path.GetPathRoot(Path.GetFullPath(snapshotRoot))!).AvailableFreeSpace,minimum))return;
+            rolling=false;
+        }
+        var requiredUntil=now.AddSeconds(rolling||videoEnabled||capture?28:12);
+        var retryAfter=now.AddSeconds(capture?-2:-30);
         // Only audio channels with observed publishers; per-publisher cooldown prevents tight retry loops.
         var candidate=await (from lease in db.LivePublisherLeases.AsNoTracking()
             join channel in db.LiveChannelRows.AsNoTracking() on new{lease.TenantId,Id=lease.ChannelId} equals new{channel.TenantId,channel.Id}
-            where channel.Enabled && (channel.MediaKind=="Audio" || videoEnabled && channel.MediaKind=="Video") && lease.ConnectionId!=null &&
+            where channel.Enabled && (!capture || channel.RecordingEnabled && !channel.ClassroomOnly && channel.DvrSeconds>=60) && (channel.MediaKind=="Audio" || videoEnabled && channel.MediaKind=="Video") && lease.ConnectionId!=null &&
                 lease.EndedUtc==null && lease.ExpiresUtc>requiredUntil && lease.LastReadyUtc>=fresh && lease.LastReadyUtc<=now &&
                 db.LiveSourceRows.Any(s=>s.ChannelId==lease.ChannelId && s.Id==lease.SourceId && s.Enabled) &&
                 db.LiveIngestCredentials.Any(k=>k.Id==lease.CredentialId && k.TenantId==lease.TenantId && k.ChannelId==lease.ChannelId && k.SourceId==lease.SourceId && k.RevokedUtc==null && k.ExpiresUtc>now) &&
                 !db.LiveTranscodingLeases.Any(x=>x.PublisherLeaseId==lease.Id &&
-                    (x.EndedUtc==null && x.ExpiresUtc>now || x.StartedUtc>now.AddSeconds(-30)))
-            orderby lease.StartedUtc,lease.Id
+                    (x.EndedUtc==null && x.ExpiresUtc>now || (capture?x.EndedUtc>retryAfter:x.StartedUtc>retryAfter)))
+            orderby (db.LiveTranscodingLeases.Where(x=>x.PublisherLeaseId==lease.Id).Max(x=>(DateTimeOffset?)x.StartedUtc)??lease.StartedUtc),lease.Id
             select new {lease.TenantId,lease.ChannelId,lease.SourceId,lease.Id,channel.MediaKind}).FirstOrDefaultAsync(ct);
         if(candidate is null)return;
+        if(capture)
+        {
+            var used=await db.LiveRecordingRows.Where(x=>x.TenantId==candidate.TenantId && x.Status!="Deleted").SumAsync(x=>(long?)x.SizeBytes,ct)??0;
+            if(!DvrCapturePolicy.HasCapacity(used,tenantBytes))return;
+        }
         var admission=new LiveTranscodingAdmission(db);
         var profile=LiveTranscodingProfiles.Select("Audio",null,null,720,1)[0];
         var outputProbe=config.GetValue<bool>("LiveStreaming:Transcoding:OutputProbeEnabled");
@@ -64,10 +80,10 @@ internal sealed class LiveTranscodingScheduler(IServiceScopeFactory scopes,LiveT
         var units=video?LiveVideoProbe.MaximumUnits:outputProbe?2:LiveTranscodingWorker.Cost([profile]);
         var global=config.GetValue("LiveStreaming:Transcoding:GlobalUnits",4);
         var tenant=config.GetValue("LiveStreaming:Transcoding:TenantUnits",2);
-        var claim=await admission.ClaimAsync(candidate.TenantId,candidate.ChannelId,candidate.Id,workerId,units,global,tenant,ct,rolling||video?25:10);
+        var claim=await admission.ClaimAsync(candidate.TenantId,candidate.ChannelId,candidate.Id,workerId,units,global,tenant,ct,rolling||video||capture?25:10);
         if(claim is null)return;
         await worker.RunReservedProbeAsync(admission,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value,
-            workerId,candidate.SourceId,profile,Path.GetTempPath(),ct,relaySecret,outputProbe,rolling,snapshotRoot,video);
+            workerId,candidate.SourceId,profile,Path.GetTempPath(),ct,relaySecret,outputProbe,rolling,snapshotRoot,video,capture);
         if(archiveRoot is not null && snapshotRoot is not null &&
             await db.LiveChannelRows.AsNoTracking().AnyAsync(x=>x.TenantId==candidate.TenantId && x.Id==candidate.ChannelId && x.RecordingEnabled,ct))
         {
@@ -87,7 +103,7 @@ internal sealed class LiveTranscodingScheduler(IServiceScopeFactory scopes,LiveT
                     if(await LiveRenditionSnapshot.PublishAsync(copy,target,rolling,ct,video))
                     {
                         if(!await LiveRecordingArchive.RegisterAsync(db,archiveRoot,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value,
-                            config.GetValue<long>("LiveStreaming:Recording:TenantBytes",67108864),ct))
+                            tenantBytes,ct))
                             LiveRenditionSnapshot.DeleteGeneration(archiveRoot,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value);
                     }
                 }
