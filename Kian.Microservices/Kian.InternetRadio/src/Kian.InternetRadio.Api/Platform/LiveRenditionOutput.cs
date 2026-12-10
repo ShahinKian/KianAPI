@@ -86,7 +86,7 @@ internal sealed partial class LiveRenditionOutput : IDisposable
         var expected=new HashSet<string>(StringComparer.Ordinal){"master.m3u8"};
         for(var i=0;i<2;i++)
         {
-            var name=$"a{i}_index.m3u8";expected.Add(name);
+            var name=$"{(video?"v":"a")}{i}_index.m3u8";expected.Add(name);
             var path=Path.Combine(DirectoryPath,name);
             if(!File.Exists(path) || new FileInfo(path).Length>32768)return false;
             var text=File.ReadAllText(path);
