@@ -1,0 +1,81 @@
+# Optional staging overlay: external private S3, internal broker/cache and separate worker.
+# Always use with compose.yaml, never standalone.
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server","--appendonly","yes","--requirepass","${KIAN_REDIS_PASSWORD:?required}"]
+    volumes:
+      - staging-redis:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL","REDISCLI_AUTH=${KIAN_REDIS_PASSWORD:?required} redis-cli ping | grep -qx PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    mem_limit: 512m
+  rabbitmq:
+    image: rabbitmq:4
+    environment:
+      RABBITMQ_DEFAULT_USER: "${KIAN_RABBIT_USER:?required}"
+      RABBITMQ_DEFAULT_PASS: "${KIAN_RABBIT_PASSWORD:?required}"
+    volumes:
+      - staging-rabbit:/var/lib/rabbitmq
+      - ./rabbitmq.conf:/etc/rabbitmq/conf.d/90-kian.conf:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD","rabbitmq-diagnostics","-q","ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 12
+    mem_limit: 1g
+  radio:
+    depends_on:
+      authorization:
+        condition: service_started
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      ConnectionStrings__Redis: "redis:6379,password=${KIAN_REDIS_PASSWORD:?required},abortConnect=false"
+      ConnectionStrings__RabbitMQ: "amqp://${KIAN_RABBIT_USER:?required}:${KIAN_RABBIT_PASSWORD:?required}@rabbitmq:5672/"
+      Storage__S3__Endpoint: "${KIAN_S3_ENDPOINT:?required}"
+      Storage__S3__Bucket: "${KIAN_S3_BUCKET:?required}"
+      Storage__S3__AccessKey: "${KIAN_S3_API_KEY:?required}"
+      Storage__S3__SecretKey: "${KIAN_S3_API_SECRET:?required}"
+      MediaWorker__Enabled: "false"
+      MediaWorker__CleanupEnabled: "false"
+      MediaWorker__OutboxEnabled: "true"
+  media-worker:
+    build:
+      context: ../..
+      dockerfile: deploy/Dockerfile.media-worker
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      ConnectionStrings__Media: "${KIAN_MEDIA_SQL:?required}"
+      ConnectionStrings__Library: "${KIAN_LIBRARY_SQL:?required}"
+      ConnectionStrings__Commercial: "${KIAN_COMMERCIAL_SQL:?required}"
+      ConnectionStrings__RabbitMQ: "amqp://${KIAN_RABBIT_USER:?required}:${KIAN_RABBIT_PASSWORD:?required}@rabbitmq:5672/"
+      Storage__S3__Endpoint: "${KIAN_S3_ENDPOINT:?required}"
+      Storage__S3__Bucket: "${KIAN_S3_BUCKET:?required}"
+      Storage__S3__AccessKey: "${KIAN_S3_WORKER_KEY:?required}"
+      Storage__S3__SecretKey: "${KIAN_S3_WORKER_SECRET:?required}"
+      MediaWorker__Enabled: "true"
+      MediaWorker__OutboxEnabled: "false"
+      MediaWorker__CleanupEnabled: "true"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - staging-media-work:/media-work
+    restart: unless-stopped
+    cpus: 2
+    mem_limit: 2g
+    pids_limit: 256
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  staging-redis:
+  staging-rabbit:
+  staging-media-work:

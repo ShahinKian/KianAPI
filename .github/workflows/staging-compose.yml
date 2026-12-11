@@ -54,3 +54,24 @@ jobs:
           persist-credentials: false
       - run: python3 -m unittest discover -s deploy/staging -p 'test_proxy.py'
       - run: bash tests/ReleaseIntegration/staging-proxy.sh
+
+  media-overlay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Validate merged media overlay
+        run: |
+          python3 -m py_compile deploy/staging/media-preflight.py
+          python3 - <<'PY'
+          from pathlib import Path
+          files=[Path("deploy/staging/.env.example"),Path("deploy/staging/.env.media.example")]
+          Path("/tmp/kian-media-fixture.env").write_text("\n".join(line+"fixture" if line.startswith("KIAN_") and line.endswith("=") else line for p in files for line in p.read_text().splitlines())+"\n")
+          PY
+          docker compose --env-file /tmp/kian-media-fixture.env -f deploy/staging/compose.yaml -f deploy/staging/compose.media.yaml config --quiet
+      - name: Build worker and verify non-root FFmpeg
+        run: |
+          docker build -f deploy/Dockerfile.media-worker -t kian-media-worker:ci .
+          docker run --rm --entrypoint sh kian-media-worker:ci -c 'test "$(id -u)" != 0 && test -w /media-work && ffmpeg -version && ffprobe -version'
