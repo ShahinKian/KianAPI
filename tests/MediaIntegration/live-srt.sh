@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-name="kian-srt-smoke-$"
+name="kian-srt-smoke-ci"
 tmp="$(mktemp -d)"
 pub=""
 auth_pid=""
