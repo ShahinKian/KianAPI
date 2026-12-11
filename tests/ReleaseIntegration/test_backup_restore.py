@@ -1,10 +1,8 @@
-import importlib.util,unittest
+import sys,unittest
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
-def load(name,path):
-    spec=importlib.util.spec_from_file_location(name,ROOT/path); module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module); return module
-backup=load("kian_backup","deploy/staging/backup.py")
-restore=load("kian_restore","deploy/staging/restore.py")
+sys.path.insert(0,str(ROOT/"deploy/staging"))
+import backup,restore
 class BackupRestoreTests(unittest.TestCase):
     def test_trusted_master_connection(self):
         value="Server=sql.example.test,1433;Database=master;User Id=backup;Password=secret;Encrypt=true;TrustServerCertificate=false"
