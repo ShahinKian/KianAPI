@@ -174,3 +174,6 @@ csharp_style_namespace_declarations = file_scoped:warning
 # TODO: remove this - https://github.com/dotnet/aspnetcore/issues/47912
 dotnet_diagnostic.EnableGenerateDocumentationFile.severity = none
 dotnet_diagnostic.IDE0005.severity = suggestion
+# The InternetRadio API sources are hand-maintained, not generated.
+[Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/**/*.cs]
+generated_code = false
