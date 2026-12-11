@@ -1,0 +1,9 @@
+# Optional dedicated quota-managed host filesystem. Provision before enabling.
+services:
+  media-worker:
+    volumes:
+      - type: bind
+        source: "${KIAN_MEDIA_WORKSPACE:?dedicated workspace required}"
+        target: /media-work
+        bind:
+          create_host_path: false

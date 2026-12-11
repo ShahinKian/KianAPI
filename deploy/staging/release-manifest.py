@@ -6,7 +6,7 @@ from pathlib import Path
 from migrate import inventory
 from install import PINS
 ROOT=Path(__file__).resolve().parents[2]
-FILES=["deploy/staging/install.py","deploy/staging/preflight.py","deploy/staging/healthcheck.py","deploy/staging/apply-migrations.py","deploy/staging/migrate.py","deploy/staging/media-preflight.py","deploy/staging/render-proxy.py","deploy/staging/alpha-check.py","deploy/staging/ALPHA-RUNBOOK.md","deploy/staging/compose.yaml","deploy/staging/compose.media.yaml","deploy/Dockerfile.media-worker","deploy/staging/backup.py","deploy/staging/restore.py","deploy/staging/RELEASE-BACKUP-RESTORE.md"]
+FILES=["deploy/staging/media-storage-smoke.py","deploy/staging/compose.media-workspace.yaml","deploy/staging/MEDIA-ACCEPTANCE.md","deploy/staging/install.py","deploy/staging/preflight.py","deploy/staging/healthcheck.py","deploy/staging/apply-migrations.py","deploy/staging/migrate.py","deploy/staging/media-preflight.py","deploy/staging/render-proxy.py","deploy/staging/alpha-check.py","deploy/staging/ALPHA-RUNBOOK.md","deploy/staging/compose.yaml","deploy/staging/compose.media.yaml","deploy/Dockerfile.media-worker","deploy/staging/backup.py","deploy/staging/restore.py","deploy/staging/RELEASE-BACKUP-RESTORE.md"]
 def main():
     commit=subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip()
     branch=subprocess.check_output(["git","branch","--show-current"],cwd=ROOT,text=True).strip()
