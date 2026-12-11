@@ -1,0 +1,108 @@
+# Staging only. All public access remains loopback; use an operator-managed HTTPS proxy.
+# Shared network namespace preserves existing loopback-only internal auth contract.
+name: kian-staging
+services:
+  gateway:
+    build:
+      context: ../..
+      dockerfile: deploy/staging/Dockerfile.backend
+      args:
+        PROJECT: Kian.ApiGateway/Kian.ApiGateway.csproj
+    command: ["dotnet","Kian.ApiGateway.dll"]
+    environment:
+      ASPNETCORE_URLS: http://0.0.0.0:5000
+      Downstream__AuthorizationHost: 127.0.0.1
+      Downstream__RadioHost: 127.0.0.1
+    ports:
+      - "127.0.0.1:5000:5000"
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:3001:3001"
+      - "127.0.0.1:3002:3002"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+  authorization:
+    build:
+      context: ../..
+      dockerfile: deploy/staging/Dockerfile.backend
+      args:
+        PROJECT: Kian.Microservices/Kian.Authorization/src/Kian.Authorization.Api/Kian.Authorization.Api.csproj
+    network_mode: service:gateway
+    depends_on:
+      - gateway
+    command: ["dotnet","Kian.Authorization.Api.dll"]
+    environment:
+      ASPNETCORE_URLS: http://127.0.0.1:5001
+      ConnectionStrings__DefaultConnection: "${KIAN_AUTH_SQL:?required}"
+      BearerTokens__Key: "${KIAN_JWT_KEY:?required}"
+      BearerTokens__Issuer: kian-staging
+      BearerTokens__Audience: kian-staging
+      BearerTokens__AccessTokenExpirationMinutes: "15"
+      BearerTokens__RefreshTokenExpirationMinutes: "60"
+      BootstrapAdmin__Password: "${KIAN_BOOTSTRAP_PASSWORD:-}"
+      BootstrapAdmin__PhoneNumber: "${KIAN_BOOTSTRAP_PHONE:-}"
+    restart: unless-stopped
+  radio:
+    build:
+      context: ../..
+      dockerfile: deploy/staging/Dockerfile.backend
+      args:
+        PROJECT: Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Kian.InternetRadio.Api.csproj
+    network_mode: service:gateway
+    depends_on:
+      - authorization
+    command: ["dotnet","Kian.InternetRadio.Api.dll"]
+    environment:
+      ASPNETCORE_URLS: http://127.0.0.1:5002
+      Authorization__InternalBaseUrl: http://127.0.0.1:5001/
+      BearerTokens__Key: "${KIAN_JWT_KEY:?required}"
+      BearerTokens__Issuer: kian-staging
+      BearerTokens__Audience: kian-staging
+      ConnectionStrings__DefaultConnection: "${KIAN_RADIO_SQL:?required}"
+      ConnectionStrings__AccessControl: "${KIAN_ACCESSCONTROL_SQL:?required}"
+      ConnectionStrings__Advertising: "${KIAN_ADVERTISING_SQL:?required}"
+      ConnectionStrings__Commercial: "${KIAN_COMMERCIAL_SQL:?required}"
+      ConnectionStrings__Learning: "${KIAN_LEARNING_SQL:?required}"
+      ConnectionStrings__Library: "${KIAN_LIBRARY_SQL:?required}"
+      ConnectionStrings__Media: "${KIAN_MEDIA_SQL:?required}"
+      ConnectionStrings__Notifications: "${KIAN_NOTIFICATIONS_SQL:?required}"
+      ConnectionStrings__Portal: "${KIAN_PORTAL_SQL:?required}"
+      ConnectionStrings__Streaming: "${KIAN_STREAMING_SQL:?required}"
+      ConnectionStrings__TenantProfile: "${KIAN_TENANTPROFILE_SQL:?required}"
+    restart: unless-stopped
+  admin:
+    build:
+      context: "${KIAN_SOURCE_ROOT:?required}/KianFrontAdmin"
+    network_mode: service:gateway
+    depends_on:
+      - gateway
+    environment:
+      KIAN_GATEWAY_URL: http://127.0.0.1:5000/gateway
+      KIAN_SESSION_KEY: "${KIAN_SESSION_KEY:?required}"
+      KIAN_ADMIN_ORIGIN: "${KIAN_ADMIN_ORIGIN:?required}"
+    restart: unless-stopped
+  media:
+    build:
+      context: "${KIAN_SOURCE_ROOT:?required}/KianFrontMedia"
+    network_mode: service:gateway
+    depends_on:
+      - gateway
+    environment:
+      KIAN_GATEWAY_URL: http://127.0.0.1:5000/gateway
+      KIAN_MEDIA_SESSION_KEY: "${KIAN_MEDIA_SESSION_KEY:?required}"
+      KIAN_PORTAL_ORIGIN: "${KIAN_MEDIA_ORIGIN:?required}"
+      KIAN_LIVE_ENABLED: "false"
+      KIAN_REPLAY_ENABLED: "false"
+      KIAN_AGGREGATE_REPLAY_ENABLED: "false"
+    restart: unless-stopped
+  learning:
+    build:
+      context: "${KIAN_SOURCE_ROOT:?required}/KianFrontLearning"
+    network_mode: service:gateway
+    depends_on:
+      - gateway
+    environment:
+      KIAN_GATEWAY_URL: http://127.0.0.1:5000/gateway
+      KIAN_LEARNING_SESSION_KEY: "${KIAN_LEARNING_SESSION_KEY:?required}"
+      KIAN_LEARNING_ORIGIN: "${KIAN_LEARNING_ORIGIN:?required}"
+    restart: unless-stopped

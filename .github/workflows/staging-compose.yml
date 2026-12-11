@@ -1,0 +1,33 @@
+name: Staging foundation validation
+on:
+  push:
+    branches: [feature/multitenant-aod-vod]
+    paths: ["deploy/staging/**", ".github/workflows/staging-compose.yml"]
+  pull_request:
+    paths: ["deploy/staging/**", ".github/workflows/staging-compose.yml"]
+permissions:
+  contents: read
+jobs:
+  config:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: python3 deploy/staging/migrate.py > /tmp/kian-migrations.json
+      - run: python3 -m py_compile deploy/staging/preflight.py deploy/staging/migrate.py
+      - name: Validate compose schema with synthetic values
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("deploy/staging/.env.example")
+          lines=[]
+          for line in p.read_text().splitlines():
+              if line.startswith("KIAN_") and line.endswith("="):
+                  line+="fixture"
+              lines.append(line)
+          Path("/tmp/kian-compose-fixture.env").write_text("\n".join(lines)+"\n")
+          PY
+          docker compose --env-file /tmp/kian-compose-fixture.env -f deploy/staging/compose.yaml config --quiet
