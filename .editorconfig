@@ -177,3 +177,5 @@ dotnet_diagnostic.IDE0005.severity = suggestion
 # The InternetRadio API sources are hand-maintained, not generated.
 [Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/**/*.cs]
 generated_code = false
+# Keep security analyzer findings as hard build failures for this API.
+dotnet_analyzer_diagnostic.category-Security.severity = error
