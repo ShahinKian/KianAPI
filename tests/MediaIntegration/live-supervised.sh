@@ -51,6 +51,28 @@ for i in $(seq 1 30); do
 done
 [[ -s "$tmp/disconnected" ]]
 [[ "$(docker inspect -f '{{.State.Running}}' "$name")" == true ]]
+
+# Exercise SRT through the same supervised, fail-closed engine.
+rm -f "$tmp/deny"
+srt_path=live/44444444444444444444444444444444/55555555555555555555555555555555/66666666666666666666666666666666
+ffmpeg -hide_banner -protocols 2>/dev/null | grep -q 'srt'
+timeout 24s ffmpeg -hide_banner -loglevel error -nostdin -re -f lavfi -i sine=frequency=660:sample_rate=44100 -t 20 -c:a aac -f mpegts "srt://127.0.0.1:8890?streamid=publish:$srt_path:publisher:fixture&pkt_size=1316" & srt_pub=$!
+srt_connection=""
+for i in $(seq 1 30); do
+  srt_connection="$(curl -fsS http://127.0.0.1:9997/v3/paths/list | python3 -c 'import json,sys; p=next((x for x in (json.load(sys.stdin).get("items") or []) if x.get("name","").startswith("live/44444444444444444444444444444444/") and x.get("source",{}).get("type")=="srtConn"),None); print(p["source"]["id"] if p else "")' || true)"
+  [[ -n "$srt_connection" ]] && break
+  kill -0 "$srt_pub" 2>/dev/null || { echo "SRT publisher stopped before admission"; exit 1; }
+  sleep .3
+done
+[[ -n "$srt_connection" ]]
+touch "$tmp/deny"
+if wait "$srt_pub"; then echo "Revoked SRT publisher completed unexpectedly"; exit 1; fi
+for i in $(seq 1 30); do
+  [[ -s "$tmp/disconnected" && "$(cat "$tmp/disconnected")" == "$srt_connection" ]] && break
+  sleep .3
+done
+[[ "$(cat "$tmp/disconnected")" == "$srt_connection" ]]
+[[ "$(docker inspect -f '{{.State.Running}}' "$name")" == true ]]
 # Simulate watchdog crash and require supervisor to stop the media server too.
 docker exec "$name" python3 -c 'import os,signal; p=[int(x) for x in os.listdir("/proc") if x.isdigit() and int(x)!=os.getpid() and b"/opt/kian/publisher-watchdog.py" in open("/proc/"+x+"/cmdline","rb").read().split(b"\0")]; assert len(p)==1; os.kill(p[0],signal.SIGKILL)'
 timeout 10s docker wait "$name" >/dev/null

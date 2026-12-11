@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [feature/multitenant-aod-vod, main]
-    paths: ['deploy/live/**', 'tests/MediaIntegration/live-smoke.sh', 'tests/MediaIntegration/live-supervised.sh', 'tests/MediaIntegration/live-hls.sh', 'tests/MediaIntegration/live-abr.sh', 'tests/MediaIntegration/live-relay.sh', '.github/workflows/live-media.yml']
+    paths: ['deploy/live/**', 'tests/MediaIntegration/live-smoke.sh', 'tests/MediaIntegration/live-supervised.sh', 'tests/MediaIntegration/live-hls.sh', 'tests/MediaIntegration/live-abr.sh', 'tests/MediaIntegration/live-relay.sh', 'tests/MediaIntegration/live-srt.sh', '.github/workflows/live-media.yml']
 permissions:
   contents: read
 jobs:
@@ -14,6 +14,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: bash tests/MediaIntegration/live-smoke.sh
+      - run: bash tests/MediaIntegration/live-srt.sh
 
       - run: bash tests/MediaIntegration/live-supervised.sh
 
