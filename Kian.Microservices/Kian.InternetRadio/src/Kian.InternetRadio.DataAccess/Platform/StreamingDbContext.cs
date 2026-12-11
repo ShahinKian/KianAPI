@@ -148,6 +148,8 @@ public sealed class StreamingDbContext(DbContextOptions<StreamingDbContext> opti
         modelBuilder.Entity<LiveRecording>(entity =>
         {
             entity.ToTable("LiveRecording");
+            entity.Property(x=>x.ReplayNote).HasMaxLength(500);
+            entity.HasIndex(x=>new{x.TenantId,x.ChannelId,x.ReplayUntilUtc}).HasFilter("[ReplayApproved]=1");
             entity.HasIndex(x=>x.GenerationId).IsUnique().HasFilter("[GenerationId] IS NOT NULL");
             entity.HasIndex(x=>new{x.TenantId,x.ChannelId,x.StartedUtc});
             entity.HasIndex(x=>new{x.Status,x.RetainUntilUtc});

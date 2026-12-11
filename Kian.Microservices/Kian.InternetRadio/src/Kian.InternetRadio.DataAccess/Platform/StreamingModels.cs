@@ -71,6 +71,12 @@ public sealed class LiveHealth
 
 public sealed class LiveRecording
 {
+    public bool ReplayApproved {get;set;}
+    public DateTimeOffset? ReplayUntilUtc {get;set;}
+    public DateTimeOffset? ReplayReviewedUtc {get;set;}
+    public long? ReplayReviewedBy {get;set;}
+    public int ReplayRevision {get;set;}
+    public string? ReplayNote {get;set;}
     public Guid? TenantId {get;set;}
     public Guid? PublisherLeaseId {get;set;}
     public Guid? GenerationId {get;set;}

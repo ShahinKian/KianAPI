@@ -196,6 +196,7 @@ ChargeFixtures.Run();
 RegionFixtures.Run();
 AudienceReplayFixtures.Run();
 DvrCaptureFixtures.Run();
+ReplayReviewFixtures.Run();
 
 sealed class FixtureProvider(DrmArtifactInventory inventory,Dictionary<string,byte[]> files):IDrmLicenseProvider
 {

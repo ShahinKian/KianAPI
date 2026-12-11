@@ -34,7 +34,7 @@ internal static class LiveAudienceReplay
     private static Guid[] Approved(IConfiguration config)=>
         (config.GetSection("LiveStreaming:Recording:AudienceApprovedRecordingIds").Get<Guid[]>()??[]).Where(x=>x!=Guid.Empty).Distinct().Take(1000).ToArray();
     private static IQueryable<LiveRecording> Eligible(StreamingDbContext db,Guid tenant,Guid channel,int seconds,DateTimeOffset now,Guid[] approved)=>
-        db.LiveRecordingRows.AsNoTracking().Where(x=>x.TenantId==tenant && x.ChannelId==channel && approved.Contains(x.Id) &&
+        db.LiveRecordingRows.AsNoTracking().Where(x=>x.TenantId==tenant && x.ChannelId==channel && (x.ReplayRevision==0 && approved.Contains(x.Id) || x.ReplayApproved && x.ReplayUntilUtc>now) &&
             x.Status=="Archived" && x.RetainUntilUtc>now && x.GenerationId!=null && x.PublisherLeaseId!=null &&
             x.StartedUtc>=now.AddSeconds(-seconds) && x.EndedUtc>x.StartedUtc && x.EndedUtc<=now);
     private static async Task<IResult> List(Guid tenant,Guid channel,StreamingDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,IConfiguration config,CancellationToken ct)
@@ -43,8 +43,9 @@ internal static class LiveAudienceReplay
         var policy=await Allowed(tenant,channel,db,access,user,http,config,ct);
         if(policy is null)return Results.NotFound();
         var now=DateTimeOffset.UtcNow;
-        var items=await Eligible(db,tenant,channel,policy.DvrSeconds,now,Approved(config)).OrderByDescending(x=>x.StartedUtc).ThenBy(x=>x.Id).Take(100)
-            .Select(x=>new{x.Id,x.StartedUtc,x.EndedUtc,x.RetainUntilUtc}).ToListAsync(ct);
+        var rows=await Eligible(db,tenant,channel,policy.DvrSeconds,now,Approved(config)).OrderByDescending(x=>x.StartedUtc).ThenBy(x=>x.Id).Take(100)
+            .Select(x=>new{x.Id,x.StartedUtc,x.EndedUtc,x.RetainUntilUtc,x.ReplayUntilUtc,x.ReplayRevision}).ToListAsync(ct);
+        var items=rows.Select(x=>new{x.Id,x.StartedUtc,x.EndedUtc,RetainUntilUtc=x.ReplayRevision>0 && x.ReplayUntilUtc<x.RetainUntilUtc?x.ReplayUntilUtc:x.RetainUntilUtc});
         return Results.Ok(new{items,continuous=false,programmeComplete=false,mediaKind=policy.MediaKind});
     }
     private static async Task<IResult> Read(Guid tenant,Guid channel,Guid recording,string resource,StreamingDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,IConfiguration config,CancellationToken ct)

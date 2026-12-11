@@ -24,6 +24,7 @@ public static class StreamingEndpoints
         LiveRecordingEndpoints.Map(group);
         LiveRecordingPlayback.Map(group);
         LiveAudienceReplay.Map(group);
+        LiveReplayRights.Map(group);
         LiveRecordingConversion.Map(group);
         LiveAdvertisingEndpoints.Map(group);
         LiveAdDelivery.Map(group);

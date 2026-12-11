@@ -28,7 +28,7 @@ internal static class LiveRecordingEndpoints
         if(page is <1 or >1000 || size is <1 or >100)return Results.BadRequest();
         return Results.Ok(await db.LiveRecordingRows.AsNoTracking().Where(x=>x.TenantId==tenant && x.ChannelId==channel)
             .OrderByDescending(x=>x.StartedUtc).ThenBy(x=>x.Id).Skip((page-1)*size).Take(size)
-            .Select(x=>new{x.Id,x.StartedUtc,x.EndedUtc,x.Status,x.SizeBytes,x.RetainUntilUtc,x.ExportContentId}).ToListAsync(ct));
+            .Select(x=>new{x.Id,x.StartedUtc,x.EndedUtc,x.Status,x.SizeBytes,x.RetainUntilUtc,x.ExportContentId,x.ReplayApproved,x.ReplayUntilUtc,x.ReplayRevision}).ToListAsync(ct));
     }
     private static Task<IResult> Timeline(Guid tenant,Guid channel,StreamingDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct)=>
         Window(tenant,channel,db,access,user,http,ct,false);
