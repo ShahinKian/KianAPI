@@ -2,9 +2,9 @@ name: Staging foundation validation
 on:
   push:
     branches: [feature/multitenant-aod-vod]
-    paths: ["deploy/staging/**", ".github/workflows/staging-compose.yml"]
+    paths: ["deploy/staging/**", "database/**", "tests/ReleaseIntegration/staging-migrations.sh", ".github/workflows/staging-compose.yml"]
   pull_request:
-    paths: ["deploy/staging/**", ".github/workflows/staging-compose.yml"]
+    paths: ["deploy/staging/**", "database/**", "tests/ReleaseIntegration/staging-migrations.sh", ".github/workflows/staging-compose.yml"]
 permissions:
   contents: read
 jobs:
@@ -34,3 +34,13 @@ jobs:
           Path("/tmp/kian-compose-fixture.env").write_text("\n".join(lines)+"\n")
           PY
           docker compose --env-file /tmp/kian-compose-fixture.env -f deploy/staging/compose.yaml config --quiet
+
+  migration-integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    needs: config
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: bash tests/ReleaseIntegration/staging-migrations.sh
