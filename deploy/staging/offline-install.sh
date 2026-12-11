@@ -15,17 +15,7 @@ command -v docker >/dev/null || fail "Docker Engine is not installed; install fr
 docker info >/dev/null 2>&1 || fail "Docker daemon unavailable."
 docker compose version >/dev/null 2>&1 || fail "Docker Compose plugin unavailable."
 [[ "$(uname -m)" == "x86_64" ]] || fail "Bundle requires Linux amd64."
-python3 - "$BUNDLE" <<'PY'
-import hashlib,json,sys
-from pathlib import Path
-root=Path(sys.argv[1]);m=json.loads((root/"manifest.json").read_text())
-if m.get("schemaVersion")!=2 or m.get("platform")!="linux/amd64":raise SystemExit("Unsupported bundle")
-for name,expected in m["sha256"].items():
- p=root/name
- if p.is_symlink() or not p.is_file():raise SystemExit("Missing or unsafe bundle file")
- if hashlib.sha256(p.read_bytes()).hexdigest()!=expected:raise SystemExit("Bundle integrity check failed: "+name)
-if hashlib.sha256((root/"manifest.json").read_bytes()).hexdigest()!=next((x.split()[0] for x in (root/"SHA256SUMS").read_text().splitlines() if x.endswith("  manifest.json")),None):raise SystemExit("Manifest checksum mismatch")
-PY
+python3 "$BUNDLE/deploy/staging/offline-bundle.py" load "$BUNDLE" --confirm KIAN-OFFLINE-LOAD
 [[ -d "\${KIAN_MEDIA_WORKSPACE:-/srv/kian/media-work}" ]] || fail "Dedicated media workspace directory missing."
 docker load -i "$BUNDLE/images.tar"
 [[ -f "$BUNDLE/deploy/staging/compose.media-workspace.yaml" ]] && COMPOSE+=(-f "$BUNDLE/deploy/staging/compose.media-workspace.yaml")
