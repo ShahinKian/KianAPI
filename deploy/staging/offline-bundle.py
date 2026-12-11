@@ -8,7 +8,7 @@ ROOT=HERE.parents[2]
 SERVICES=("gateway","authorization","radio","admin","media","learning","redis","rabbitmq","media-worker")
 DEPLOY_FILES=("compose.yaml","compose.media.yaml","compose.media-workspace.yaml","rabbitmq.conf",".env.example","healthcheck.py","render-proxy.py","OFFLINE.md","ALPHA-RUNBOOK.md","offline-bundle.py","MEDIA-ACCEPTANCE.md")
 def run(args,capture=True,timeout=7200):
- r=subprocess.run(args,capture_output=capture,text=True,check=True,timeout=timeout);return r.stdout.strip()
+ r=subprocess.run(args,capture_output=capture,text=True,check=True,timeout=timeout);return r.stdout.strip() if capture else ""
 def digest(path):
  h=hashlib.sha256()
  with path.open("rb") as f:

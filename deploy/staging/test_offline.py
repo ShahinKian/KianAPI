@@ -3,6 +3,12 @@ from pathlib import Path
 spec=importlib.util.spec_from_file_location("offline",Path(__file__).with_name("offline-bundle.py"))
 offline=importlib.util.module_from_spec(spec);spec.loader.exec_module(offline)
 class OfflineTests(unittest.TestCase):
+ def test_run_without_capture(self):
+  import unittest.mock as mock
+  result=type("R",(),{"stdout":None})()
+  with mock.patch.object(offline.subprocess,"run",return_value=result) as call:
+   self.assertEqual(offline.run(["true"],capture=False),"")
+   self.assertFalse(call.call_args.kwargs["capture_output"])
  def test_tags_and_overlay(self):
   tags=offline.tags("a"*40);self.assertEqual(len(tags),9)
   self.assertTrue(all(v["pull_policy"]=="never" for v in offline.overlay(tags)["services"].values()))
