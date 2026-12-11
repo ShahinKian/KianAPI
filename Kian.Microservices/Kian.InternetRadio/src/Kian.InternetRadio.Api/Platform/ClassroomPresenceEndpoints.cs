@@ -31,7 +31,10 @@ internal static class ClassroomPresenceEndpoints
         {
             var handler=new JsonWebTokenHandler();
             var validation=await handler.ValidateTokenAsync(token,new TokenValidationParameters{
-                ValidateIssuer=true,ValidIssuer=key,ValidateAudience=false,ValidateLifetime=true,RequireExpirationTime=true,
+                ValidateIssuer=true,ValidIssuer=key,ValidateAudience=true,RequireAudience=false,
+                // LiveKit webhook JWTs intentionally have no audience; reject tokens that add one.
+                AudienceValidator=(audiences,_,_)=>audiences is null || !audiences.Any(),
+                ValidateLifetime=true,RequireExpirationTime=true,
                 RequireSignedTokens=true,ValidateIssuerSigningKey=true,IssuerSigningKey=new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secret)),
                 ValidAlgorithms=new[]{SecurityAlgorithms.HmacSha256},ClockSkew=TimeSpan.FromSeconds(15)});
             if(!validation.IsValid || validation.SecurityToken is not JsonWebToken jwt ||
