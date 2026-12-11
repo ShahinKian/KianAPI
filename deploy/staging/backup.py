@@ -29,7 +29,10 @@ def sqlcmd(connection,query,separator=None,timeout=86400):
         index=args.index("-Q"); args[index:index]=["-s",separator,"-y","0"]
     env=os.environ.copy(); env["SQLCMDPASSWORD"]=connection["password"]
     result=subprocess.run(args,env=env,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout,check=False)
-    if result.returncode: raise RuntimeError("SQL backup operation failed; inspect protected SQL Server logs.")
+    if result.returncode:
+        detail=(result.stdout+"\n"+result.stderr).replace(connection["password"],"[redacted]").strip()
+        detail=" ".join(detail.splitlines())[-1200:]
+        raise RuntimeError("SQL backup operation failed: "+(detail or "no SQL diagnostic returned"))
     return result.stdout
 def sql_literal(value): return "N'"+value.replace("'","''")+"'"
 def safe_sql_dir(value):
@@ -71,7 +74,8 @@ def main():
                f"IF NOT EXISTS (SELECT 1 FROM sys.databases WHERE name={sql_literal(db)} AND state_desc='ONLINE') THROW 51000,'Database not online',1; "
                f"BACKUP DATABASE [{db}] TO DISK={escaped} WITH COPY_ONLY,CHECKSUM,COMPRESSION,INIT,STATS=5; "
                f"RESTORE VERIFYONLY FROM DISK={escaped} WITH CHECKSUM;")
-        sqlcmd(backup,query)
+        try: sqlcmd(backup,query)
+        except RuntimeError as exc: raise RuntimeError("Backup failed for "+context+": "+str(exc)) from exc
         if not host_file.is_file() or host_file.stat().st_size<=0: raise RuntimeError("SQL Server backup file is not visible in the mounted host directory.")
         manifest["databases"].append({"context":context,"database":db,"file":filename,"sizeBytes":host_file.stat().st_size,"sha256":sha256_file(host_file),"verified":True})
     name="kian-backup-"+stamp+".json"; target=host_dir/name; temporary=host_dir/(name+".tmp")
