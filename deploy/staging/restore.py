@@ -11,7 +11,7 @@ def safe_restore_dir(value):
     return str(p)
 def load_manifest(path,host_dir,source):
     manifest_path=Path(path).resolve()
-    if manifest_path.parent!=host_dir or not manifest_path.name.startswith("kian-backup-") or not manifest_path.name.endswith(".json"): raise ValueError("Manifest must be inside the configured backup directory.")
+    if manifest_path.is_symlink() or manifest_path.parent!=host_dir or not manifest_path.name.startswith("kian-backup-") or not manifest_path.name.endswith(".json"): raise ValueError("Manifest must be inside the configured backup directory.")
     manifest=json.loads(manifest_path.read_text(encoding="utf-8"))
     if manifest.get("schemaVersion")!=1 or not isinstance(manifest.get("databases"),list): raise ValueError("Unsupported backup manifest.")
     entries=[x for x in manifest["databases"] if x.get("database")==source]
@@ -19,7 +19,7 @@ def load_manifest(path,host_dir,source):
     entry=entries[0]; filename=entry.get("file","")
     if not FILE_RE.fullmatch(filename): raise ValueError("Invalid backup filename.")
     backup_file=host_dir/filename
-    if not backup_file.is_file() or backup_file.stat().st_size!=entry.get("sizeBytes") or sha256_file(backup_file)!=entry.get("sha256"): raise ValueError("Backup file size or SHA-256 does not match the manifest.")
+    if backup_file.is_symlink() or not backup_file.is_file() or backup_file.stat().st_size!=entry.get("sizeBytes") or sha256_file(backup_file)!=entry.get("sha256"): raise ValueError("Backup file size or SHA-256 does not match the manifest.")
     if entry.get("verified") is not True: raise ValueError("Backup was not SQL-verified.")
     return manifest,entry,backup_file
 def filelist(connection,sql_path):
@@ -36,7 +36,9 @@ def main():
     p=argparse.ArgumentParser(); p.add_argument("--manifest",required=True); p.add_argument("--source-database",required=True); p.add_argument("--target-database",required=True); p.add_argument("--apply",action="store_true"); p.add_argument("--confirm",default="")
     args=p.parse_args()
     if not TARGET_RE.fullmatch(args.target_database): raise ValueError("Restore target must use KianRestoreTest_* naming.")
-    host_dir=Path(os.environ.get("KIAN_BACKUP_HOST_DIR","")).resolve()
+    host_value=os.environ.get("KIAN_BACKUP_HOST_DIR","")
+    if not host_value: raise ValueError("KIAN_BACKUP_HOST_DIR is required.")
+    host_dir=Path(host_value).resolve()
     if not host_dir.is_absolute() or not host_dir.is_dir(): raise ValueError("Configured backup host directory is unavailable.")
     manifest,entry,_=load_manifest(args.manifest,host_dir,args.source_database)
     connection=parse_connection(os.environ.get("KIAN_BACKUP_SQL",""),"master")
