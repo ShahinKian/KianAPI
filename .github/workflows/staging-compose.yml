@@ -103,8 +103,10 @@ jobs:
             sudo apt-get update -qq -o Acquire::Retries=2
             sudo apt-get install -y -qq --no-install-recommends ffmpeg
           fi
-          python3 -m pip install --disable-pip-version-check 'moto[server]==5.1.17'
-          python3 deploy/staging/media-storage-smoke.py --ci-loopback --ci-fixture --apply --confirm KIAN-SYNTHETIC-ONLY
+          python3 -m venv /tmp/kian-s3-fixture
+          /tmp/kian-s3-fixture/bin/python -m pip install --disable-pip-version-check 'moto[server]==5.1.17'
+          /tmp/kian-s3-fixture/bin/python -m pip check
+          /tmp/kian-s3-fixture/bin/python deploy/staging/media-storage-smoke.py --ci-loopback --ci-fixture --apply --confirm KIAN-SYNTHETIC-ONLY
 
   backup-restore-integration:
     runs-on: ubuntu-24.04

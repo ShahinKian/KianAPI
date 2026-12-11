@@ -33,10 +33,17 @@ def aws(endpoint, *args):
         raise RuntimeError("Storage operation failed: " + args[0])
     return result.stdout
 
+def parse_versioning(raw):
+    # AWS CLI emits no stdout for a successful response without modeled fields.
+    obj = json.loads(raw) if raw.strip() else {}
+    if not isinstance(obj, dict):
+        raise ValueError("Invalid bucket versioning response.")
+    return obj
+
 def probe(endpoint, source, recovery):
     # Non-versioned, disposable buckets only. Production version recovery is a separate drill.
     for bucket in (source, recovery):
-        version = json.loads(aws(endpoint, "get-bucket-versioning", "--bucket", bucket, "--output", "json"))
+        version = parse_versioning(aws(endpoint, "get-bucket-versioning", "--bucket", bucket, "--output", "json"))
         if version.get("Status") not in (None, "Off"):
             raise ValueError("Versioned or suspended bucket refused.")
     key = "alpha-smoke/" + str(uuid4()) + ".mp4"
@@ -88,14 +95,14 @@ def main():
     source = os.environ.get("KIAN_ALPHA_TEST_BUCKET", "")
     recovery = os.environ.get("KIAN_ALPHA_RECOVERY_BUCKET", "")
     validate(endpoint, source, recovery, args.ci_loopback)
+    if args.ci_fixture and (not args.ci_loopback or endpoint != "http://127.0.0.1:19000"):
+        raise ValueError("CI fixture requires the exact loopback endpoint.")
     if not args.apply:
         print("Synthetic storage plan validated; no remote calls.")
         return
     if args.confirm != "KIAN-SYNTHETIC-ONLY" or not all(os.environ.get(k) for k in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")):
         raise ValueError("Explicit confirmation and dedicated test credentials required.")
     if args.ci_fixture:
-        if not args.ci_loopback:
-            raise ValueError("CI fixture is restricted to loopback.")
         from moto.server import ThreadedMotoServer
         fixture = ThreadedMotoServer(ip_address="127.0.0.1", port=19000, verbose=False)
         fixture.start()
@@ -110,6 +117,8 @@ def main():
                     time.sleep(0.2)
             else:
                 raise RuntimeError("In-process S3 fixture failed to start.")
+            for bucket in (source, recovery):
+                aws(endpoint, "create-bucket", "--bucket", bucket)
             probe(endpoint, source, recovery)
         finally:
             fixture.stop()

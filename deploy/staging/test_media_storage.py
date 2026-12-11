@@ -5,6 +5,13 @@ spec = importlib.util.spec_from_file_location("storage_smoke", Path(__file__).wi
 smoke = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(smoke)
 class StorageTests(unittest.TestCase):
+    def test_empty_version_response(self):
+        self.assertEqual(smoke.parse_versioning(""), {})
+        self.assertEqual(smoke.parse_versioning("{}"), {})
+        self.assertEqual(smoke.parse_versioning('{"Status":"Enabled"}')["Status"], "Enabled")
+        for bad in ("[]", "null", "invalid"):
+            with self.assertRaises(ValueError):
+                smoke.parse_versioning(bad)
     def test_guard(self):
         a,b = "kian-alpha-test-source","kian-alpha-test-recovery"
         smoke.validate("https://storage.example.test",a,b)
