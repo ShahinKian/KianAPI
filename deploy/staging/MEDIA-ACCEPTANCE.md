@@ -6,3 +6,5 @@ Provision a dedicated filesystem or project-quota-managed directory with write a
 
 ## Application acceptance
 With authenticated test tenant and synthetic assets, test API upload, broker dispatch, worker processing, asset Ready state, HLS manifest/segments, browser playback, expired grants and cross-tenant denial. Repeat for audio and video, and verify restart/recovery of one in-flight job. Record evidence against exact backend/frontend revisions. Do not enable real users until these checks succeed. CI's isolated S3 probe uses disposable loopback storage; it does not certify the target host.
+
+CI uses Moto's local S3 protocol simulation because both MinIO registries denied access. It verifies client operations and FFmpeg decode, not a real storage provider; actual S3 acceptance remains mandatory. See OFFLINE.md for the disconnected host policy.
