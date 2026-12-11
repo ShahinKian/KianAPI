@@ -82,6 +82,7 @@ def main():
     p.add_argument("--apply", action="store_true")
     p.add_argument("--confirm", default="")
     p.add_argument("--ci-loopback", action="store_true")
+    p.add_argument("--ci-fixture", action="store_true")
     args = p.parse_args()
     endpoint = os.environ.get("KIAN_ALPHA_TEST_ENDPOINT", "")
     source = os.environ.get("KIAN_ALPHA_TEST_BUCKET", "")
@@ -92,7 +93,28 @@ def main():
         return
     if args.confirm != "KIAN-SYNTHETIC-ONLY" or not all(os.environ.get(k) for k in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")):
         raise ValueError("Explicit confirmation and dedicated test credentials required.")
-    probe(endpoint, source, recovery)
+    if args.ci_fixture:
+        if not args.ci_loopback:
+            raise ValueError("CI fixture is restricted to loopback.")
+        from moto.server import ThreadedMotoServer
+        fixture = ThreadedMotoServer(ip_address="127.0.0.1", port=19000, verbose=False)
+        fixture.start()
+        try:
+            import time
+            import urllib.request
+            for _ in range(50):
+                try:
+                    urllib.request.urlopen(endpoint, timeout=2).close()
+                    break
+                except Exception:
+                    time.sleep(0.2)
+            else:
+                raise RuntimeError("In-process S3 fixture failed to start.")
+            probe(endpoint, source, recovery)
+        finally:
+            fixture.stop()
+    else:
+        probe(endpoint, source, recovery)
 
 if __name__ == "__main__":
     try:

@@ -103,19 +103,8 @@ jobs:
             sudo apt-get update -qq -o Acquire::Retries=2
             sudo apt-get install -y -qq --no-install-recommends ffmpeg
           fi
-          python3 -m venv /tmp/kian-s3-fixture
-          /tmp/kian-s3-fixture/bin/pip install --disable-pip-version-check 'moto[server]==5.1.17'
-          /tmp/kian-s3-fixture/bin/moto_server -H 127.0.0.1 -p 19000 >/tmp/kian-s3-fixture.log 2>&1 &
-          fixture_pid=$!
-          trap 'kill "$fixture_pid" 2>/dev/null || true' EXIT
-          for i in $(seq 1 30); do
-            if curl --max-time 2 -fsS http://127.0.0.1:19000/ >/dev/null; then break; fi
-            sleep 2
-          done
-          curl --max-time 5 -fsS http://127.0.0.1:19000/ >/dev/null
-          aws --endpoint-url "$KIAN_ALPHA_TEST_ENDPOINT" s3api create-bucket --bucket "$KIAN_ALPHA_TEST_BUCKET"
-          aws --endpoint-url "$KIAN_ALPHA_TEST_ENDPOINT" s3api create-bucket --bucket "$KIAN_ALPHA_RECOVERY_BUCKET"
-          python3 deploy/staging/media-storage-smoke.py --ci-loopback --apply --confirm KIAN-SYNTHETIC-ONLY
+          python3 -m pip install --disable-pip-version-check 'moto[server]==5.1.17'
+          python3 deploy/staging/media-storage-smoke.py --ci-loopback --ci-fixture --apply --confirm KIAN-SYNTHETIC-ONLY
 
   backup-restore-integration:
     runs-on: ubuntu-24.04
