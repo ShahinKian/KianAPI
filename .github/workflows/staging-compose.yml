@@ -80,7 +80,7 @@ jobs:
 
   synthetic-storage:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
         with:
@@ -99,14 +99,18 @@ jobs:
           set -euo pipefail
           trap 'docker rm -f kian-alpha-s3 >/dev/null 2>&1 || true' EXIT
           command -v aws
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg
-          docker run -d --name kian-alpha-s3 -p 127.0.0.1:19000:9000 -e MINIO_ROOT_USER="$AWS_ACCESS_KEY_ID" -e MINIO_ROOT_PASSWORD="$AWS_SECRET_ACCESS_KEY" minio/minio:RELEASE.2024-12-18T13-15-44Z server /data
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq -o Acquire::Retries=2
+            sudo apt-get install -y -qq --no-install-recommends ffmpeg
+          fi
+          image=quay.io/minio/minio:RELEASE.2024-12-18T13-15-44Z
+          timeout 180 docker pull "$image"
+          docker run -d --name kian-alpha-s3 -p 127.0.0.1:19000:9000 -e MINIO_ROOT_USER="$AWS_ACCESS_KEY_ID" -e MINIO_ROOT_PASSWORD="$AWS_SECRET_ACCESS_KEY" "$image" server /data
           for i in $(seq 1 60); do
-            if curl -fsS http://127.0.0.1:19000/minio/health/ready >/dev/null; then break; fi
+            if curl --max-time 3 -fsS http://127.0.0.1:19000/minio/health/ready >/dev/null; then break; fi
             sleep 2
           done
-          curl -fsS http://127.0.0.1:19000/minio/health/ready >/dev/null
+          curl --max-time 5 -fsS http://127.0.0.1:19000/minio/health/ready >/dev/null
           aws --endpoint-url "$KIAN_ALPHA_TEST_ENDPOINT" s3api create-bucket --bucket "$KIAN_ALPHA_TEST_BUCKET"
           aws --endpoint-url "$KIAN_ALPHA_TEST_ENDPOINT" s3api create-bucket --bucket "$KIAN_ALPHA_RECOVERY_BUCKET"
           python3 deploy/staging/media-storage-smoke.py --ci-loopback --apply --confirm KIAN-SYNTHETIC-ONLY
