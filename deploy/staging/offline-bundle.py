@@ -2,7 +2,11 @@
 """Create and verify a self-contained Linux amd64 Compose image/deployment bundle."""
 import argparse,hashlib,json,os,platform,re,shutil,subprocess,sys
 from pathlib import Path
-PINS={\n 'KianFrontAdmin':'ed3098e2428c7d8b408491353f7e050a1437479d',\n 'KianFrontMedia':'73696a4a9adbacfd607739aed11be68d35b96d13',\n 'KianFrontLearning':'84ab6a5f805ba02b2e9ddcfe566a95103ef77d24',\n}
+PINS={
+ 'KianFrontAdmin':'ed3098e2428c7d8b408491353f7e050a1437479d',
+ 'KianFrontMedia':'73696a4a9adbacfd607739aed11be68d35b96d13',
+ 'KianFrontLearning':'84ab6a5f805ba02b2e9ddcfe566a95103ef77d24',
+}
 HERE=Path(__file__).resolve().parent
 ROOT=HERE.parents[2]
 SERVICES=("gateway","authorization","radio","admin","media","learning","redis","rabbitmq","media-worker")
