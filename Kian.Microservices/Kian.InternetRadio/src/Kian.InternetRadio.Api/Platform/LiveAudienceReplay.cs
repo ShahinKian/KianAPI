@@ -16,7 +16,7 @@ internal static class LiveAudienceReplay
         group.MapGet("/channels/{channel:guid}/audience/recordings",List);
         group.MapGet("/channels/{channel:guid}/audience/recordings/{recording:guid}/hls/{resource}",Read);
     }
-    private static async Task<LiveChannel?> Allowed(Guid tenant,Guid channel,StreamingDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,IConfiguration config,CancellationToken ct)
+    internal static async Task<LiveChannel?> Allowed(Guid tenant,Guid channel,StreamingDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,IConfiguration config,CancellationToken ct)
     {
         if(!config.GetValue<bool>("LiveStreaming:Recording:AudienceReplayEnabled") || AudienceEntitlement.Actor(user)<=0 ||
             HlsSessionEncryption.Enabled(config))return null;
@@ -31,9 +31,9 @@ internal static class LiveAudienceReplay
             await assets.StorageRegions.AnyAsync(x=>x.TenantId==tenant,ct))return null;
         return row;
     }
-    private static Guid[] Approved(IConfiguration config)=>
+    internal static Guid[] Approved(IConfiguration config)=>
         (config.GetSection("LiveStreaming:Recording:AudienceApprovedRecordingIds").Get<Guid[]>()??[]).Where(x=>x!=Guid.Empty).Distinct().Take(1000).ToArray();
-    private static IQueryable<LiveRecording> Eligible(StreamingDbContext db,Guid tenant,Guid channel,int seconds,DateTimeOffset now,Guid[] approved)=>
+    internal static IQueryable<LiveRecording> Eligible(StreamingDbContext db,Guid tenant,Guid channel,int seconds,DateTimeOffset now,Guid[] approved)=>
         db.LiveRecordingRows.AsNoTracking().Where(x=>x.TenantId==tenant && x.ChannelId==channel && (x.ReplayRevision==0 && approved.Contains(x.Id) || x.ReplayApproved && x.ReplayUntilUtc>now) &&
             x.Status=="Archived" && x.RetainUntilUtc>now && x.GenerationId!=null && x.PublisherLeaseId!=null &&
             x.StartedUtc>=now.AddSeconds(-seconds) && x.EndedUtc>x.StartedUtc && x.EndedUtc<=now);
@@ -48,7 +48,7 @@ internal static class LiveAudienceReplay
         var items=rows.Select(x=>new{x.Id,x.StartedUtc,x.EndedUtc,RetainUntilUtc=x.ReplayRevision>0 && x.ReplayUntilUtc<x.RetainUntilUtc?x.ReplayUntilUtc:x.RetainUntilUtc});
         return Results.Ok(new{items,continuous=false,programmeComplete=false,mediaKind=policy.MediaKind});
     }
-    private static async Task<IResult> Read(Guid tenant,Guid channel,Guid recording,string resource,StreamingDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,IConfiguration config,CancellationToken ct)
+    internal static async Task<IResult> Read(Guid tenant,Guid channel,Guid recording,string resource,StreamingDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,IConfiguration config,CancellationToken ct)
     {
         http.Response.Headers.CacheControl="private, no-store";
         http.Response.Headers["X-Content-Type-Options"]="nosniff";

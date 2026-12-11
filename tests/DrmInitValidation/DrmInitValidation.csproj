@@ -23,5 +23,6 @@
     <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/AudienceReplayPolicy.cs" Link="AudienceReplayPolicy.cs" />
     <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/DvrCapturePolicy.cs" Link="DvrCapturePolicy.cs" />
     <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/ReplayReviewPolicy.cs" Link="ReplayReviewPolicy.cs" />
+    <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/DvrAggregateManifest.cs" Link="DvrAggregateManifest.cs" />
   </ItemGroup>
 </Project>
