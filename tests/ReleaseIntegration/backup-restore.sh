@@ -29,12 +29,12 @@ done
 export KIAN_BACKUP_SQL="Server=localhost;Database=master;User Id=sa;Password=$SQLCMDPASSWORD;Encrypt=true;TrustServerCertificate=false"
 export KIAN_BACKUP_SQL_DIR=/var/opt/mssql/backup KIAN_BACKUP_HOST_DIR="$backup_dir"
 python3 tests/ReleaseIntegration/test_backup_restore.py
-python3 deploy/staging/backup.py
-python3 deploy/staging/backup.py --apply --confirm KIAN-BACKUP-ONLY
+sudo -E env "PATH=$PATH" python3 deploy/staging/backup.py
+sudo -E env "PATH=$PATH" python3 deploy/staging/backup.py --apply --confirm KIAN-BACKUP-ONLY
 manifest="$(find "$backup_dir" -maxdepth 1 -name 'kian-backup-*.json' -print -quit)"
 [[ -n "$manifest" ]]
 export KIAN_RESTORE_DATA_DIR=/var/opt/mssql/data KIAN_RESTORE_LOG_DIR=/var/opt/mssql/data
-python3 deploy/staging/restore.py --manifest "$manifest" --source-database KianStagingAUTH --target-database KianRestoreTest_Auth --apply --confirm KIAN-RESTORE-NEW-DB
+sudo -E env "PATH=$PATH" python3 deploy/staging/restore.py --manifest "$manifest" --source-database KianStagingAUTH --target-database KianRestoreTest_Auth --apply --confirm KIAN-RESTORE-NEW-DB
 sql KianRestoreTest_Auth "IF (SELECT COUNT(*) FROM dbo.BackupProbe WHERE Id=1 AND Value=N'backup-restore-ok')<>1 THROW 51000,'Restored data mismatch',1;"
-if python3 deploy/staging/restore.py --manifest "$manifest" --source-database KianStagingAUTH --target-database KianRestoreTest_Auth --apply --confirm KIAN-RESTORE-NEW-DB; then echo "Restore overwrote an existing target"; exit 1; fi
+if sudo -E env "PATH=$PATH" python3 deploy/staging/restore.py --manifest "$manifest" --source-database KianStagingAUTH --target-database KianRestoreTest_Auth --apply --confirm KIAN-RESTORE-NEW-DB; then echo "Restore overwrote an existing target"; exit 1; fi
 echo "SQL Server full backup, checksum verification, isolated restore and overwrite refusal passed."
