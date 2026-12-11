@@ -28,7 +28,7 @@ def sqlcmd(connection,query,separator=None,timeout=86400):
     if separator is None:
         args.insert(args.index("-Q"),"-W")
     else:
-        index=args.index("-Q"); args[index:index]=["-s",separator,"-y","0"]
+        index=args.index("-Q"); args[index:index]=["-s",separator]
     env=os.environ.copy(); env["SQLCMDPASSWORD"]=connection["password"]
     result=subprocess.run(args,env=env,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout,check=False)
     if result.returncode:
