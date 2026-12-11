@@ -19,6 +19,8 @@ jobs:
       - run: python3 deploy/staging/test_migrations.py
       - run: python3 -m py_compile deploy/staging/install.py deploy/staging/healthcheck.py
       - run: python3 -m unittest discover -s deploy/staging -p 'test_install.py'
+      - run: python3 -m unittest discover -s deploy/staging -p 'test_alpha.py'
+      - run: python3 -m py_compile deploy/staging/alpha-check.py
       - name: Validate compose schema with synthetic values
         shell: bash
         run: |
