@@ -16,6 +16,7 @@ jobs:
           persist-credentials: false
       - run: python3 deploy/staging/migrate.py > /tmp/kian-migrations.json
       - run: python3 -m py_compile deploy/staging/preflight.py deploy/staging/migrate.py
+      - run: python3 deploy/staging/test_migrations.py
       - name: Validate compose schema with synthetic values
         shell: bash
         run: |
