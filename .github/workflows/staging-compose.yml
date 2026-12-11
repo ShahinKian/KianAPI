@@ -2,7 +2,7 @@ name: Staging foundation validation
 on:
   push:
     branches: [feature/multitenant-aod-vod]
-    paths: ["deploy/staging/**", "deploy/Dockerfile.media-worker", "database/**", "Kian.Microservices/Kian.InternetRadio/**", "tests/ReleaseIntegration/staging-migrations.sh", "tests/ReleaseIntegration/staging-proxy.sh", ".editorconfig", ".github/workflows/staging-compose.yml"]
+    paths: ["deploy/staging/**", "deploy/Dockerfile.media-worker", "database/**", "Kian.Microservices/Kian.InternetRadio/**", "tests/ReleaseIntegration/staging-migrations.sh", "tests/ReleaseIntegration/backup-restore.sh", "tests/ReleaseIntegration/staging-proxy.sh", ".editorconfig", ".github/workflows/staging-compose.yml"]
   pull_request:
     paths: ["deploy/staging/**", "database/**", "tests/ReleaseIntegration/staging-migrations.sh", "tests/ReleaseIntegration/staging-proxy.sh", ".github/workflows/staging-compose.yml"]
 permissions:
@@ -75,3 +75,18 @@ jobs:
         run: |
           docker build -f deploy/Dockerfile.media-worker -t kian-media-worker:ci .
           docker run --rm --entrypoint sh kian-media-worker:ci -c 'test "$(id -u)" != 0 && test -w /media-work && ffmpeg -version && ffprobe -version'
+
+  backup-restore-integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Validate backup and restore tools
+        run: |
+          python3 -m py_compile deploy/staging/backup.py deploy/staging/restore.py deploy/staging/release-manifest.py
+          python3 tests/ReleaseIntegration/test_backup_restore.py
+          python3 deploy/staging/release-manifest.py > /tmp/kian-release-candidate.json
+      - name: Exercise SQL Server backup and isolated restore
+        run: bash tests/ReleaseIntegration/backup-restore.sh
