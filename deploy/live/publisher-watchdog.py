@@ -10,7 +10,11 @@ import uuid
 
 PATH = re.compile(r"live/[0-9a-f]{32}/[0-9a-f]{32}/[0-9a-f]{32}")
 TYPES = {"rtmpConn": "rtmpconns", "srtConn": "srtconns"}
-OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, "redirect refused", headers, fp)
+
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
 CONTROL = os.environ.get("KIAN_MTX_CONTROL", "http://127.0.0.1:9997").rstrip("/")
 CHECK = os.environ["KIAN_MTX_CHECK_URL"]
 DISCONNECTED = os.environ.get("KIAN_MTX_DISCONNECTED_URL")
@@ -20,7 +24,10 @@ def request(url, method="GET", data=None):
     req = urllib.request.Request(url, data=data, method=method,
         headers={"Content-Type": "application/json"})
     with OPENER.open(req, timeout=2) as response:
-        return response.status, response.read(1024 * 1024 + 1)
+        raw = response.read(1024 * 1024 + 1)
+        if len(raw) > 1024 * 1024:
+            raise RuntimeError("watchdog response oversized")
+        return response.status, raw
 
 def authorized(path, connection, ready):
     try:
@@ -35,10 +42,10 @@ def sweep():
     if len(raw) > 1024 * 1024:
         raise RuntimeError("control response oversized")
     page = json.loads(raw)
-    if page.get("pageCount", 0) > 1:
+    if not isinstance(page, dict) or not isinstance(page.get("pageCount"), int) or page["pageCount"] < 0 or page["pageCount"] > 1:
         raise RuntimeError("control inventory exceeds pilot capacity")
     items = page["items"] or []
-    if len(items) > 16:
+    if not isinstance(items, list) or len(items) > 16:
         raise RuntimeError("pilot capacity exceeded")
     deadline = time.monotonic() + 8
     current = {}

@@ -109,8 +109,9 @@ internal static class MediaMtxAuthEndpoints
         {
             // Longer fixed windows are opt-in and require a separately supervised watchdog.
             var seconds=config.GetValue("LiveStreaming:MediaMtx:WindowSeconds",30);
-            if(seconds is <30 or >300)return Results.StatusCode(503);
-            var lease=await new LiveStreamingEngine(db).AdmitAsync(tenant,channel,source,engine,input.Password,ct,connectionId,seconds);
+            var supervised=config.GetValue<bool>("LiveStreaming:MediaMtx:SupervisedLongWindowEnabled");
+            if(!PublisherWindowPolicy.Valid(seconds,true,supervised))return Results.StatusCode(503);
+            var lease=await new LiveStreamingEngine(db).AdmitAsync(tenant,channel,source,engine,input.Password,ct,connectionId,seconds,supervised);
             if(lease is null)return Results.StatusCode(403);
             var expires=await db.LivePublisherLeases.AsNoTracking().Where(x=>x.Id==lease.Value && x.TenantId==tenant && x.ChannelId==channel)
                 .Select(x=>x.ExpiresUtc).SingleAsync(ct);

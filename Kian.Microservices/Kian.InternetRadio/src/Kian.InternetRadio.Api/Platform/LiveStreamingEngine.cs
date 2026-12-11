@@ -14,9 +14,9 @@ internal interface ILiveStreamingEngine
 internal sealed class LiveStreamingEngine(StreamingDbContext db):ILiveStreamingEngine
 {
     public Task<Guid?> AdmitAsync(Guid tenant,Guid channel,Guid source,long engine,string key,CancellationToken ct)=>AdmitAsync(tenant,channel,source,engine,key,ct,null);
-    internal async Task<Guid?> AdmitAsync(Guid tenant,Guid channel,Guid source,long engine,string key,CancellationToken ct,Guid? connectionId,int windowSeconds=30)
+    internal async Task<Guid?> AdmitAsync(Guid tenant,Guid channel,Guid source,long engine,string key,CancellationToken ct,Guid? connectionId,int windowSeconds=30,bool supervised=false)
     {
-        if(windowSeconds is <30 or >300 || (connectionId is null && windowSeconds!=30))return null;
+        if(!PublisherWindowPolicy.Valid(windowSeconds,connectionId is not null && connectionId!=Guid.Empty,supervised) || connectionId==Guid.Empty)return null;
         if(engine<=0 || key is null || key.Length!=64)return null;
         byte[] raw;
         try{raw=Convert.FromHexString(key);}catch(FormatException){return null;}
@@ -34,8 +34,7 @@ internal sealed class LiveStreamingEngine(StreamingDbContext db):ILiveStreamingE
                 .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.EndedUtc,(DateTimeOffset?)now).SetProperty(x=>x.EndReason,"Expired").SetProperty(x=>x.LastReadyUtc,(DateTimeOffset?)null),ct);
             if(await open.AnyAsync(ct))return null;
             var row=new LivePublisherLease{TenantId=tenant,ChannelId=channel,SourceId=source,CredentialId=credential.Id,
-                EngineActorId=engine,ConnectionId=connectionId,StartedUtc=now,ExpiresUtc=now.AddSeconds(windowSeconds)};
-            if(row.ExpiresUtc>credential.ExpiresUtc)row.ExpiresUtc=credential.ExpiresUtc;
+                EngineActorId=engine,ConnectionId=connectionId,StartedUtc=now,ExpiresUtc=PublisherWindowPolicy.Deadline(now,credential.ExpiresUtc,windowSeconds)};
             db.LivePublisherLeases.Add(row);await db.SaveChangesAsync(ct);
             await LiveFailover.RecordAdmissionAsync(db,row,now,ct);await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);return row.Id;
