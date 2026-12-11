@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Restore a verified backup only to a new, isolated KianRestoreTest_* database."""
-import argparse,json,os,re,sys
+import argparse,json,os,re,subprocess,sys
 from pathlib import Path,PurePosixPath
 from backup import parse_connection,sqlcmd,sql_literal,safe_sql_dir,sha256_file
 TARGET_RE=re.compile(r"KianRestoreTest_[A-Za-z0-9_]{1,48}\Z")
