@@ -22,6 +22,8 @@ jobs:
       - run: python3 -m unittest discover -s deploy/staging -p 'test_alpha.py'
       - run: python3 -m py_compile deploy/staging/alpha-check.py deploy/staging/offline-bundle.py
       - run: python3 -m unittest discover -s deploy/staging -p 'test_offline.py'
+      - run: bash -n deploy/staging/offline-install.sh
+      - run: python3 -m py_compile deploy/staging/offline-bundle.py
       - name: Validate compose schema with synthetic values
         shell: bash
         run: |
