@@ -19,7 +19,7 @@ SH
 chmod 700 "$tmp/sqlcmd"
 export KIAN_FIXTURE_SQL_CONTAINER="$name"
 export PATH="$tmp:$PATH"
-sql(){ sqlcmd -S localhost -U sa -d "$1" -b -I -h -1 -W -Q "$2"; }
+sql(){ sqlcmd -S localhost -U sa -d "$1" -b -I -h -1 -W -Q "$2" </dev/null; }
 ready=0
 for i in $(seq 1 90); do
   if sql master 'SELECT 1' >/dev/null 2>&1; then ready=1; break; fi
@@ -33,7 +33,8 @@ for x in json.load(open(sys.argv[1])):
     print(x["context"],len(x["files"]))
 PY
 apply(){ python3 deploy/staging/apply-migrations.py --context "$1" --database "$2" --server localhost --user sa --apply --confirm-database "$2"; }
-while read -r context count; do
+tested=0
+while read -r context count <&3; do
   db="KianStaging${context}"
   [[ "$db" =~ ^KianStaging[A-Za-z0-9_]+$ ]]
   sql master "CREATE DATABASE [$db]"
@@ -41,7 +42,10 @@ while read -r context count; do
   sql "$db" "SET NOCOUNT ON; IF (SELECT COUNT(*) FROM dbo.KianStagingMigrationJournal WHERE Completed=1)<>$count THROW 51000,'Wrong migration count',1;"
   apply "$context" "$db"
   sql "$db" "SET NOCOUNT ON; IF (SELECT COUNT(*) FROM dbo.KianStagingMigrationJournal)<>$count THROW 51000,'Duplicate journal entry',1;"
-done < "$tmp/contexts"
+  tested=$((tested+1))
+done 3< "$tmp/contexts"
+expected="$(wc -l < "$tmp/contexts")"
+[[ "$tested" -eq "$expected" && "$tested" -eq 10 ]] || { echo "Incomplete migration context coverage"; exit 1; }
 # Refuse dirty journal, altered digest, foreign context, unmanaged schema.
 sql KianStagingLibrary "UPDATE dbo.KianStagingMigrationJournal SET Completed=0 WHERE Version=1"
 if apply Library KianStagingLibrary; then echo "Dirty journal accepted"; exit 1; fi
