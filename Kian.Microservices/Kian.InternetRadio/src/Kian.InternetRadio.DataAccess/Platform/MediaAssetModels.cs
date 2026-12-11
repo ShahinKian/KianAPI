@@ -1,3 +1,4 @@
+#nullable enable
 namespace Kian.InternetRadio.DataAccess.Platform;
 
 public sealed class MediaAsset
