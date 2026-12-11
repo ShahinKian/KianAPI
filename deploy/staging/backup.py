@@ -87,4 +87,7 @@ def main():
 if __name__=="__main__":
     try: main()
     except (ValueError,RuntimeError,OSError,subprocess.TimeoutExpired) as exc:
-        print(str(exc) if isinstance(exc,(ValueError,RuntimeError)) else "Backup interrupted; preserve partial files and inspect SQL Server state.",file=sys.stderr); sys.exit(1)
+        if isinstance(exc,(ValueError,RuntimeError)): message=str(exc)
+        elif isinstance(exc,subprocess.TimeoutExpired): message="SQL backup command timed out; preserve partial files and inspect SQL Server state."
+        else: message=type(exc).__name__+": "+str(exc)
+        print(message,file=sys.stderr); sys.exit(1)
