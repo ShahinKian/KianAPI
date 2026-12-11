@@ -2,9 +2,9 @@ name: Staging foundation validation
 on:
   push:
     branches: [feature/multitenant-aod-vod]
-    paths: ["deploy/staging/**", "database/**", "tests/ReleaseIntegration/staging-migrations.sh", ".github/workflows/staging-compose.yml"]
+    paths: ["deploy/staging/**", "database/**", "tests/ReleaseIntegration/staging-migrations.sh", "tests/ReleaseIntegration/staging-proxy.sh", ".github/workflows/staging-compose.yml"]
   pull_request:
-    paths: ["deploy/staging/**", "database/**", "tests/ReleaseIntegration/staging-migrations.sh", ".github/workflows/staging-compose.yml"]
+    paths: ["deploy/staging/**", "database/**", "tests/ReleaseIntegration/staging-migrations.sh", "tests/ReleaseIntegration/staging-proxy.sh", ".github/workflows/staging-compose.yml"]
 permissions:
   contents: read
 jobs:
@@ -44,3 +44,13 @@ jobs:
         with:
           persist-credentials: false
       - run: bash tests/ReleaseIntegration/staging-migrations.sh
+
+  proxy-integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s deploy/staging -p 'test_proxy.py'
+      - run: bash tests/ReleaseIntegration/staging-proxy.sh
