@@ -21,6 +21,18 @@ internal static class MigratorSelfTest
         Reject(() => MigratorOptions.Parse(["--apply"]), "missing explicit confirmation");
         Reject(() => MigratorOptions.Parse(["--apply", "--confirm-prefix", "Other"]), "wrong confirmation");
         Check(MigratorOptions.Parse(["--apply", "--confirm-prefix", "KianStagingLocal"]).Apply, "explicit apply");
+        var legacy = MigrationCatalog.Read("KianStagingSelfTest");
+        var grouped = MigrationCatalog.Read("KianStagingGroupedSelfTest", grouped: true);
+        Check(grouped.Select(x => x.Database).Distinct(StringComparer.Ordinal).Count() == 4, "four module databases");
+        Check(grouped.Select(x => x.Schema).Distinct(StringComparer.Ordinal).Count() == 10, "ten distinct module schemas");
+        Check(grouped.Zip(legacy).All(pair => pair.First.Context == pair.Second.Context &&
+            pair.First.Migrations.Count == pair.Second.Migrations.Count), "inventory unchanged");
+        Check(grouped.All(module => module.Migrations.All(migration => migration.Batches.All(batch =>
+            !batch.Contains("dbo.", StringComparison.OrdinalIgnoreCase)))), "schema-qualified compiled SQL");
+        Check(GroupedLayout.Compile("SELECT OBJECT_ID('dbo.Sample');", "learning") ==
+            "SELECT OBJECT_ID('learning.Sample');", "dynamic SQL schema");
+        Reject(() => MigrationCatalog.Read("KianStagingLocal", grouped: true), "grouped requires separate prefix");
+        Reject(() => MigrationCatalog.Read("KianStagingGroupedLocal"), "legacy cannot target grouped databases");
     }
 
     private static void Check(bool valid, string label)

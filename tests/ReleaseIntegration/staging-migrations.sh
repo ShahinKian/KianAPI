@@ -62,6 +62,32 @@ sql KianStagingNativeLibrary "UPDATE dbo.KianStagingMigrationJournal SET Complet
 if native KianStagingNative; then echo "Native runner accepted incomplete journal"; exit 1; fi
 sql KianStagingNativeLibrary "UPDATE dbo.KianStagingMigrationJournal SET Completed=1,Digest=REPLICATE('0',64) WHERE Version=1"
 if native KianStagingNative; then echo "Native runner accepted changed digest"; exit 1; fi
+# Grouped layout is a separate opt-in: four databases, ten independently verified journals.
+grouped(){ dotnet run --project Kian.Tools/Kian.DatabaseMigrator -c Release --no-build -- --grouped --prefix "$1" --apply --confirm-prefix "$1" --trust-server-certificate; }
+grouped KianStagingGroupedFixture
+grouped KianStagingGroupedFixture
+sql master "SET NOCOUNT ON; IF (SELECT COUNT(*) FROM sys.databases WHERE name LIKE 'KianStagingGroupedFixture%')<>4 THROW 51000,'Wrong grouped database count',1;"
+while read -r context count <&3; do
+  case "$context" in
+    AccessControl) group=Platform; schema=access_control;;
+    Notifications) group=Platform; schema=notifications;;
+    Portal) group=Platform; schema=portal;;
+    TenantProfile) group=Platform; schema=tenant_profile;;
+    Advertising) group=Commerce; schema=advertising;;
+    Commercial) group=Commerce; schema=commercial;;
+    Library) group=Media; schema=library;;
+    Media) group=Media; schema=media;;
+    Streaming) group=Media; schema=streaming;;
+    Learning) group=Learning; schema=learning;;
+    *) echo "Unknown grouped context"; exit 1;;
+  esac
+  sql "KianStagingGroupedFixture$group" "SET NOCOUNT ON; IF (SELECT COUNT(*) FROM [$schema].KianStagingMigrationJournal WHERE Completed=1 AND ContextName=N'$context')<>$count THROW 51000,'Wrong grouped journal',1; IF NOT EXISTS(SELECT 1 FROM sys.tables WHERE schema_id=SCHEMA_ID(N'$schema') AND name<>N'KianStagingMigrationJournal') THROW 51000,'Module tables missing',1;"
+done 3< "$tmp/contexts"
+sql KianStagingGroupedFixtureMedia "UPDATE library.KianStagingMigrationJournal SET Digest=REPLICATE('0',64) WHERE Version=1"
+if grouped KianStagingGroupedFixture; then echo "Grouped runner accepted changed digest"; exit 1; fi
+sql master "CREATE DATABASE KianStagingGroupedUnmanagedPlatform"
+sql KianStagingGroupedUnmanagedPlatform "CREATE TABLE dbo.ExistingData(Id int)"
+if grouped KianStagingGroupedUnmanaged; then echo "Grouped runner accepted unmanaged database"; exit 1; fi
 unset KIAN_MIGRATOR_CONNECTION
 
 # Refuse dirty journal, altered digest, foreign context, unmanaged schema.

@@ -6,13 +6,13 @@ try
     var options = MigratorOptions.Parse(args);
     if (options.Help)
     {
-        await Console.Out.WriteLineAsync("Kian.DatabaseMigrator [--prefix KianStagingLocal] [--apply --confirm-prefix PREFIX] [--allow-remote] [--trust-server-certificate] [--self-test]");
+        await Console.Out.WriteLineAsync("Kian.DatabaseMigrator [--prefix KianStagingLocal] [--grouped --prefix KianStagingGroupedLocal] [--apply --confirm-prefix PREFIX] [--allow-remote] [--trust-server-certificate] [--self-test]");
         await Console.Out.WriteLineAsync("Read credentials only from KIAN_MIGRATOR_CONNECTION or ConnectionStrings__DefaultConnection. Plan is the default.");
         return 0;
     }
-    var modules = MigrationCatalog.Read(options.Prefix);
+    var modules = MigrationCatalog.Read(options.Prefix, options.Grouped);
     foreach (var module in modules)
-        await Console.Out.WriteLineAsync($"{module.Context}: {module.Database} ({module.Migrations.Count} migrations)");
+        await Console.Out.WriteLineAsync($"{module.Context}: {module.Database}{(module.Schema is null ? "" : "." + module.Schema)} ({module.Migrations.Count} migrations)");
     if (options.SelfTest)
     {
         MigratorSelfTest.Run(modules);

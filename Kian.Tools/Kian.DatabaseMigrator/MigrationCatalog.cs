@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 namespace Kian.DatabaseMigrator;
 
 internal sealed record Migration(int Version, string FileName, string Digest, IReadOnlyList<string> Batches);
-internal sealed record ModulePlan(string Context, string Database, IReadOnlyList<Migration> Migrations);
+internal sealed record ModulePlan(string Context, string Database, IReadOnlyList<Migration> Migrations, string? Schema = null);
 
 internal static partial class MigrationCatalog
 {
@@ -24,16 +24,19 @@ internal static partial class MigrationCatalog
     [GeneratedRegex(@"\A[0-9]{3}_[A-Za-z0-9_-]+\.sql\z", RegexOptions.CultureInvariant, 1000)]
     private static partial Regex FilePattern();
 
-    internal static IReadOnlyList<ModulePlan> Read(string prefix)
+    internal static IReadOnlyList<ModulePlan> Read(string prefix, bool grouped = false)
     {
         if (!PrefixPattern().IsMatch(prefix))
             throw new InvalidOperationException("Choose a dedicated KianStaging-prefixed database set.");
+        if (prefix.StartsWith("KianStagingGrouped", StringComparison.Ordinal) != grouped)
+            throw new InvalidOperationException("Grouped layout requires a dedicated KianStagingGrouped prefix; legacy layout cannot use that prefix.");
         var assembly = typeof(MigrationCatalog).Assembly;
-        return Contexts.Select(context => ReadModule(assembly, context, prefix)).ToArray();
+        return Contexts.Select(context => ReadModule(assembly, context, prefix, grouped)).ToArray();
     }
 
-    private static ModulePlan ReadModule(Assembly assembly, string context, string prefix)
+    private static ModulePlan ReadModule(Assembly assembly, string context, string prefix, bool grouped)
     {
+        var (group, schema) = grouped ? GroupedLayout.For(context) : (context, null);
         var resourcePrefix = $"Kian.Migrations.{context}.";
         var files = assembly.GetManifestResourceNames()
             .Where(n => n.StartsWith(resourcePrefix, StringComparison.Ordinal))
@@ -54,11 +57,16 @@ internal static partial class MigrationCatalog
             var bytes = buffer.ToArray();
             var digest = Convert.ToHexStringLower(SHA256.HashData(bytes));
             var text = new UTF8Encoding(false, true).GetString(bytes).TrimStart('\uFEFF');
+            if (schema is not null)
+            {
+                text = GroupedLayout.Compile(text, schema);
+                digest = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+            }
             var batches = SqlBatches.Split(text);
             if (batches.Count == 0)
                 throw new InvalidOperationException($"Empty migration: {context}/{name}.");
             result.Add(new Migration(result.Count + 1, name, digest, batches));
         }
-        return new ModulePlan(context, prefix + context, result);
+        return new ModulePlan(context, prefix + group, result, schema);
     }
 }

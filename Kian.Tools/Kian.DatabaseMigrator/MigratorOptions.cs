@@ -4,7 +4,7 @@ using Microsoft.Data.SqlClient;
 
 namespace Kian.DatabaseMigrator;
 
-internal sealed partial record MigratorOptions(string Prefix, bool Apply, bool AllowRemote, bool TrustCertificate, bool SelfTest, bool Help)
+internal sealed partial record MigratorOptions(string Prefix, bool Apply, bool AllowRemote, bool TrustCertificate, bool SelfTest, bool Help, bool Grouped)
 {
     internal static MigratorOptions Parse(string[] args)
     {
@@ -20,6 +20,7 @@ internal sealed partial record MigratorOptions(string Prefix, bool Apply, bool A
             {
                 case "--prefix": prefix = Value(args, ref i); break;
                 case "--confirm-prefix": confirmation = Value(args, ref i); break;
+                case "--grouped":
                 case "--apply":
                 case "--allow-remote":
                 case "--trust-server-certificate":
@@ -34,7 +35,7 @@ internal sealed partial record MigratorOptions(string Prefix, bool Apply, bool A
             throw new InvalidOperationException("Apply requires an exact --confirm-prefix and cannot be combined with --self-test.");
         if (!apply && confirmation is not null)
             throw new InvalidOperationException("Confirmation is only valid with --apply.");
-        return new(prefix, apply, flags.Contains("--allow-remote"), flags.Contains("--trust-server-certificate"), selfTest, flags.Contains("--help"));
+        return new(prefix, apply, flags.Contains("--allow-remote"), flags.Contains("--trust-server-certificate"), selfTest, flags.Contains("--help"), flags.Contains("--grouped"));
     }
 
     private static string Value(string[] args, ref int index)
