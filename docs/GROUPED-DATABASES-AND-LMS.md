@@ -1,6 +1,6 @@
 # Grouped databases and LMS extraction
 
-Status: **phase 5 — standalone LMS academic, order and classroom scheduling operations and opt-in grouped runtime**. Legacy mode remains the default.
+Status: **phase 6 — standalone LMS academic, licensed progress, order and classroom scheduling operations and opt-in grouped runtime**. Legacy mode remains the default.
 All ten module contexts and the media/live worker registrations now support grouped schemas.
 The gateway, existing migration SQL and deployed legacy configuration are unchanged.
 Do not migrate or redirect a production database in this phase. The standalone LMS academic host is opt-in and the combined host still serves the full existing contract.
@@ -89,7 +89,7 @@ The test fixture builds all ten EF models, executes a query against each schema,
 checks legacy model-cache isolation, and runs base Radio EF migrations into Platform dbo.
 The existing Docker production deployment configuration is not switched automatically.
 
-## Phases 3–5: standalone LMS service
+## Phases 3–6: standalone LMS service
 
 Four independent projects now live under `Kian.Microservices/Kian.Learning/src`:
 Domain (all Learning/Classroom model types), DataAccess (LearningDbContext
@@ -105,14 +105,14 @@ User-Agent to the authenticated platform access endpoints. Tenant module policy,
 membership, owner and content type checks remain under Platform/Media ownership,
 with localization preserved through the access decision. Dependency failure
 returns 503; missing access remains denied. The shared course operations are
-used by both hosts during transition. The shared route inventory now includes 55 routes: 42 academic, six course-commerce and seven classroom scheduling/attendance routes.
+used by both hosts during transition. The shared route inventory now includes 56 routes: 42 academic, six course-commerce, seven classroom scheduling/attendance and one licensed progress-write route.
 
 Current standalone coverage (same existing route prefix):
 - Create/list/read courses
 - Course translation
 - Create course module and lesson (tenant-scoped media validation)
 - Change course status with existing optimistic concurrency and validation
-- Enrollment creation/revocation and self-reported progress reads
+- Enrollment creation/revocation and self-reported progress reads and writes (same monotonic, unverified progress semantics)
 - Instructor assignment, prerequisite management, and module/lesson translations
 - Learning paths, delayed release, reviewed completion and student lists
 - Assessment creation, question copy, publication, timed attempts, submission and results
@@ -148,18 +148,38 @@ For standalone order creation and manual reconciliation, explicitly supply the s
 The Dockerfile is `deploy/Dockerfile.learning` (build from repository root).
 Do not expose the staging host on the public gateway yet.
 
-The regional media-licensed progress write (PUT lesson progress), live/interactive classroom,
-playback authorization and recovery flows are still served by
-InternetRadio. The progress write is deliberately not mapped in the standalone
-host until an authenticated, trusted regional playback decision is available;
-never forward a raw client country header or bypass media entitlement checks.
+The standalone progress write uses a dedicated tenant/center/content-scoped media
+decision endpoint. The Platform/Media owner evaluates current publication, rights,
+regional policy and audience entitlement with the authenticated actor; the LMS
+still evaluates enrollment, course state, release and monotonic progress in its
+own transaction. A denied decision returns 404 and dependency failures return 503;
+offline lessons do not require the media decision. Self-reported progress is not
+verified playback.
+
+Regional progress is opt-in on both hosts: use the same
+`RegionalAccess__HlsEnabled`, `RegionalAccess__TrustedEdge__Enabled` and
+`Storage__HlsSegmentProxyEnabled` feature flags. The standalone LMS must receive
+requests directly from a dedicated, trusted edge that strips and overwrites
+`X-Kian-Edge-Country`. Configure `RegionalAccess__TrustedEdge__Peers__0` (and
+additional indexed values if needed) to that edge's actual connection IP, not
+an end-user or shared proxy address. Do not enable host-level forwarded-header
+processing before peer capture. Keep regional access disabled if this topology
+cannot be guaranteed. The LMS sends only its resolved country using the dedicated
+authenticated service contract; the raw client or edge header is not forwarded.
+The media service rejects a supplied country unless its own regional flags are
+enabled and the country is valid. Missing or untrusted country cannot authorize
+regional content. The service token must remain private and the internal routes
+must not be exposed to browsers.
+
+Live/interactive classroom, playback session authorization and recovery flows
+are still served by InternetRadio.
 The gateway is unchanged; do not enable concurrent production writers or remove
 the old host/worker registrations before routing and ownership tests pass.
 
 ## Required next phases — no production cutover yet
 
 1. Confirm grouped-runtime CI before enabling this layout outside isolated staging.
-2. Complete the independent Kian.Learning service beyond the 55 extracted routes. The current
+2. Complete the independent Kian.Learning service beyond the 56 extracted routes. The current
    InternetRadio API maps Learning, ClassroomPresence and ClassroomOperations
    routes when Learning and Library connections exist. Learning and Classroom
    handlers directly use Radio (tenant membership/rights), Library (playback

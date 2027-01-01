@@ -7,6 +7,7 @@ namespace Kian.Learning.Business;
 public static class LearningInternalCredential
 {
     public const string ConfigurationKey = "InternalServices:Learning:Token";
+    public const string VerifiedCountryHeader = "X-Kian-Learning-Verified-Country";
     public const string Header = "X-Kian-Learning-Service";
 
     public static bool IsValid(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigit);

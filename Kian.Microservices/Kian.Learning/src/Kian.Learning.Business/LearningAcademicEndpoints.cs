@@ -9,6 +9,7 @@ public static class LearningAcademicEndpoints
     {
         LearningCourseEndpoints.Map(group);
         LearningEnrollmentEndpoints.Map(group);
+        LearningProgressWriteEndpoints.Map(group);
         LearningCourseManagement.Map(group);
         LearningPathEndpoints.Map(group);
         LearningAnalytics.Map(group);

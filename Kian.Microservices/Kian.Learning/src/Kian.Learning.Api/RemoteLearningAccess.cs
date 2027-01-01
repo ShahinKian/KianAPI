@@ -5,6 +5,7 @@ using System.Net.Http.Headers;
 using System.Security.Claims;
 using System.Text.Json;
 using Kian.Core.Globalization;
+using Kian.InternetRadio.Api.Platform.Infrastructure;
 using Kian.Learning.Business;
 
 namespace Kian.Learning.Api;
@@ -34,10 +35,14 @@ internal sealed class RemoteLearningAccess(HttpClient client, IHttpContextAccess
         actor <= 0 ? Task.FromResult(false) :
         CheckAsync(user, $"api/v1/tenants/{tenant:D}/learning/internal/members/{actor.ToString(CultureInfo.InvariantCulture)}", cancellationToken);
 
-    private async Task<bool> CheckAsync(ClaimsPrincipal user, string path, CancellationToken cancellationToken)
+    public Task<bool> CanRecordMediaProgressAsync(HttpContext http, Guid tenant, Guid center, Guid content, CancellationToken cancellationToken) =>
+        CheckAsync(http.User, $"api/v1/tenants/{tenant:D}/learning/internal/centers/{center:D}/content/{content:D}/progress-access",
+            cancellationToken, TrustedRegionMiddleware.PlaybackCountry(http, http.RequestServices.GetRequiredService<IConfiguration>()));
+
+    private async Task<bool> CheckAsync(ClaimsPrincipal user, string path, CancellationToken cancellationToken, string? verifiedCountry = null)
     {
         if (user.Identity?.IsAuthenticated != true) return false;
-        using var response = await SendAsync(path, cancellationToken);
+        using var response = await SendAsync(path, cancellationToken, verifiedCountry);
         if (Denied(response.StatusCode)) return false;
         if (response.StatusCode != HttpStatusCode.NoContent) throw new LearningDependencyUnavailableException();
         return true;
@@ -78,7 +83,7 @@ internal sealed class RemoteLearningAccess(HttpClient client, IHttpContextAccess
     private static bool Denied(HttpStatusCode status) =>
         status is HttpStatusCode.NotFound or HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized;
 
-    private async Task<HttpResponseMessage> SendAsync(string path, CancellationToken ct)
+    private async Task<HttpResponseMessage> SendAsync(string path, CancellationToken ct, string? verifiedCountry = null)
     {
         var http = accessor.HttpContext;
         if (http is null || !AuthenticationHeaderValue.TryParse(http.Request.Headers.Authorization.ToString(), out var authorization) ||
@@ -89,6 +94,8 @@ internal sealed class RemoteLearningAccess(HttpClient client, IHttpContextAccess
         request.Headers.Authorization = authorization;
         if (!LearningInternalCredential.IsValid(credential.Token)) throw new LearningDependencyUnavailableException();
         request.Headers.Add(LearningInternalCredential.Header, credential.Token);
+        if (verifiedCountry is not null)
+            request.Headers.Add(LearningInternalCredential.VerifiedCountryHeader, verifiedCountry);
         var agent = http.Request.Headers.UserAgent.ToString();
         if (!string.IsNullOrEmpty(agent)) request.Headers.TryAddWithoutValidation("User-Agent", agent);
         var language = http.Request.Headers.AcceptLanguage.ToString();

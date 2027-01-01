@@ -11,7 +11,6 @@ internal static class LearningEndpoints
     {
         var g=app.MapGroup("/api/v1/tenants/{tenant:guid}/learning").RequireAuthorization().RequireRateLimiting("tenant-api");
         LearningAcademicEndpoints.Map(g);
-        LearningProgressWriteEndpoints.Map(g);
         ClassroomLiveEndpoints.Map(g);
         ClassroomInteractiveEndpoints.Map(g);
     }

@@ -1,5 +1,7 @@
 #nullable enable
 using System.Net;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using Kian.Core.Globalization;
 namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 
@@ -32,6 +34,6 @@ public sealed class TrustedRegionResolver
         if(!enabled)return null;
         var values=context.Request.Headers["X-Kian-Edge-Country"].Select(x=>x??"").ToArray();
         var country=TrustedRegion.Resolve(context.Items.TryGetValue(TrustedRegionPeerMiddleware.PeerKey,out var peer)?peer as IPAddress:null,peers,values);
-        return Kian.InternetRadio.Api.Platform.RegionalPriceEndpoints.ValidCountry(country)?country:null;
+        return TrustedRegion.IsTrustedCountry(country)?country:null;
     }
 }

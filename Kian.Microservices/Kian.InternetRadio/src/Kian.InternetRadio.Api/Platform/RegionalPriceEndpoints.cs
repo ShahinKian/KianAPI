@@ -16,14 +16,7 @@ public static class RegionalPriceEndpoints
     }
     private static Task<bool> Allowed(TenantAccess access,ClaimsPrincipal user,Guid tenant,CancellationToken ct)=>
         access.Companies(user,true).AnyAsync(x=>x.PublicId==tenant,ct);
-    private static readonly HashSet<string> Countries=CultureInfo.GetCultures(CultureTypes.SpecificCultures)
-        .Select(x=>CountryFromCulture(x.Name)).Where(x=>x is not null).Select(x=>x!).ToHashSet(StringComparer.Ordinal);
-    private static string? CountryFromCulture(string name)
-    {
-        try{return new RegionInfo(name).TwoLetterISORegionName;}
-        catch(ArgumentException){return null;}
-    }
-    internal static bool ValidCountry(string? value)=>value is {Length:2} && Countries.Contains(value);
+    internal static bool ValidCountry(string? value)=>TrustedRegion.IsKnownCountry(value);
     public sealed record Request(string Country,string Currency,decimal MonthlyPrice,DateTimeOffset StartsUtc,DateTimeOffset? EndsUtc);
     private static async Task<IResult> Create(Guid tenant,Guid plan,Request input,CommercialDbContext db,TenantAccess access,
         ClaimsPrincipal user,CancellationToken ct)

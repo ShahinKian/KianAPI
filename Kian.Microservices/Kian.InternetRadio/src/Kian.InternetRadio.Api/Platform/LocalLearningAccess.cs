@@ -26,6 +26,10 @@ internal sealed class LocalLearningAccess(TenantAccess access, LibraryDbContext 
     public Task<bool> CanAccessCenterAsync(ClaimsPrincipal user, Guid tenant, Guid center, bool requireOwner, CancellationToken cancellationToken) =>
         access.Centers(user, tenant, requireOwner).AnyAsync(row => row.PublicId == center, cancellationToken);
 
+    public Task<bool> CanRecordMediaProgressAsync(HttpContext http, Guid tenant, Guid center, Guid content, CancellationToken cancellationToken) =>
+        PlaybackAccess.CanRecordLearningProgressAsync(library, tenant, center, content, AudienceEntitlement.Actor(http.User),
+            PlaybackAccess.Region(http, http.RequestServices.GetRequiredService<IConfiguration>()), cancellationToken);
+
     public Task<bool> ContentMatchesAsync(ClaimsPrincipal user, Guid tenant, Guid center, Guid content, string kind, CancellationToken cancellationToken) =>
         library.Contents.AnyAsync(row => row.TenantId == tenant && row.Id == content && row.MediaKind == kind, cancellationToken);
 }

@@ -1,3 +1,6 @@
+#nullable enable
+using Kian.Core.Globalization;
+using Kian.InternetRadio.Api.Platform.Infrastructure;
 using Kian.InternetRadio.Api.Tenancy;
 using Kian.InternetRadio.DataAccess.Platform;
 using Kian.InternetRadio.DataAccess.Context;
@@ -30,6 +33,7 @@ internal static class LearningPlatformAccessEndpoints
         var centers = group.MapGroup("/centers/{center:guid}");
         centers.MapGet("/access", AccessAsync);
         centers.MapGet("/content/{content:guid}", ContentAsync);
+        centers.MapGet("/content/{content:guid}/progress-access", ProgressAccessAsync);
     }
 
     private static async Task<IResult> TenantAsync(Guid tenant, HttpContext http, TenantAccess access, CancellationToken ct) =>
@@ -59,6 +63,25 @@ internal static class LearningPlatformAccessEndpoints
             return Results.NotFound();
         var owner = await access.Centers(http.User, tenant, true).AnyAsync(row => row.PublicId == center, ct);
         return Results.Ok(new { allowed = true, owner, culture = System.Globalization.CultureInfo.CurrentUICulture.Name });
+    }
+
+    // This internal route accepts only the LMS service's verified region, never a raw edge/client header.
+    private static async Task<IResult> ProgressAccessAsync(Guid tenant, Guid center, Guid content, HttpContext http,
+        TenantAccess access, LibraryDbContext library, IConfiguration configuration, CancellationToken ct)
+    {
+        var supplied = http.Request.Headers[LearningInternalCredential.VerifiedCountryHeader];
+        string? country = null;
+        if (supplied.Count != 0)
+        {
+            if (supplied.Count != 1 || !TrustedRegion.IsTrustedCountry(supplied[0]) ||
+                !TrustedRegionMiddleware.PlaybackRegionEnabled(configuration))
+                return Results.NotFound();
+            country = supplied[0];
+        }
+        if (!await access.Centers(http.User, tenant).AnyAsync(row => row.PublicId == center, ct))
+            return Results.NotFound();
+        return await PlaybackAccess.CanRecordLearningProgressAsync(library, tenant, center, content,
+            AudienceEntitlement.Actor(http.User), country, ct) ? Results.NoContent() : Results.NotFound();
     }
 
     private static async Task<IResult> ContentAsync(Guid tenant, Guid center, Guid content, string kind,

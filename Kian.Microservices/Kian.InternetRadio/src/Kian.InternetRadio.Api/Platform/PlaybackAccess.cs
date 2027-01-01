@@ -26,9 +26,15 @@ public static class PlaybackAccess
                  db.AudiencePackageMemberships.Any(m=>m.TenantId==tenant && m.PackageId==link.PackageId && m.UserId==user &&
                      !m.Revoked && m.StartsUtc<=now && m.EndsUtc>now))),ct);
     internal static string? Region(HttpContext http,IConfiguration config)=>
-        config.GetValue<bool>("RegionalAccess:HlsEnabled") && config.GetValue<bool>("RegionalAccess:TrustedEdge:Enabled") &&
-        config.GetValue<bool>("Storage:HlsSegmentProxyEnabled")
-            ?http.Items[TrustedRegionMiddleware.ItemKey] as string:null;
+        TrustedRegionMiddleware.PlaybackCountry(http,config);
+
+    internal static async Task<bool> CanRecordLearningProgressAsync(LibraryDbContext library, Guid tenant, Guid center,
+        Guid content, long actor, string? country, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return actor > 0 && await IsPublishedAsync(library,tenant,center,content,now,ct,country) &&
+            await EntitledAsync(library,tenant,content,actor,now,ct);
+    }
 
     internal static async Task<bool> HlsAuthorizedAsync(LibraryDbContext db,PlaybackSession session,HttpContext http,
         IConfiguration config,DateTimeOffset now,CancellationToken ct)

@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Threading.RateLimiting;
 using Kian.InternetRadio.Api.Tenancy;
+using Kian.InternetRadio.Api.Platform.Infrastructure;
 using Kian.InternetRadio.DataAccess.Platform;
 using Kian.Learning.Api;
 using Kian.Learning.Business;
@@ -30,6 +31,12 @@ builder.Services.AddSingleton(new LearningServiceCredential(serviceToken!));
 TenantSecurity.AddTenantSecurity(builder.Services, builder.Configuration);
 builder.Services.AddDbContext<LearningDbContext>(options => LearningDatabase.Configure(options, connection));
 builder.Services.AddHttpContextAccessor();
+// Hosting-startup forwarded headers can rewrite the peer before application middleware.
+if (builder.Configuration.GetValue<bool>("RegionalAccess:TrustedEdge:Enabled") &&
+    (builder.Configuration.GetValue<bool>("FORWARDEDHEADERS_ENABLED") ||
+     builder.Configuration.GetValue<bool>("ASPNETCORE_FORWARDEDHEADERS_ENABLED")))
+    throw new InvalidOperationException("Regional LMS access requires the original edge connection peer.");
+builder.Services.AddSingleton<TrustedRegionResolver>();
 builder.Services.AddHttpClient<RemoteLearningAccess>(client =>
 {
     client.BaseAddress = platform;
@@ -49,6 +56,7 @@ builder.Services.AddRateLimiter(options =>
 });
 builder.Services.AddHealthChecks();
 var app = builder.Build();
+app.UseMiddleware<TrustedRegionPeerMiddleware>();
 app.Use(async (http, next) =>
 {
     try { await next(http); }
@@ -62,6 +70,7 @@ app.UseRouting();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
+app.UseMiddleware<TrustedRegionMiddleware>();
 app.MapHealthChecks("/health/live");
 var group = app.MapGroup("/api/v1/tenants/{tenant:guid}/learning").RequireAuthorization().RequireRateLimiting("tenant-api");
 LearningAcademicEndpoints.Map(group);

@@ -216,11 +216,13 @@ VALUES({variant},{tenant},{asset},N'HLS',N'fixture',N'master.m3u8',100,{now})",c
             }
             static void Check(bool success,string name)
             {if(!success)throw new InvalidOperationException("HTTP fixture failed: "+name);Console.WriteLine("Passed HTTP: "+name);}
-            async Task<HttpResponseMessage> InternalLearning(string path, long actor, string? credential)
+            async Task<HttpResponseMessage> InternalLearning(string path, long actor, string? credential, string? country=null, bool spoof=false)
             {
                 using var request=new HttpRequestMessage(HttpMethod.Get,path);
                 request.Headers.Authorization=new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer",Token(actor));
                 if(credential is not null) request.Headers.Add(LearningInternalCredential.Header,credential);
+                if(country is not null) request.Headers.Add(LearningInternalCredential.VerifiedCountryHeader,country);
+                if(spoof) request.Headers.Add("X-Kian-Edge-Country","DE");
                 return await client.SendAsync(request,ct);
             }
             var memberDecision=$"/api/v1/tenants/{tenant:D}/learning/internal/members/2";
@@ -243,6 +245,15 @@ VALUES({variant},{tenant},{asset},N'HLS',N'fixture',N'master.m3u8',100,{now})",c
                 Check(response.StatusCode==HttpStatusCode.NotFound,"LMS management denies foreign owner");
             using(var response=await InternalLearning(manageDecision,1,new string('a',64)))
                 Check(response.StatusCode==HttpStatusCode.NoContent,"LMS management verifies tenant owner");
+            var progressDecision=$"/api/v1/tenants/{tenant:D}/learning/internal/centers/{center:D}/content/{content:D}/progress-access";
+            using(var response=await InternalLearning(progressDecision,2,null))
+                Check(response.StatusCode==HttpStatusCode.NotFound,"media progress denies missing service credential");
+            using(var response=await InternalLearning(progressDecision,3,new string('a',64)))
+                Check(response.StatusCode==HttpStatusCode.NotFound,"media progress denies foreign caller");
+            using(var response=await InternalLearning(progressDecision,2,new string('a',64)))
+                Check(response.StatusCode==HttpStatusCode.NoContent,"media progress verifies published licensed content");
+            using(var response=await InternalLearning(progressDecision,2,new string('a',64),"DE"))
+                Check(response.StatusCode==HttpStatusCode.NotFound,"media progress denies asserted region when feature disabled");
             var initialCatalog=$"/api/v1/tenants/{tenant:D}/library/centers/{center:D}/catalog";
             using(var response=await Send(HttpMethod.Get,initialCatalog))
                 Check(response.StatusCode==HttpStatusCode.Unauthorized,"frontend catalog requires authentication");
@@ -710,6 +721,8 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 Check(r.StatusCode==HttpStatusCode.NoContent,"revoke grant");
             using(var r=await Send(HttpMethod.Put,Session(entitled)+"/progress",2,new {positionSeconds=0}))
                 Check(r.StatusCode==HttpStatusCode.NotFound,"revoked grant denies progress");
+            using(var response=await InternalLearning(progressDecision,2,new string('a',64)))
+                Check(response.StatusCode==HttpStatusCode.NotFound,"LMS media decision denies revoked grant");
             using(var r=await Send(HttpMethod.Delete,Session(entitled),2))
                 Check(r.StatusCode==HttpStatusCode.NoContent,"revoked grant session can close");
             using(var r=await Send(HttpMethod.Put,grantPath,1,new {startsUtc=grantNow.AddMinutes(-1),endsUtc=grantNow.AddHours(1)}))
@@ -2115,6 +2128,14 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 Check(r.StatusCode==HttpStatusCode.NotFound,"spoofed country denied");
             using(var r=await Send(HttpMethod.Put,Session(regionalSession)+"/heartbeat",2,spoof:true))
                 Check(r.StatusCode==HttpStatusCode.NotFound,"new regional restriction invalidates unpinned session");
+            using(var response=await InternalLearning(progressDecision,2,new string('a',64),spoof:true))
+                Check(response.StatusCode==HttpStatusCode.NotFound,"LMS media decision denies raw spoofed country");
+            app.Configuration["RegionalAccess:TrustedEdge:Enabled"]="true";
+            using(var response=await InternalLearning(progressDecision,2,new string('a',64),"FR"))
+                Check(response.StatusCode==HttpStatusCode.NotFound,"LMS media decision denies other region");
+            using(var response=await InternalLearning(progressDecision,2,new string('a',64),"DE"))
+                Check(response.StatusCode==HttpStatusCode.NoContent,"LMS media decision permits authorized service region");
+            app.Configuration["RegionalAccess:TrustedEdge:Enabled"]="false";
         }
         finally{await app.StopAsync(CancellationToken.None);}
     }
