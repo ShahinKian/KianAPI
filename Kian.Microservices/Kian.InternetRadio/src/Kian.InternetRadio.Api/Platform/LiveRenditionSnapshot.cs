@@ -12,7 +12,9 @@ internal static class LiveRenditionSnapshot
         return Path.Combine(Path.GetFullPath(root),tenant.ToString("N"),channel.ToString("N"),publisher.ToString("N"),generation.ToString("N"));
     }
 
-    internal static bool ValidResource(string resource)=>resource=="master.m3u8" || LiveRenditionOutput.ValidResource(resource);
+    internal static bool ValidResource(string resource)=>!string.IsNullOrEmpty(resource) && !resource.Any(char.IsControl) &&
+        string.Equals(Path.GetFileName(resource),resource,StringComparison.Ordinal) &&
+        (resource=="master.m3u8" || LiveRenditionOutput.ValidResource(resource));
 
     // Every existing component of the trusted volume path must be a real directory, not a link.
     internal static bool SafeDirectory(string path)
@@ -64,32 +66,63 @@ internal static class LiveRenditionSnapshot
         return bytes;
     }
 
-    // Only closed, validated graphs can be copied. Publish atomically using a sibling staging directory.
-    // The calling operator must provide a private, already provisioned parent directory.
-    internal static async Task<bool> PublishAsync(LiveRenditionOutput output,string target,bool rolling,CancellationToken ct,bool video=false)
+    // Publish only inside the operator-configured private root. All directory components
+    // below it are canonical GUIDs, never arbitrary database or client-supplied paths.
+    internal static async Task<bool> PublishAsync(LiveRenditionOutput output,string root,Guid tenant,Guid channel,
+        Guid publisher,Guid generation,bool rolling,CancellationToken ct,bool video=false)
     {
         if(!output.Validate(rolling,video))return false;
+        var target=DirectoryFor(root,tenant,channel,publisher,generation);
+        if(target is null)return false;
+        var fullRoot=Path.GetFullPath(root);
+        var expected=Path.Combine(tenant.ToString("N"),channel.ToString("N"),publisher.ToString("N"),generation.ToString("N"));
+        if(!string.Equals(Path.GetRelativePath(fullRoot,target),expected,StringComparison.Ordinal) || !SafeDirectory(fullRoot))return false;
         var parent=Path.GetDirectoryName(target);
-        if(parent is null || !SafeDirectory(parent) || Directory.Exists(target))return false;
+        if(parent is null || !SafeDirectory(parent) || Directory.Exists(target) || File.Exists(target))return false;
         var staging=Path.Combine(parent,".stage-"+Guid.NewGuid().ToString("N"));
+        if(Directory.Exists(staging) || File.Exists(staging))return false;
         if(OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
             Directory.CreateDirectory(staging,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
         else Directory.CreateDirectory(staging);
         try
         {
+            if(!SafeDirectory(staging))return false;
             foreach(var name in output.ReferencedResources(video))
             {
                 ct.ThrowIfCancellationRequested();
+                if(!ValidResource(name) || name.Any(char.IsControl) || !string.Equals(Path.GetFileName(name),name,StringComparison.Ordinal))return false;
+                var destination=Path.GetFullPath(Path.Combine(staging,name));
+                if(!string.Equals(Path.GetDirectoryName(destination),staging,StringComparison.Ordinal) || !SafeDirectory(staging))return false;
                 var bytes=await ReadAsync(output.DirectoryPath,name,ct);
-                if(bytes is null)return false;
-                await File.WriteAllBytesAsync(Path.Combine(staging,name),bytes,ct);
+                if(bytes is null || !SafeDirectory(staging))return false;
+                // SCS cannot infer the canonical GUID root, allowlisted basename and link checks above.
+#pragma warning disable SCS0018
+                await using var stream=new FileStream(destination,FileMode.CreateNew,FileAccess.Write,FileShare.None,16384,true);
+#pragma warning restore SCS0018
+                await stream.WriteAsync(bytes.AsMemory(),ct);
             }
+            if(!SafeDirectory(staging) || !SafeDirectory(parent) || Directory.Exists(target) || File.Exists(target))return false;
+            // Atomic move between siblings under the validated private parent; never overwrite.
+#pragma warning disable SCS0018
             Directory.Move(staging,target);
+#pragma warning restore SCS0018
             return true;
         }
         finally
         {
-            if(Directory.Exists(staging))Directory.Delete(staging,true);
+            if(Directory.Exists(staging) && SafeDirectory(staging))
+            {
+                // Never recursively delete a directory. Unexpected files or links are left for review.
+                var entries=new DirectoryInfo(staging).EnumerateFileSystemInfos().Take(41).ToArray();
+                if(entries.Length<=40 && entries.All(x=>x is FileInfo && (x.Attributes&FileAttributes.ReparsePoint)==0 && ValidResource(x.Name) && !x.Name.Any(char.IsControl)))
+                {
+                    foreach(var entry in entries)entry.Delete();
+                    // Staging is a server-generated GUID sibling in the verified private directory.
+#pragma warning disable SCS0018
+                    Directory.Delete(staging,false);
+#pragma warning restore SCS0018
+                }
+            }
         }
     }
 }

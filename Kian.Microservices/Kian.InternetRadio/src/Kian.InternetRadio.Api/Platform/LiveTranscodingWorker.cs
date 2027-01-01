@@ -158,7 +158,7 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
             if(!output.Validate(rolling,video))return false;
             if(snapshotRoot is null)return true;
             var target=LiveRenditionSnapshot.Provision(snapshotRoot,tenant,channel,publisher,lease);
-            return target is not null && await LiveRenditionSnapshot.PublishAsync(output,target,rolling,stop.Token,video);
+            return target is not null && await LiveRenditionSnapshot.PublishAsync(output,snapshotRoot,tenant,channel,publisher,lease,rolling,stop.Token,video);
         }
         finally
         {

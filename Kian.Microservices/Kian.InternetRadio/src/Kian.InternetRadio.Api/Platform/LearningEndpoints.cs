@@ -51,9 +51,12 @@ internal static class LearningEndpoints
         if(page is <1 or >1000 || size is <1 or >100)return Results.BadRequest();
         var owner=await access.Centers(user,tenant,true).AnyAsync(x=>x.PublicId==center,ct);
         var culture=System.Globalization.CultureInfo.CurrentUICulture.Name;
+        // Correlated FirstOrDefault is translated into SQL; the outer ToListAsync performs the I/O.
+#pragma warning disable AsyncFixer02
         return Results.Ok(await db.Courses.AsNoTracking().Where(x=>x.TenantId==tenant && x.CenterId==center && (owner || x.Status=="Published"))
             .OrderBy(x=>x.Title).ThenBy(x=>x.Id).Skip((page-1)*size).Take(size)
             .Select(x=>new{x.Id,Title=db.Translations.Where(t=>t.TenantId==tenant && t.CourseId==x.Id && t.Culture==culture).Select(t=>t.Title).FirstOrDefault()??x.Title,x.Status,x.Culture}).ToListAsync(ct));
+#pragma warning restore AsyncFixer02
     }
     private static async Task<IResult> Read(Guid tenant,Guid course,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct)
     {
@@ -68,9 +71,12 @@ internal static class LearningEndpoints
         var days=enrollment is null?-1:(int)(now-enrollment.StartsUtc).TotalDays;
         var culture=System.Globalization.CultureInfo.CurrentUICulture.Name;
         var translated=await db.Translations.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.CourseId==course && x.Culture==culture,ct);
+        // The translation subqueries are expression trees, not synchronous database calls.
+#pragma warning disable AsyncFixer02
         var modules=await db.Modules.AsNoTracking().Where(x=>x.TenantId==tenant && x.CourseId==course).OrderBy(x=>x.Position).Take(100).Select(x=>new{x.Id,x.Position,Title=db.ModuleTranslations.Where(t=>t.TenantId==tenant && t.CourseId==course && t.ModuleId==x.Id && t.Culture==culture).Select(t=>t.Title).FirstOrDefault()??x.Title}).ToListAsync(ct);
         var lessons=await db.Lessons.AsNoTracking().Where(x=>x.TenantId==tenant && x.CourseId==course).OrderBy(x=>x.ModuleId).ThenBy(x=>x.Position).Take(1000)
             .Select(x=>new{x.Id,x.ModuleId,Title=db.LessonTranslations.Where(t=>t.TenantId==tenant && t.CourseId==course && t.LessonId==x.Id && t.Culture==culture).Select(t=>t.Title).FirstOrDefault()??x.Title,x.Kind,x.Position,contentId=owner||(enrolled && !db.Releases.Any(r=>r.TenantId==tenant && r.CourseId==course && r.LessonId==x.Id && r.DelayDays>days))?x.ContentId:null}).ToListAsync(ct);
+#pragma warning restore AsyncFixer02
         var instructors=await db.Instructors.AsNoTracking().Where(x=>x.TenantId==tenant && x.CourseId==course).OrderBy(x=>x.DisplayName).ThenBy(x=>x.UserId).Take(50).Select(x=>new{x.DisplayName,x.Role}).ToListAsync(ct);
         var prerequisites=await db.Prerequisites.AsNoTracking().Where(x=>x.TenantId==tenant && x.CourseId==course).Select(x=>x.RequiredCourseId).Take(20).ToListAsync(ct);
         return Results.Ok(new{row.Id,row.CenterId,title=translated?.Title??row.Title,description=translated?.Description??row.Description,row.Status,row.RowVersion,enrolled,modules,lessons,instructors,prerequisites,prerequisitesVerified=prerequisites.Count==0 || await db.Completions.CountAsync(x=>x.TenantId==tenant && x.UserId==actor && x.RevokedUtc==null && prerequisites.Contains(x.CourseId),ct)==prerequisites.Count});

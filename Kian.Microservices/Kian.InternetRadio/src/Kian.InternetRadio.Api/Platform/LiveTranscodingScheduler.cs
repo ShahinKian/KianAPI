@@ -100,7 +100,7 @@ internal sealed class LiveTranscodingScheduler(IServiceScopeFactory scopes,LiveT
                         if(bytes is null)break;
                         await File.WriteAllBytesAsync(Path.Combine(copy.DirectoryPath,file.Name),bytes,ct);
                     }
-                    if(await LiveRenditionSnapshot.PublishAsync(copy,target,rolling,ct,video))
+                    if(await LiveRenditionSnapshot.PublishAsync(copy,archiveRoot,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value,rolling,ct,video))
                     {
                         if(!await LiveRecordingArchive.RegisterAsync(db,archiveRoot,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value,
                             tenantBytes,ct))

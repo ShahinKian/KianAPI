@@ -119,7 +119,10 @@ internal static class ClassroomEndpoints
         if(!await LearningPaths.Reviewer(tenant,course,db,access,user,false,ct) ||
             !await Sessions(db,tenant,course).AnyAsync(x=>x.Id==session,ct))return Results.NotFound();
         if(page is <1 or >1000 || size is <1 or >100)return Results.BadRequest();
+        // FirstOrDefault is translated inside EF's SQL expression tree; only ToListAsync executes I/O.
+#pragma warning disable AsyncFixer02
         return Results.Ok(await Seats(db,tenant,course,session).AsNoTracking().OrderBy(x=>x.UserId).Skip((page-1)*size).Take(size)
             .Select(x=>new{x.UserId,x.ReservedUtc,present=db.ClassroomAttendance.Where(a=>a.TenantId==tenant && a.CourseId==course && a.SessionId==session && a.UserId==x.UserId).Select(a=>(bool?)a.Present).FirstOrDefault()}).ToListAsync(ct));
+#pragma warning restore AsyncFixer02
     }
 }

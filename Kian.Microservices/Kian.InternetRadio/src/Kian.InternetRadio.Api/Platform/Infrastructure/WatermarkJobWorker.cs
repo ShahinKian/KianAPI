@@ -38,7 +38,7 @@ public sealed class WatermarkJobWorker(ConnectionFactory factory,IServiceScopeFa
                         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
                         var remaining=job.DeadlineUtc-DateTimeOffset.UtcNow;
                         if(remaining>TimeSpan.Zero) timeout.CancelAfter(remaining<TimeSpan.FromSeconds(40)?remaining:TimeSpan.FromSeconds(40));
-                        else timeout.Cancel();
+                        else await timeout.CancelAsync();
                         var result=await ProcessAsync(job,timeout.Token);
                         ok=result==1; transient=result==2;
                     }

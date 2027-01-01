@@ -93,7 +93,7 @@ public static class MediaReplicaEndpoints
         }
         catch(Amazon.S3.AmazonS3Exception ex) when(ex.StatusCode==System.Net.HttpStatusCode.NotFound) { return Results.NotFound(); }
         http.Response.Headers.CacheControl="private, no-store";
-        var url=target.Client.GetPreSignedURL(new Amazon.S3.Model.GetPreSignedUrlRequest
+        var url=await target.Client.GetPreSignedURLAsync(new Amazon.S3.Model.GetPreSignedUrlRequest
         { BucketName=target.Options.Bucket,Key=key,Verb=Amazon.S3.HttpVerb.GET,Expires=DateTime.UtcNow.AddMinutes(2) });
         return Results.Ok(new { url,expiresInSeconds=120,copy.Sha256,copy.VerifiedUtc });
     }

@@ -182,7 +182,7 @@ public static partial class HlsEndpoints
                         (rendition is null?"":$"&rendition={rendition}")+$"&segment={line}{versionQuery}");
                     continue;
                 }
-                content.AppendLine(storage.GetPreSignedURL(new GetPreSignedUrlRequest
+                content.AppendLine(await storage.GetPreSignedURLAsync(new GetPreSignedUrlRequest
                 {
                     BucketName = options.Bucket, Key = segmentPrefix + line, Verb = HttpVerb.GET, Expires = expires
                 }));

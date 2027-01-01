@@ -1110,16 +1110,21 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     var snapshotRoot=Path.Combine(Path.GetTempPath(),"kian-snapshot-fixture-"+Guid.NewGuid().ToString("N"));
                     try
                     {
-                        var target=LiveRenditionSnapshot.DirectoryFor(snapshotRoot,tenant,liveChannelId,pilotLease.Value,Guid.NewGuid())!;
+                        var snapshotGeneration=Guid.NewGuid();
+                        var target=LiveRenditionSnapshot.DirectoryFor(snapshotRoot,tenant,liveChannelId,pilotLease.Value,snapshotGeneration)!;
                         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                        Check(await LiveRenditionSnapshot.PublishAsync(output,target,false,ct),"atomic private snapshot publication");
-                        Check(!await LiveRenditionSnapshot.PublishAsync(output,target,false,ct),"snapshot cannot overwrite generation");
+                        Check(await LiveRenditionSnapshot.PublishAsync(output,snapshotRoot,tenant,liveChannelId,pilotLease.Value,snapshotGeneration,false,ct),"atomic private snapshot publication");
+                        Check(!await LiveRenditionSnapshot.PublishAsync(output,snapshotRoot,tenant,liveChannelId,pilotLease.Value,snapshotGeneration,false,ct),"snapshot cannot overwrite generation");
                         Check(await LiveRenditionSnapshot.ReadAsync(target,"a0_seg000000.ts",ct) is {Length:3},"private segment read");
                         Check(await LiveRenditionSnapshot.ReadAsync(target,"../master.m3u8",ct) is null,"snapshot traversal rejected");
-                        var provisioned=LiveRenditionSnapshot.Provision(snapshotRoot,tenant,liveChannelId,pilotLease.Value,Guid.NewGuid());
+                        Check(await LiveRenditionSnapshot.ReadAsync(target,"a0_seg000000.ts\n",ct) is null,"snapshot control character rejected");
+                        var provisionedGeneration=Guid.NewGuid();
+                        var provisioned=LiveRenditionSnapshot.Provision(snapshotRoot,tenant,liveChannelId,pilotLease.Value,provisionedGeneration);
                         Check(provisioned is not null,"private generation parent provisioned");
-                        Check(await LiveRenditionSnapshot.PublishAsync(output,provisioned!,false,ct),"provisioned publication");
+                        Check(await LiveRenditionSnapshot.PublishAsync(output,snapshotRoot,tenant,liveChannelId,pilotLease.Value,provisionedGeneration,false,ct),"provisioned publication");
                         Check(LiveRenditionSnapshot.DirectoryFor("relative",tenant,liveChannelId,pilotLease.Value,Guid.NewGuid()) is null,"relative snapshot root rejected");
+                        Check(!await LiveRenditionSnapshot.PublishAsync(output,"relative",tenant,liveChannelId,pilotLease.Value,Guid.NewGuid(),false,ct),"relative publication root rejected");
+                        Check(!await LiveRenditionSnapshot.PublishAsync(output,snapshotRoot,tenant,liveChannelId,pilotLease.Value,Guid.Empty,false,ct),"empty publication generation rejected");
                     }
                     finally{if(Directory.Exists(snapshotRoot))Directory.Delete(snapshotRoot,true);}
 
@@ -1811,7 +1816,7 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                             }
                             File.WriteAllText(Path.Combine(output.DirectoryPath,$"a{i}_index.m3u8"),manifest+"#EXT-X-ENDLIST\n");
                         }
-                        Check(await LiveRenditionSnapshot.PublishAsync(output,target,false,ct),"delivery fixture published");
+                        Check(await LiveRenditionSnapshot.PublishAsync(output,deliveryRoot,tenant,liveChannelId,pilotLease.Value,generation,false,ct),"delivery fixture published");
                     }
                     Check(await encoderAdmission.ReleaseAsync(tenant,generation,deliveryWorker,ct,"Completed"),"delivery fixture completed");
                     var recordingPath=streaming+$"/channels/{liveChannelId:D}/recordings";

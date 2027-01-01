@@ -44,7 +44,7 @@ public static class MediaPreviewEndpoints
         var file=format=="Thumbnail"?"thumbnail.jpg":"waveform.png";
         if (variant.ObjectPrefix!=prefix || variant.ManifestName!=file) return Results.NotFound();
         http.Response.Headers.CacheControl="private, no-store";
-        return Results.Ok(new { url=storage.GetPreSignedURL(new GetPreSignedUrlRequest
+        return Results.Ok(new { url=await storage.GetPreSignedURLAsync(new GetPreSignedUrlRequest
         { BucketName=options.Bucket,Key=prefix+file,Verb=HttpVerb.GET,Expires=DateTime.UtcNow.AddMinutes(2) }),expiresInSeconds=120 });
     }
 }
