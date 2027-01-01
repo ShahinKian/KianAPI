@@ -199,3 +199,14 @@ dotnet_diagnostic.HAA0601.severity = none
 [**/PublicTopLevelProgram.Generated.g.cs]
 generated_code = true
 dotnet_diagnostic.MA0048.severity = none
+
+# New LMS HTTP and shared course sources retain the same security analysis policy.
+[Kian.Microservices/Kian.Learning/src/Kian.Learning.Api/**/*.cs]
+generated_code = false
+dotnet_analyzer_diagnostic.category-Style.severity = suggestion
+dotnet_analyzer_diagnostic.category-Security.severity = error
+
+[Kian.Microservices/Kian.Learning/src/Kian.Learning.Business/**/*.cs]
+generated_code = false
+dotnet_analyzer_diagnostic.category-Style.severity = suggestion
+dotnet_analyzer_diagnostic.category-Security.severity = error

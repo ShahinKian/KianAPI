@@ -1,6 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <ProjectReference Include="../../../Kian.Learning/src/Kian.Learning.DataAccess/Kian.Learning.DataAccess.csproj" />
     <ProjectReference Include="..\Kian.InternetRadio.Domain\Kian.InternetRadio.Domain.csproj" />
   </ItemGroup>
 

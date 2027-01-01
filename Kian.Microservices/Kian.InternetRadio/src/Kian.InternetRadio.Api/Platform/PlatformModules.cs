@@ -39,6 +39,9 @@ public static class PlatformModules
             services.AddDbContext<LibraryDbContext>(options => ModuleDatabaseLayout.ConfigureSqlServer(options, library, configuration));
             services.AddHostedService<Kian.InternetRadio.Api.Platform.Infrastructure.PlaybackQualityRetentionWorker>();
         }
+        if (!string.IsNullOrWhiteSpace(configuration.GetConnectionString("Learning")) &&
+            !string.IsNullOrWhiteSpace(configuration.GetConnectionString("Library")))
+            services.AddScoped<Kian.Learning.Business.ILearningAccess, LocalLearningAccess>();
         if (HasDrmPackagingDependencies(configuration))
             services.AddScoped<Kian.InternetRadio.Api.Platform.Infrastructure.DrmPackagingProcessor>();
         if (configuration.GetConnectionString("Advertising") is { Length: > 0 } advertising)
@@ -72,6 +75,7 @@ public static class PlatformModules
         MapMedia(app);
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Library")))
         {
+            LearningPlatformAccessEndpoints.Map(app);
             LibraryEndpoints.Map(app);
             PlaybackEndpoints.Map(app);
             PlaybackWatermarkEndpoints.Map(app);

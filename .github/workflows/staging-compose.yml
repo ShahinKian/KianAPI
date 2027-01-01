@@ -2,7 +2,7 @@ name: Staging foundation validation
 on:
   push:
     branches: [feature/multitenant-aod-vod]
-    paths: ["deploy/staging/**", "deploy/local/**", "Kian.Tools/**", "deploy/Dockerfile.database-migrator", ".gitattributes", "deploy/Dockerfile.media-worker", "database/**", "Kian.Microservices/Kian.InternetRadio/**", "tests/ReleaseIntegration/staging-migrations.sh", "tests/ReleaseIntegration/backup-restore.sh", "tests/ReleaseIntegration/test_backup_restore.py", "tests/ReleaseIntegration/staging-proxy.sh", ".editorconfig", ".github/workflows/staging-compose.yml"]
+    paths: ["deploy/staging/**", "deploy/local/**", "Kian.Tools/**", "deploy/Dockerfile.database-migrator", ".gitattributes", "deploy/Dockerfile.media-worker", "database/**", "Kian.Microservices/Kian.InternetRadio/**", "Kian.Microservices/Kian.Learning/**", "deploy/Dockerfile.learning", "tests/GlobalizationEfIntegration/**", "tests/ReleaseIntegration/staging-migrations.sh", "tests/ReleaseIntegration/backup-restore.sh", "tests/ReleaseIntegration/test_backup_restore.py", "tests/ReleaseIntegration/staging-proxy.sh", ".editorconfig", ".github/workflows/staging-compose.yml"]
   pull_request:
     paths: ["deploy/staging/**", "deploy/local/**", "Kian.Tools/**", "deploy/Dockerfile.database-migrator", ".gitattributes", "database/**", "tests/ReleaseIntegration/staging-migrations.sh", "tests/ReleaseIntegration/staging-proxy.sh", "tests/ReleaseIntegration/test_backup_restore.py", ".github/workflows/staging-compose.yml"]
 permissions:
@@ -60,8 +60,12 @@ jobs:
           $errors = $null
           $null = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'deploy/local/Start-RadioModules.ps1'), [ref]$tokens, [ref]$errors)
           if ($errors.Count -ne 0) { $errors | Write-Error; exit 1 }
+      - name: Restore grouped EF runtime fixtures
+        timeout-minutes: 4
+        run: dotnet restore tests/GlobalizationEfIntegration/GlobalizationEfIntegration.csproj -p:Configuration=Release
       - name: Compile grouped EF runtime fixtures
-        run: dotnet build tests/GlobalizationEfIntegration/GlobalizationEfIntegration.csproj -c Release -p:TreatWarningsAsErrors=false -p:CodeAnalysisTreatWarningsAsErrors=false
+        timeout-minutes: 6
+        run: dotnet build tests/GlobalizationEfIntegration/GlobalizationEfIntegration.csproj --no-restore -c Release --disable-build-servers -m:1 -p:UseSharedCompilation=false -p:RunAnalyzersDuringBuild=false -p:RunAnalyzers=false -p:TreatWarningsAsErrors=false -p:CodeAnalysisTreatWarningsAsErrors=false
       - run: bash tests/ReleaseIntegration/staging-migrations.sh
       - name: Build native migration container and test plan without SQL
         run: |

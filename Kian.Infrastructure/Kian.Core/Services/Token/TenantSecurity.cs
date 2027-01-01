@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using System.Security.Claims;
 using Kian.Core.Services.Token;
 using Microsoft.AspNetCore.Authentication.JwtBearer;

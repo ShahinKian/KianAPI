@@ -19,6 +19,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../../../Kian.Learning/src/Kian.Learning.Business/Kian.Learning.Business.csproj" />
     <ProjectReference Include="..\Kian.InternetRadio.Business\Kian.InternetRadio.Business.csproj" />
   </ItemGroup>
 

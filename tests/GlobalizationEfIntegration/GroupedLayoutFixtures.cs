@@ -1,5 +1,6 @@
 #nullable enable
 using Kian.InternetRadio.DataAccess.Context;
+using Kian.Learning.DataAccess;
 using Kian.InternetRadio.DataAccess.Platform;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -78,6 +79,13 @@ internal static class GroupedLayoutFixtures
         _ = await med.ColdTransitions.AnyAsync();
         _ = await str.LiveFailoverEvents.AnyAsync();
         _ = await lms.Courses.AnyAsync();
+        await LearningDatabase.ValidateAsync(learning, prefix);
+        var standaloneOptions = new DbContextOptionsBuilder<LearningDbContext>();
+        LearningDatabase.Configure(standaloneOptions, learning);
+        await using var standaloneLms = new LearningDbContext(standaloneOptions.Options);
+        CheckSchema(standaloneLms, "learning");
+        _ = await standaloneLms.Courses.AnyAsync();
+        await RejectAsync(() => LearningDatabase.ValidateAsync(library, prefix), "standalone LMS cannot use Media DB");
         await using var legacyAgain = new LibraryDbContext(Options<LibraryDbContext>(library, legacy));
         Check(legacyAgain.Model.GetDefaultSchema() is null or "dbo", "legacy cache after grouped model");
 
