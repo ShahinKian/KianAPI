@@ -11,7 +11,8 @@ public static class DrmProtectionEndpoints
     public static void Map(WebApplication app)
     {
         var g=app.MapGroup("/api/v1/tenants/{tenant:guid}/drm").RequireAuthorization().RequireRateLimiting("tenant-api");
-        DrmPackagingEndpoints.Map(g);
+        if (PlatformModules.HasDrmPackagingDependencies(app.Configuration))
+            DrmPackagingEndpoints.Map(g);
         DrmVerificationEndpoints.Map(g);
         g.MapGet("/policy",Read);
         g.MapPut("/policy",Save).RequireAuthorization("PlatformAdmin");

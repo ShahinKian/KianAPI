@@ -19,7 +19,6 @@ public static class PlatformModules
         });
         services.AddSingleton<Kian.InternetRadio.Api.Platform.Infrastructure.IDrmLicenseProvider,
             Kian.InternetRadio.Api.Platform.Infrastructure.HttpDrmLicenseProvider>();
-        services.AddScoped<Kian.InternetRadio.Api.Platform.Infrastructure.DrmPackagingProcessor>();
         services.AddScoped<Kian.InternetRadio.Api.Platform.Infrastructure.DrmStructuralVerifier>();
         services.AddScoped<Kian.InternetRadio.Api.Platform.Infrastructure.MediaStorageQuota>();
         services.AddScoped<Kian.InternetRadio.Api.Platform.Infrastructure.MediaReferenceCheck>();
@@ -40,6 +39,8 @@ public static class PlatformModules
             services.AddDbContext<LibraryDbContext>(options => options.UseSqlServer(library));
             services.AddHostedService<Kian.InternetRadio.Api.Platform.Infrastructure.PlaybackQualityRetentionWorker>();
         }
+        if (HasDrmPackagingDependencies(configuration))
+            services.AddScoped<Kian.InternetRadio.Api.Platform.Infrastructure.DrmPackagingProcessor>();
         if (configuration.GetConnectionString("Advertising") is { Length: > 0 } advertising)
         {
             services.AddDbContext<AdvertisingDbContext>(options => options.UseSqlServer(advertising));
@@ -57,6 +58,10 @@ public static class PlatformModules
         if (configuration.GetConnectionString("Streaming") is { Length: > 0 } streaming)
             services.AddDbContext<StreamingDbContext>(options => options.UseSqlServer(streaming));
     }
+
+    internal static bool HasDrmPackagingDependencies(IConfiguration configuration) =>
+        !string.IsNullOrWhiteSpace(configuration.GetConnectionString("Library")) &&
+        !string.IsNullOrWhiteSpace(configuration.GetConnectionString("Media"));
 
     public static void Map(WebApplication app)
     {
