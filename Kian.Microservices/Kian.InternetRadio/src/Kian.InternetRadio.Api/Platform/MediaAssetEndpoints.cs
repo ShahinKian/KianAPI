@@ -65,12 +65,9 @@ public static class MediaAssetEndpoints
             await new MultipartMediaStore(target.Client,target.Options).UploadServerAsync(tenant,row.Id,mediaType,stream,length,ct);
         }
         else row.StorageKey = await storage.UploadAsync(tenant, row.Id, stream, mediaType, ct);
-        if(sourceSha256 is not null)
-        {
-            // Verify stored bytes, not ETag (multipart/S3-compatible ETags need not be hashes).
-            if(!await storage.VerifyAsync(tenant,row.Id,length,sourceSha256,ct))
-                return Results.Conflict("Stored capture hash mismatch; reconciliation required.");
-        }
+        // Verify stored bytes, not ETag (multipart/S3-compatible ETags need not be hashes).
+        if(sourceSha256 is not null && !await storage.VerifyAsync(tenant,row.Id,length,sourceSha256,ct))
+            return Results.Conflict("Stored capture hash mismatch; reconciliation required.");
         if(stillAllowed is not null && !await stillAllowed(ct))return Results.Conflict("Capture authorization changed; reconciliation required.");
         // Upload is not publication. A trusted media processor must validate and mark Ready.
         row.Status = "Uploaded";

@@ -5,8 +5,6 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 
-public sealed record InventoryObject(string Key,long SizeBytes,string Classification);
-public sealed record InventoryPage(IReadOnlyList<InventoryObject> Objects,string? ContinuationToken,long PageBytes);
 
 public sealed class MediaInventoryService(MediaStorageRouter router)
 {

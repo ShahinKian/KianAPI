@@ -4,7 +4,6 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Kian.InternetRadio.Api.Tenancy;
 
-public enum MembershipOutcome { Applied, NotFound, LastOwner }
 
 public sealed class TenantMembershipService(RadioDbContext db)
 {

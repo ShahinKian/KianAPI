@@ -9,7 +9,10 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Kian.InternetRadio.Api.Platform;
 
+// This partial declaration keeps irreversible disposal operations separate from endpoint routing.
+#pragma warning disable MA0048
 public static partial class MediaReplicaDisposalEndpoints
+#pragma warning restore MA0048
 {
     private static async Task<bool> PrimaryExistsAsync(MediaAssetDbContext db,MediaStorageRouter router,MediaReplicaDisposal hold,CancellationToken ct)
     {
@@ -79,10 +82,10 @@ public static partial class MediaReplicaDisposalEndpoints
         var page=await target.Client.ListObjectsV2Async(new ListObjectsV2Request
             { BucketName=target.Options.Bucket,Prefix=hold.ObjectPrefix,MaxKeys=100 },ct);
         var objects=page.S3Objects??[];
-        foreach(var item in objects)
+        foreach(var key in objects.Select(item=>item.Key))
         {
-            if(!item.Key.StartsWith(hold.ObjectPrefix,StringComparison.Ordinal) ||
-                (string.Equals(hold.Kind, "Original", StringComparison.Ordinal) ? !string.Equals(item.Key, hold.ObjectPrefix, StringComparison.Ordinal) : !AllowedHlsName(item.Key[hold.ObjectPrefix.Length..])))
+            if(!key.StartsWith(hold.ObjectPrefix,StringComparison.Ordinal) ||
+                (string.Equals(hold.Kind, "Original", StringComparison.Ordinal) ? !string.Equals(key, hold.ObjectPrefix, StringComparison.Ordinal) : !AllowedHlsName(key[hold.ObjectPrefix.Length..])))
                 return Results.Conflict("Unexpected object; manual review required.");
         }
         if(!hold.DeletionStarted) { hold.DeletionStarted=true; await db.SaveChangesAsync(ct); }

@@ -63,35 +63,7 @@ public static class PlatformModules
         TenantBootstrapEndpoints.Map(app);
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Notifications")))
             NotificationEndpoints.Map(app);
-        if (app.Services.GetService<Kian.InternetRadio.Api.Platform.Infrastructure.IPrivateMediaStore>() != null &&
-            !string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Media")) &&
-            !string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Library")))
-        {
-            MediaAssetEndpoints.Map(app);
-            MultipartMediaEndpoints.Map(app);
-            HlsEndpoints.Map(app);
-            DrmPlaybackEndpoints.Map(app);
-            MediaPreviewEndpoints.Map(app);
-            MediaCoverEndpoints.Map(app);
-            MediaCaptionEndpoints.Map(app);
-            MediaTrackEndpoints.Map(app);
-            MediaWatermarkEndpoints.Map(app);
-            MediaJobEndpoints.Map(app);
-            MediaInventoryEndpoints.Map(app);
-            MediaStorageLocationEndpoints.Map(app);
-            MediaQuarantineEndpoints.Map(app);
-            MediaRetentionEndpoints.Map(app);
-            MediaVariantDisposalEndpoints.Map(app);
-            MediaReplicaEndpoints.Map(app);
-            MediaColdRestoreEndpoints.Map(app);
-            HlsColdRestoreEndpoints.Map(app);
-            MediaColdTransitionEndpoints.Map(app);
-            MediaRelocationEndpoints.Map(app);
-            MediaVariantReplicaEndpoints.Map(app);
-            MediaVariantRelocationEndpoints.Map(app);
-            MediaReplicaDisposalEndpoints.Map(app);
-            MediaCapacityReconciliationEndpoints.Map(app);
-        }
+        MapMedia(app);
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Library")))
         {
             LibraryEndpoints.Map(app);
@@ -121,6 +93,38 @@ public static class PlatformModules
         {
             StreamingEndpoints.Map(app);
             BroadcastEndpoints.Map(app);
+        }
+    }
+    private static void MapMedia(WebApplication app)
+    {
+        if (app.Services.GetService<Kian.InternetRadio.Api.Platform.Infrastructure.IPrivateMediaStore>() != null &&
+            !string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Media")) &&
+            !string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Library")))
+        {
+            MediaAssetEndpoints.Map(app);
+            MultipartMediaEndpoints.Map(app);
+            HlsEndpoints.Map(app);
+            DrmPlaybackEndpoints.Map(app);
+            MediaPreviewEndpoints.Map(app);
+            MediaCoverEndpoints.Map(app);
+            MediaCaptionEndpoints.Map(app);
+            MediaTrackEndpoints.Map(app);
+            MediaWatermarkEndpoints.Map(app);
+            MediaJobEndpoints.Map(app);
+            MediaInventoryEndpoints.Map(app);
+            MediaStorageLocationEndpoints.Map(app);
+            MediaQuarantineEndpoints.Map(app);
+            MediaRetentionEndpoints.Map(app);
+            MediaVariantDisposalEndpoints.Map(app);
+            MediaReplicaEndpoints.Map(app);
+            MediaColdRestoreEndpoints.Map(app);
+            HlsColdRestoreEndpoints.Map(app);
+            MediaColdTransitionEndpoints.Map(app);
+            MediaRelocationEndpoints.Map(app);
+            MediaVariantReplicaEndpoints.Map(app);
+            MediaVariantRelocationEndpoints.Map(app);
+            MediaReplicaDisposalEndpoints.Map(app);
+            MediaCapacityReconciliationEndpoints.Map(app);
         }
     }
 }

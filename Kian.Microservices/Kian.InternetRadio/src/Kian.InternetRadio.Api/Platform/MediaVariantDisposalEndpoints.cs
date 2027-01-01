@@ -99,10 +99,10 @@ public static class MediaVariantDisposalEndpoints
         var page=await target.Client.ListObjectsV2Async(new ListObjectsV2Request
             { BucketName=target.Options.Bucket,Prefix=hold.ObjectPrefix,MaxKeys=100 },ct);
         var objects=page.S3Objects??[];
-        foreach(var item in objects)
+        foreach(var key in objects.Select(item=>item.Key))
         {
-            if(!item.Key.StartsWith(hold.ObjectPrefix,StringComparison.Ordinal) ||
-                !System.Text.RegularExpressions.Regex.IsMatch(item.Key[hold.ObjectPrefix.Length..],
+            if(!key.StartsWith(hold.ObjectPrefix,StringComparison.Ordinal) ||
+                !System.Text.RegularExpressions.Regex.IsMatch(key[hold.ObjectPrefix.Length..],
                     @"^(master\.m3u8|((v[0-9]{1,4}|[as][0-7])/)?(index\.m3u8|seg[0-9]{6}\.(ts|vtt)))$", System.Text.RegularExpressions.RegexOptions.ExplicitCapture, TimeSpan.FromSeconds(1)))
                 return Results.Conflict("Unexpected object; manual review required.");
         }

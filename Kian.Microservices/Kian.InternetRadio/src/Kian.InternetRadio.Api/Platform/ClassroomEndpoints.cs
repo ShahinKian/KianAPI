@@ -13,7 +13,7 @@ internal static class ClassroomEndpoints
         g.MapGet("/courses/{course:guid}/sessions",List);
         g.MapPut("/courses/{course:guid}/sessions/{session:guid}/seat",Reserve);
         g.MapDelete("/courses/{course:guid}/sessions/{session:guid}/seat",Release);
-        g.MapPut("/courses/{course:guid}/sessions/{session:guid}/status",Status);
+        g.MapPut("/courses/{course:guid}/sessions/{session:guid}/status",UpdateStatus);
         g.MapPut("/courses/{course:guid}/sessions/{session:guid}/attendance/{actor:long}",Attendance);
         g.MapGet("/courses/{course:guid}/sessions/{session:guid}/attendance",Roster);
     }
@@ -81,7 +81,7 @@ internal static class ClassroomEndpoints
         await tx.CommitAsync(ct);return count==1?Results.NoContent():Results.NotFound();
     }
     public sealed record StatusInput(string Status,byte[]? RowVersion);
-    private static async Task<IResult> Status(Guid tenant,Guid course,Guid session,StatusInput input,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,CancellationToken ct)
+    private static async Task<IResult> UpdateStatus(Guid tenant,Guid course,Guid session,StatusInput input,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,CancellationToken ct)
     {
         if(await LearningEndpoints.Allowed(db,access,user,tenant,course,true,ct) is null)return Results.NotFound();
         var row=await Sessions(db,tenant,course).SingleOrDefaultAsync(x=>x.Id==session,ct);

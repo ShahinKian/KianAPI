@@ -45,9 +45,12 @@ internal static class LiveFailover
         var previous=await db.LivePublisherLeases.AsNoTracking().Where(x=>x.TenantId==current.TenantId &&
             x.ChannelId==current.ChannelId && x.EndedUtc!=null && x.Id!=current.Id)
             .OrderByDescending(x=>x.StartedUtc).ThenByDescending(x=>x.Id).FirstOrDefaultAsync(ct);
+        string kind;
+        if(previous is null)kind="Initial";
+        else kind=previous.SourceId==current.SourceId?"Reconnect":"SourceChanged";
         db.LiveFailoverEvents.Add(new LiveFailoverEvent{TenantId=current.TenantId,ChannelId=current.ChannelId,
             PublisherLeaseId=current.Id,PreviousPublisherLeaseId=previous?.Id,SourceId=current.SourceId,
             PreviousSourceId=previous?.SourceId,OccurredUtc=now,
-            Kind=previous is null?"Initial":previous.SourceId==current.SourceId?"Reconnect":"SourceChanged"});
+            Kind=kind});
     }
 }

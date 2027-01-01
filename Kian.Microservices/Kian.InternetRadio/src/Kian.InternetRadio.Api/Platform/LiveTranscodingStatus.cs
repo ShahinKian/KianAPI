@@ -22,7 +22,11 @@ internal static class LiveTranscodingStatus
             .OrderByDescending(x=>x.StartedUtc).ThenByDescending(x=>x.Id).FirstOrDefaultAsync(ct);
         var current=latest is not null && latest.EndedUtc is null && latest.ExpiresUtc>now &&
             await LiveRuntimeEndpoints.ReadyLeases(db,tenant,now).AnyAsync(x=>x.ChannelId==channel && x.Id==latest.PublisherLeaseId,ct);
-        return Results.Ok(new {channel,status=current?"Reserved":latest is null?"Idle":latest.EndedUtc is not null?"Ended":"Inactive",
+        string status;
+        if(current)status="Reserved";
+        else if(latest is null)status="Idle";
+        else status=latest.EndedUtc is not null?"Ended":"Inactive";
+        return Results.Ok(new {channel,status,
             units=current?latest!.Units:0,heartbeatUtc=latest?.HeartbeatUtc,expiresUtc=latest?.ExpiresUtc,
             endedUtc=latest?.EndedUtc,endReason=latest?.EndReason,checkedUtc=now,executionAvailable=false});
     }

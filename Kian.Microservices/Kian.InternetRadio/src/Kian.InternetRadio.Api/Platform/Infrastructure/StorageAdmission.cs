@@ -56,8 +56,8 @@ public static class StorageAdmission
             x.Code, Free=(decimal)x.CapacityBytes-(originals.FirstOrDefault(a=>string.Equals(a.Code, x.Code, StringComparison.Ordinal))?.Bytes??0)
                 -(reservations.FirstOrDefault(a=>string.Equals(a.Code, x.Code, StringComparison.Ordinal))?.Bytes??0)-(variants.FirstOrDefault(a=>string.Equals(a.Code, x.Code, StringComparison.Ordinal))?.Bytes??0)-(copies.FirstOrDefault(a=>string.Equals(a.Code, x.Code, StringComparison.Ordinal))?.Bytes??0)-(variantCopies.FirstOrDefault(a=>string.Equals(a.Code, x.Code, StringComparison.Ordinal))?.Bytes??0)-(moves.FirstOrDefault(a=>string.Equals(a.Code, x.Code, StringComparison.Ordinal))?.Bytes??0)-(variantMoves.FirstOrDefault(a=>string.Equals(a.Code, x.Code, StringComparison.Ordinal))?.Bytes??0)
         }).Where(x=>x.Free>=bytes).OrderByDescending(x=>x.Free).ThenBy(x=>x.Code,StringComparer.Ordinal);
-        foreach(var candidate in ranked)
-            if(await StorageRegionPolicy.AllowsAsync(db,tenant,candidate.Code,ct) && await FitsAsync(db,candidate.Code,bytes,ct)) return candidate.Code;
+        foreach(var code in ranked.Select(candidate=>candidate.Code))
+            if(await StorageRegionPolicy.AllowsAsync(db,tenant,code,ct) && await FitsAsync(db,code,bytes,ct)) return code;
         return null;
     }
 }

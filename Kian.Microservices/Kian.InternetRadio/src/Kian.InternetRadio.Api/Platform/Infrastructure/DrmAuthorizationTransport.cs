@@ -24,6 +24,3 @@ public static class DrmAuthorizationTransport
         catch(OperationCanceledException) when(!ct.IsCancellationRequested) { throw new DrmVerificationUnavailableException(); }
     }
 }
-public sealed class DrmVerificationDeniedException:Exception { }
-
-public sealed class DrmVerificationUnavailableException:Exception { }

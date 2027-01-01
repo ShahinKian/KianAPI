@@ -45,7 +45,7 @@ internal static class DurableCaptureMultipart
                 await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);
             }
             if(row.TenantId!=tenant || row.ContentId!=content || row.SizeBytes!=length || !string.Equals(row.StorageKey, MultipartMediaStore.Key(tenant,asset), StringComparison.Ordinal) ||
-                !string.Equals(row.Status, "Pending", StringComparison.Ordinal) || !string.Equals(journal?.ServerSourceSha256, digest, StringComparison.Ordinal))return Results.Conflict("Capture journal mismatch.");
+                !string.Equals(row.Status, "Pending", StringComparison.Ordinal) || journal is null || !string.Equals(journal.ServerSourceSha256, digest, StringComparison.Ordinal))return Results.Conflict("Capture journal mismatch.");
             if(journal.ExpiresUtc<=DateTimeOffset.UtcNow)return Results.StatusCode(410);
             if(recoveryOnly)
             {

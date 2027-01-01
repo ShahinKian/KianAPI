@@ -124,6 +124,8 @@ public sealed class ColdTransitionObserver(IServiceScopeFactory scopes,MediaStor
             catch(AmazonS3Exception ex) when(ex.StatusCode==System.Net.HttpStatusCode.NotFound)
             { return new("Missing",count,"ObjectNotFound"); }
         }
-        return new(count==job.ObjectCount?"Confirmed":count==0?"Pending":"Partial",count);
+        var state=count==0?"Pending":"Partial";
+        if(count==job.ObjectCount)state="Confirmed";
+        return new(state,count);
     }
 }

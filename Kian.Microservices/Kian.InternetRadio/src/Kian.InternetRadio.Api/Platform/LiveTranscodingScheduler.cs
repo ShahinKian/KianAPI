@@ -80,7 +80,8 @@ internal sealed class LiveTranscodingScheduler(IServiceScopeFactory scopes,LiveT
         // Rolling probe uses a bounded longer initial transport window; never renew the transport itself.
         var video=string.Equals(candidate.MediaKind, "Video", StringComparison.Ordinal);
         rolling=rolling&&!video;
-        var units=video?LiveVideoProbe.MaximumUnits:outputProbe?2:LiveTranscodingWorker.Cost([profile]);
+        var units=LiveVideoProbe.MaximumUnits;
+        if(!video)units=outputProbe?2:LiveTranscodingWorker.Cost([profile]);
         var global=config.GetValue("LiveStreaming:Transcoding:GlobalUnits",4);
         var tenant=config.GetValue("LiveStreaming:Transcoding:TenantUnits",2);
         var claim=await admission.ClaimAsync(candidate.TenantId,candidate.ChannelId,candidate.Id,workerId,units,global,tenant,ct,rolling||video||capture?25:10);
@@ -97,18 +98,15 @@ internal sealed class LiveTranscodingScheduler(IServiceScopeFactory scopes,LiveT
                 if(target is not null && !Directory.Exists(target))
                 {
                     using var copy=LiveRenditionOutput.Create(claim.Value);
-                    foreach(var file in new DirectoryInfo(sourcePath).EnumerateFiles().Take(41))
+                    foreach(var name in new DirectoryInfo(sourcePath).EnumerateFiles().Take(41).Select(file=>file.Name))
                     {
-                        var bytes=await LiveRenditionSnapshot.ReadAsync(sourcePath,file.Name,ct);
+                        var bytes=await LiveRenditionSnapshot.ReadAsync(sourcePath,name,ct);
                         if(bytes is null)break;
-                        await File.WriteAllBytesAsync(Path.Combine(copy.DirectoryPath,file.Name),bytes,ct);
+                        await File.WriteAllBytesAsync(Path.Combine(copy.DirectoryPath,name),bytes,ct);
                     }
-                    if(await LiveRenditionSnapshot.PublishAsync(copy,archiveRoot,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value,rolling,ct,video))
-                    {
-                        if(!await LiveRecordingArchive.RegisterAsync(db,archiveRoot,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value,
-                            tenantBytes,ct))
-                            LiveRenditionSnapshot.DeleteGeneration(archiveRoot,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value);
-                    }
+                    if(await LiveRenditionSnapshot.PublishAsync(copy,archiveRoot,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value,rolling,ct,video) &&
+                        !await LiveRecordingArchive.RegisterAsync(db,archiveRoot,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value,tenantBytes,ct))
+                        LiveRenditionSnapshot.DeleteGeneration(archiveRoot,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value);
                 }
             }
         }

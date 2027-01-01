@@ -1,9 +1,5 @@
 namespace Kian.InternetRadio.Api.Platform;
 
-// All positions are in content time, never in wall-clock time.
-public sealed record BroadcastBreak(int ContentOffsetSeconds, int ReservedSeconds);
-public sealed record BroadcastSegment(string Kind, int ContentOffsetSeconds, int StartOffsetSeconds, int DurationSeconds);
-public sealed record BroadcastAdPlan(int NetSeconds, int ReservedAdSeconds, int GrossSeconds, IReadOnlyList<BroadcastSegment> Segments);
 
 public static class BroadcastAdPlanner
 {

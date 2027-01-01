@@ -114,8 +114,12 @@ public static class ContentAccessEndpoints
             _=>query
         };
         var rows=await query.OrderBy(x=>x.UserId).Take(size+1).ToListAsync(ct);
-        var items=rows.Take(size).Select(x=>new {x.UserId,x.StartsUtc,x.EndsUtc,x.ActorId,x.RowVersion,
-            state=x.EndsUtc<=now?"Expired":x.StartsUtc>now?"Scheduled":"Active"}).ToArray();
+        var items=rows.Take(size).Select(x=>
+        {
+            var itemState=x.StartsUtc>now?"Scheduled":"Active";
+            if(x.EndsUtc<=now)itemState="Expired";
+            return new {x.UserId,x.StartsUtc,x.EndsUtc,x.ActorId,x.RowVersion,state=itemState};
+        }).ToArray();
         return Results.Ok(new {items,hasMore=rows.Count>size,nextAfterUserId=rows.Count>size?(long?)items[^1].UserId:null});
     }
     private static async Task<IResult> Audit(Guid tenant,Guid content,LibraryDbContext db,TenantPermissionService permissions,

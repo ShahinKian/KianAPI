@@ -3,7 +3,7 @@ using Amazon.S3.Model;
 
 namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 
-public sealed record UploadedMediaPart(int Number, string ETag, long Size);
+
 public sealed class MultipartMediaStore(IAmazonS3 client, PrivateMediaOptions options)
 {
     public static string Key(Guid tenant, Guid asset) => $"tenants/{tenant:D}/assets/{asset:D}/original";
@@ -93,7 +93,7 @@ public sealed class MultipartMediaStore(IAmazonS3 client, PrivateMediaOptions op
         }
         await CompleteAsync(tenant,asset,id,parts,ct);
     }
-    internal static bool ValidServerParts(List<UploadedMediaPart> parts,long length)
+    internal static bool ValidServerParts(IReadOnlyList<UploadedMediaPart> parts,long length)
     {
         if(length<=0 || length>2L*1024*1024*1024 || parts.Count>128)return false;
         var count=(length+ServerPartSize-1)/ServerPartSize;
@@ -108,7 +108,7 @@ public sealed class MultipartMediaStore(IAmazonS3 client, PrivateMediaOptions op
             PartNumber = number, Verb = HttpVerb.PUT, Expires = DateTime.UtcNow.AddMinutes(5)
         });
 
-    public async Task<List<UploadedMediaPart>> PartsAsync(Guid tenant, Guid asset, string uploadId, CancellationToken ct)
+    public async Task<IReadOnlyList<UploadedMediaPart>> PartsAsync(Guid tenant, Guid asset, string uploadId, CancellationToken ct)
     {
         var result = new List<UploadedMediaPart>();
         var request = new ListPartsRequest { BucketName = options.Bucket, Key = Key(tenant,asset), UploadId = uploadId };
@@ -126,7 +126,7 @@ public sealed class MultipartMediaStore(IAmazonS3 client, PrivateMediaOptions op
         }
     }
 
-    public async Task CompleteAsync(Guid tenant, Guid asset, string uploadId, List<UploadedMediaPart> parts, CancellationToken ct)
+    public async Task CompleteAsync(Guid tenant, Guid asset, string uploadId, IReadOnlyList<UploadedMediaPart> parts, CancellationToken ct)
     {
         await client.CompleteMultipartUploadAsync(new CompleteMultipartUploadRequest
         {

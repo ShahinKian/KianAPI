@@ -6,8 +6,6 @@ using System.Xml.Linq;
 
 namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 
-public sealed record DrmArtifactEntry(string Id,string Kind,string Sha256,int Length);
-public sealed record DrmArtifactInventory(Guid TenantId,Guid AssetId,string PackageRef,string Scheme,DrmArtifactEntry[] Artifacts);
 
 // Versioned canonical inventory commitment. Explicit, deliberately narrow VOD manifest profiles.
 public static class DrmInventoryValidator
@@ -62,7 +60,7 @@ public static class DrmInventoryValidator
             throw new InvalidDataException("Unknown or incompatible manifest artifact.");
         used.Add(id!);
     }
-    public static HashSet<string> ValidateDash(byte[] bytes,DrmArtifactInventory inventory,List<ManifestBinding>? bindings=null)
+    public static IReadOnlySet<string> ValidateDash(byte[] bytes,DrmArtifactInventory inventory,ICollection<ManifestBinding>? bindings=null)
     {
         if(bytes.Length is <1 or >524288) throw new InvalidDataException("Manifest size.");
         var entries=inventory.Artifacts.ToDictionary(x=>x.Id,StringComparer.Ordinal);
@@ -120,7 +118,7 @@ public static class DrmInventoryValidator
         }
         return used;
     }
-    public static HashSet<string> ValidateHls(byte[] bytes,DrmArtifactInventory inventory,List<ManifestBinding>? bindings=null)
+    public static IReadOnlySet<string> ValidateHls(byte[] bytes,DrmArtifactInventory inventory,ICollection<ManifestBinding>? bindings=null)
     {
         if(bytes.Length is <1 or >524288 || !string.Equals(inventory.Scheme, "cbcs", StringComparison.Ordinal)) throw new InvalidDataException("Unsupported HLS.");
         var entries=inventory.Artifacts.ToDictionary(x=>x.Id,StringComparer.Ordinal);

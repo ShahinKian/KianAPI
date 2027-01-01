@@ -35,25 +35,3 @@ public sealed class TrustedRegionResolver
         return Kian.InternetRadio.Api.Platform.RegionalPriceEndpoints.ValidCountry(country)?country:null;
     }
 }
-public sealed class TrustedRegionMiddleware(RequestDelegate next)
-{
-    internal const string ItemKey="Kian.TrustedRegion";
-    public async Task InvokeAsync(HttpContext context,TrustedRegionResolver resolver)
-    {
-        context.Items.Remove(ItemKey);
-        var country=resolver.Resolve(context);
-        if(country is not null)context.Items[ItemKey]=country;
-        await next(context);
-    }
-}
-
- // Capture the peer before application-level forwarded-header middleware.
- public sealed class TrustedRegionPeerMiddleware(RequestDelegate next)
- {
-     internal const string PeerKey="Kian.TrustedRegionPeer";
-     public Task InvokeAsync(HttpContext context)
-     {
-         context.Items[PeerKey]=context.Connection.RemoteIpAddress;
-         return next(context);
-     }
- }

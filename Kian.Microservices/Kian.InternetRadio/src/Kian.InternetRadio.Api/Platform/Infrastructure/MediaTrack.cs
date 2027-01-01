@@ -47,6 +47,12 @@ public sealed record MediaTrack(int Index,string Kind,string Language,bool Defau
         }
         return tracks.OrderByDescending(x=>x.Default).ThenBy(x=>x.Index).ToArray();
     }
-    public string HlsCharacteristics=>AudioDescription?",CHARACTERISTICS=\"public.accessibility.describes-video\"":
-        HearingImpaired?",CHARACTERISTICS=\"public.accessibility.transcribes-spoken-dialog,public.accessibility.describes-music-and-sound\"":"";
+    public string HlsCharacteristics
+    {
+        get
+        {
+            if(AudioDescription)return ",CHARACTERISTICS=\"public.accessibility.describes-video\"";
+            return HearingImpaired?",CHARACTERISTICS=\"public.accessibility.transcribes-spoken-dialog,public.accessibility.describes-music-and-sound\"":"";
+        }
+    }
 }

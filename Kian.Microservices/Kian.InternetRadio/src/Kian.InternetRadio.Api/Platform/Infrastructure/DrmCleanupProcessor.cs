@@ -31,7 +31,9 @@ public sealed class DrmCleanupProcessor(LibraryDbContext db,IDrmLicenseProvider 
         }
         catch(Exception) when(!ct.IsCancellationRequested) { outcome="Pending"; }
         if(row.LeaseUntilUtc<=DateTimeOffset.UtcNow) return;
-        row.CleanupStatus=string.Equals(outcome, "Cleaned", StringComparison.Ordinal)?"Cleaned":string.Equals(outcome, "Protected", StringComparison.Ordinal) || row.CleanupAttempts>=8?"Attention":"Pending";
+        if(string.Equals(outcome, "Cleaned", StringComparison.Ordinal))row.CleanupStatus="Cleaned";
+        else if(string.Equals(outcome, "Protected", StringComparison.Ordinal) || row.CleanupAttempts>=8)row.CleanupStatus="Attention";
+        else row.CleanupStatus="Pending";
         row.CleanupNextUtc=string.Equals(row.CleanupStatus, "Pending", StringComparison.Ordinal)?DateTimeOffset.UtcNow.AddSeconds(Math.Min(3600,30*Math.Pow(2,row.CleanupAttempts-1))):null;
         row.CleanupCompletedUtc=string.Equals(row.CleanupStatus, "Cleaned", StringComparison.Ordinal)?DateTimeOffset.UtcNow:null;
         row.LeaseId=null; row.LeaseUntilUtc=null; row.UpdatedUtc=DateTimeOffset.UtcNow;

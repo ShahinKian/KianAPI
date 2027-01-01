@@ -190,8 +190,9 @@ public sealed class HlsTranscoder(MediaStorageRouter router, IConfiguration conf
         var (storage,options)=router.Resolve(variant.StorageLocationCode);
         var key = variant.ObjectPrefix+relative;
         await using var stream = File.OpenRead(file);
-        await storage.PutObjectAsync(new PutObjectRequest { BucketName=options.Bucket,Key=key,InputStream=stream,
-            ContentType=relative.EndsWith(".ts",StringComparison.Ordinal) ? "video/mp2t" : relative.EndsWith(".vtt",StringComparison.Ordinal)?"text/vtt":"application/vnd.apple.mpegurl" },ct);
+        var contentType=relative.EndsWith(".vtt",StringComparison.Ordinal)?"text/vtt":"application/vnd.apple.mpegurl";
+        if(relative.EndsWith(".ts",StringComparison.Ordinal))contentType="video/mp2t";
+        await storage.PutObjectAsync(new PutObjectRequest { BucketName=options.Bucket,Key=key,InputStream=stream,ContentType=contentType },ct);
         uploaded.Add(key);
         variant.SizeBytes += length;
     }

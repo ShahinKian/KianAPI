@@ -113,9 +113,10 @@ public sealed class HlsReplicaWorker(IServiceScopeFactory scopes,MediaStorageRou
             var destinationKey=Prefix(row)+item.Key;
             if(await MatchesAsync(target,destinationKey,item.Value,hash,ct)) continue;
             using var stream=new MemoryStream(bytes,writable:false);
+            var contentType=item.Key.EndsWith(".vtt",StringComparison.Ordinal)?"text/vtt":"video/mp2t";
+            if(item.Key.EndsWith(".m3u8",StringComparison.Ordinal))contentType="application/vnd.apple.mpegurl";
             await target.Client.PutObjectAsync(new PutObjectRequest { BucketName=target.Options.Bucket,Key=destinationKey,
-                InputStream=stream,ContentType=item.Key.EndsWith(".m3u8",StringComparison.Ordinal)?"application/vnd.apple.mpegurl":
-                item.Key.EndsWith(".vtt",StringComparison.Ordinal)?"text/vtt":"video/mp2t" },ct);
+                InputStream=stream,ContentType=contentType },ct);
             if(!await MatchesAsync(target,destinationKey,item.Value,hash,ct)) throw new InvalidDataException("Replica hash mismatch.");
         }
         return objects.Count;

@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 
-public sealed record ColdTransitionSource(Guid AssetId,string LocationCode,string Prefix,long SizeBytes,int ObjectCount);
+
 public static class ColdTransitionEligibility
 {
     public static async Task<ColdTransitionSource?> FindAsync(MediaAssetDbContext db,LibraryDbContext library,

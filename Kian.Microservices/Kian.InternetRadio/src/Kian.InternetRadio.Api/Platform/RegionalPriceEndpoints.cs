@@ -17,8 +17,8 @@ public static class RegionalPriceEndpoints
     private static Task<bool> Allowed(TenantAccess access,ClaimsPrincipal user,Guid tenant,CancellationToken ct)=>
         access.Companies(user,true).AnyAsync(x=>x.PublicId==tenant,ct);
     private static readonly HashSet<string> Countries=CultureInfo.GetCultures(CultureTypes.SpecificCultures)
-        .Select(x=>Country(x.Name)).Where(x=>x is not null).Select(x=>x!).ToHashSet(StringComparer.Ordinal);
-    private static string? Country(string name)
+        .Select(x=>CountryFromCulture(x.Name)).Where(x=>x is not null).Select(x=>x!).ToHashSet(StringComparer.Ordinal);
+    private static string? CountryFromCulture(string name)
     {
         try{return new RegionInfo(name).TwoLetterISORegionName;}
         catch(ArgumentException){return null;}

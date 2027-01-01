@@ -112,8 +112,10 @@ public static class AudiencePackageEndpoints
         if(!input.Revoked)
         {row.StartsUtc=input.StartsUtc.ToUniversalTime();row.EndsUtc=input.EndsUtc.ToUniversalTime();}
         row.Revoked=input.Revoked;row.ActorId=issuer;
+        var action=before is null?"Assign":"Renew";
+        if(input.Revoked)action="Revoke";
         db.AudiencePackageAudits.Add(new AudiencePackageAudit{TenantId=tenant,PackageId=id,ActorId=issuer,UserId=actor,
-            Action=input.Revoked?"Revoke":before is null?"Assign":"Renew",BeforeJson=before,
+            Action=action,BeforeJson=before,
             AfterJson=JsonSerializer.Serialize(new {row.StartsUtc,row.EndsUtc,row.Revoked}),CreatedUtc=DateTimeOffset.UtcNow});
         try{await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);}catch(DbUpdateException){return Results.Conflict();}
         return Results.Ok(new {row.PackageId,row.UserId,row.StartsUtc,row.EndsUtc,row.Revoked,row.RowVersion});
@@ -141,7 +143,15 @@ public static class AudiencePackageEndpoints
             orderby m.EndsUtc descending,m.PackageId
             select new {m.PackageId,p.Name,p.Enabled,m.StartsUtc,m.EndsUtc,m.Revoked})
             .Skip((page-1)*size).Take(size+1).ToListAsync(ct);
-        return Results.Ok(new {page,size,hasMore=rows.Count>size,items=rows.Take(size).Select(x=>new {x.PackageId,x.Name,x.StartsUtc,x.EndsUtc,
-            state=x.Revoked?"Revoked":!x.Enabled?"Disabled":x.EndsUtc<=now?"Expired":x.StartsUtc>now?"Scheduled":"Active"})});
+        return Results.Ok(new {page,size,hasMore=rows.Count>size,items=rows.Take(size).Select(x=>
+        {
+            string state;
+            if(x.Revoked)state="Revoked";
+            else if(!x.Enabled)state="Disabled";
+            else if(x.EndsUtc<=now)state="Expired";
+            else if(x.StartsUtc>now)state="Scheduled";
+            else state="Active";
+            return new {x.PackageId,x.Name,x.StartsUtc,x.EndsUtc,state};
+        })});
     }
 }

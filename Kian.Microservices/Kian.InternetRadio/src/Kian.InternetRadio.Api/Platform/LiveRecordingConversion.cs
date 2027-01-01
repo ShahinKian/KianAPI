@@ -51,11 +51,11 @@ internal static class LiveRecordingConversion
             var video=string.Equals(policy.MediaKind, "Video", StringComparison.Ordinal);
             var entries=new DirectoryInfo(path).EnumerateFileSystemInfos().Take(41).ToArray();
             if(entries.Length>40 || entries.Any(x=>x is not FileInfo || !LiveRenditionSnapshot.ValidResource(x.Name)))return Results.BadRequest();
-            foreach(var entry in entries)
+            foreach(var resource in entries.Select(entry=>entry.Name))
             {
-                var bytes=await LiveRenditionSnapshot.ReadAsync(path,entry.Name,ct);
+                var bytes=await LiveRenditionSnapshot.ReadAsync(path,resource,ct);
                 if(bytes is null)return Results.NotFound();
-                await File.WriteAllBytesAsync(Path.Combine(temp.DirectoryPath,entry.Name),bytes,ct);
+                await File.WriteAllBytesAsync(Path.Combine(temp.DirectoryPath,resource),bytes,ct);
             }
             // Closed graph validation prevents HLS from reading arbitrary local files via references.
             if(!temp.Validate(false,video))return Results.BadRequest("Invalid archive graph.");

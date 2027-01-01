@@ -90,7 +90,10 @@ public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbCon
         var current=await db.DrmVerificationJobs.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id && x.LeaseId==lease,ct);
         if(current is null || current.LeaseUntilUtc<=DateTimeOffset.UtcNow) return;
         bool terminal=ex is InvalidDataException or System.Xml.XmlException or DrmVerificationDeniedException || current.Attempts>=5;
-        current.Status=terminal?"Failed":"Queued"; current.FailureCode=ex is DrmVerificationDeniedException?"AuthorizationRevoked":ex is DrmVerificationUnavailableException?"AuthorizationUnavailable":terminal?"VerificationFailed":"TransientFailure";
+        current.Status=terminal?"Failed":"Queued";
+        if(ex is DrmVerificationDeniedException)current.FailureCode="AuthorizationRevoked";
+        else if(ex is DrmVerificationUnavailableException)current.FailureCode="AuthorizationUnavailable";
+        else current.FailureCode=terminal?"VerificationFailed":"TransientFailure";
         current.NextAttemptUtc=terminal?null:DateTimeOffset.UtcNow.AddSeconds(30*Math.Pow(2,current.Attempts-1));
         current.LeaseId=null; current.LeaseUntilUtc=null; current.UpdatedUtc=DateTimeOffset.UtcNow;
         db.DrmVerificationAudits.Add(DrmVerificationAudit.Create(current,terminal?"Failed":"RetryScheduled",0));

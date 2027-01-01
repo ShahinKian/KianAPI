@@ -53,12 +53,9 @@ public sealed class DrmStructuralVerifier(IDrmLicenseProvider provider)
                 if(!links.TryGetValue(entry.Id,out var refs) || refs.Select(x=>x.InitId).Distinct(StringComparer.Ordinal).Count()!=1)
                     throw new InvalidDataException("Ambiguous fragment initialization.");
                 var track=init[refs[0].InitId];
-                foreach(var link in refs.Where(x=>x.KeyId!=null))
-                {
-                    // Narrow bridge contract: skd identity is exactly the hexadecimal tenc KID.
-                    if(track.Tracks.Any(t=>!string.Equals(t.Kid,link.KeyId,StringComparison.OrdinalIgnoreCase)))
-                        throw new InvalidDataException("FairPlay key identity mismatch.");
-                }
+                // Narrow bridge contract: skd identity is exactly the hexadecimal tenc KID.
+                if(refs.Any(link=>link.KeyId!=null && track.Tracks.Any(t=>!string.Equals(t.Kid,link.KeyId,StringComparison.OrdinalIgnoreCase))))
+                    throw new InvalidDataException("FairPlay key identity mismatch.");
                 var bytes=await Fetch(entry);
                 DrmInitValidator.ValidateBoundFragment(bytes,track);
             }
@@ -78,4 +75,3 @@ public sealed class DrmStructuralVerifier(IDrmLicenseProvider provider)
         finally { Slots.Release(); }
     }
 }
-public sealed class DrmVerificationBusyException:Exception { }

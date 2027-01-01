@@ -194,3 +194,8 @@ dotnet_diagnostic.HAA0301.severity = none
 dotnet_diagnostic.HAA0302.severity = none
 dotnet_diagnostic.HAA0401.severity = none
 dotnet_diagnostic.HAA0601.severity = none
+
+# SDK-generated top-level Program type intentionally does not match the generated filename.
+[**/PublicTopLevelProgram.Generated.g.cs]
+generated_code = true
+dotnet_diagnostic.MA0048.severity = none

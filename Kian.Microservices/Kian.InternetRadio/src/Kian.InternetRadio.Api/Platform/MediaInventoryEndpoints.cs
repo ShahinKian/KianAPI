@@ -38,8 +38,9 @@ public static class MediaInventoryEndpoints
             var target=router.Resolve(asset.StorageLocationCode);
             var store=new MultipartMediaStore(target.Client,target.Options);
             var actual=await store.ObjectSizeAsync(tenant,asset.Id,ct);
-            result.Add(new { asset.Id,expectedBytes=asset.SizeBytes,actualBytes=actual,
-                classification=actual is null?"Missing":actual==asset.SizeBytes?"Match":"SizeMismatch" });
+            var classification=actual==asset.SizeBytes?"Match":"SizeMismatch";
+            if(actual is null)classification="Missing";
+            result.Add(new { asset.Id,expectedBytes=asset.SizeBytes,actualBytes=actual,classification });
         }
         return Results.Ok(result);
     }

@@ -3,8 +3,6 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Kian.InternetRadio.Api.Platform;
 
-public sealed record AdRequest(Guid SessionId, string BreakKey, string Placement, Guid? ContentId, string MediaKind, int ContentDurationSeconds = 0, int MaximumAdSeconds = 300);
-public sealed record AdChoice(Guid DeliveryId, Guid CreativeId, int DurationSeconds, DateTimeOffset ExpiresUtc);
 
 public sealed class AdDecisionService(AdvertisingDbContext db)
 {

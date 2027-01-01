@@ -5,7 +5,6 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 
-public sealed record HlsManifestHandle(MediaStorageTarget Target,string Prefix,GetObjectResponse Response);
 
 public static class HlsManifestSource
 {

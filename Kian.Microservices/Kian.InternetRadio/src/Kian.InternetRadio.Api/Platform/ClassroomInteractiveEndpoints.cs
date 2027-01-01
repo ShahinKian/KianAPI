@@ -61,9 +61,11 @@ internal static class ClassroomInteractiveEndpoints
     internal static string Token(string key,string secret,string room,long actor,bool publish,bool host,DateTimeOffset now,DateTimeOffset end)
     {
         var header=B64(Encoding.UTF8.GetBytes("{\"alg\":\"HS256\",\"typ\":\"JWT\"}"));
+        var sources=publish?new[]{"camera","microphone"}:Array.Empty<string>();
+        if(host)sources=["camera","microphone","screen_share","screen_share_audio"];
         var payload=B64(JsonSerializer.SerializeToUtf8Bytes(new{iss=key,sub=actor.ToString(System.Globalization.CultureInfo.InvariantCulture),
             nbf=now.ToUnixTimeSeconds(),exp=end.ToUnixTimeSeconds(),video=new{roomJoin=true,room,canSubscribe=true,canPublish=publish,canPublishData=false,
-            canPublishSources=host?new[]{"camera","microphone","screen_share","screen_share_audio"}:publish?new[]{"camera","microphone"}:Array.Empty<string>()}}));
+            canPublishSources=sources}}));
         var body=header+"."+payload;
         return body+"."+B64(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret),Encoding.UTF8.GetBytes(body)));
     }

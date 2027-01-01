@@ -3,12 +3,6 @@ using Amazon.S3.Model;
 
 namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 
-public sealed record PrivateMediaOptions(string Bucket);
-public interface IPrivateMediaStore
-{
-    Task<string> UploadAsync(Guid tenant, Guid asset, Stream body, string contentType, CancellationToken ct);
-    string CreateReadUrl(Guid tenant, Guid asset, TimeSpan lifetime);
-}
 
 public sealed class S3MediaStore(IAmazonS3 client, PrivateMediaOptions options) : IPrivateMediaStore
 {

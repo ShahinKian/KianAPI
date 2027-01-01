@@ -3,7 +3,6 @@ using Amazon.S3;
 
 namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 
-public sealed record MediaStorageTarget(IAmazonS3 Client,PrivateMediaOptions Options);
 
 public sealed class MediaStorageRouter : IDisposable
 {
@@ -32,8 +31,9 @@ public sealed class MediaStorageRouter : IDisposable
             }
         }
         catch { Dispose(); throw; }
+        Codes=Array.AsReadOnly(targets.Keys.OrderBy(x=>x,StringComparer.Ordinal).ToArray());
     }
-    public IReadOnlyList<string> Codes=>targets.Keys.OrderBy(x=>x,StringComparer.Ordinal).ToArray();
+    public IReadOnlyList<string> Codes {get;}
     public bool Contains(string code)=>targets.ContainsKey(code);
     public MediaStorageTarget Resolve(string code)=>targets.TryGetValue(code,out var target)?target:
         throw new InvalidOperationException("Storage location is not configured.");

@@ -38,12 +38,15 @@ internal static class AudienceEntitlement
                         db.AudiencePackages.Any(p=>p.TenantId==tenant && p.Id==link.PackageId && p.Enabled)
                     select (DateTimeOffset?)membership.EndsUtc).Max()})
             .ToListAsync(ct);
-        return rows.ToDictionary(x=>x.Id,x=> string.Equals(x.Mode, "Free", StringComparison.Ordinal)?new Status("Free",true,null,null):
-            x.PackageEnds is not null && !(x.Starts<=now && x.Ends>now)?new Status("Package",true,null,x.PackageEnds):
-            x.Starts is null || x.Ends is null?new Status("Locked",false,null,null):
-            x.Ends<=now?new Status("Expired",false,x.Starts,x.Ends):
-            x.Starts>now?new Status("Scheduled",false,x.Starts,x.Ends):
-            new Status("Granted",true,x.Starts,x.Ends));
+        return rows.ToDictionary(x=>x.Id,x=>
+        {
+            if(string.Equals(x.Mode, "Free", StringComparison.Ordinal))return new Status("Free",true,null,null);
+            if(x.PackageEnds is not null && !(x.Starts<=now && x.Ends>now))return new Status("Package",true,null,x.PackageEnds);
+            if(x.Starts is null || x.Ends is null)return new Status("Locked",false,null,null);
+            if(x.Ends<=now)return new Status("Expired",false,x.Starts,x.Ends);
+            if(x.Starts>now)return new Status("Scheduled",false,x.Starts,x.Ends);
+            return new Status("Granted",true,x.Starts,x.Ends);
+        });
     }
     internal static void Map(RouteGroupBuilder group)
     {

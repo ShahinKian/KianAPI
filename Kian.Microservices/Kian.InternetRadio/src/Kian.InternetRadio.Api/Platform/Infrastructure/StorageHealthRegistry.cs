@@ -2,8 +2,6 @@ using System.Collections.Concurrent;
 
 namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 
-public sealed record StorageHealthSnapshot(string Code,string State,int ConsecutiveFailures,DateTimeOffset? LastSuccessUtc,
-    DateTimeOffset? LastFailureUtc,DateTimeOffset? OpenUntilUtc,long? ProbeMilliseconds);
 
 public sealed class StorageHealthRegistry
 {
@@ -13,13 +11,13 @@ public sealed class StorageHealthRegistry
     public bool CanAttempt(string code)=>Get(code).OpenUntilUtc is not DateTimeOffset until || until<=DateTimeOffset.UtcNow;
     public void Success(string code,long? latency=null)
     {
-        states.AddOrUpdate(code,_=>Empty(code) with { State="Healthy",LastSuccessUtc=DateTimeOffset.UtcNow,ProbeMilliseconds=latency },
+        states.AddOrUpdate(code,key=>Empty(key) with { State="Healthy",LastSuccessUtc=DateTimeOffset.UtcNow,ProbeMilliseconds=latency },
             (_,old)=>old with { State="Healthy",ConsecutiveFailures=0,LastSuccessUtc=DateTimeOffset.UtcNow,
                 OpenUntilUtc=null,ProbeMilliseconds=latency??old.ProbeMilliseconds });
     }
     public void Failure(string code)
     {
-        states.AddOrUpdate(code,_=>Failed(Empty(code)),(_,old)=>Failed(old));
+        states.AddOrUpdate(code,key=>Failed(Empty(key)),(_,old)=>Failed(old));
     }
     private static StorageHealthSnapshot Failed(StorageHealthSnapshot old)
     {

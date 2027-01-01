@@ -51,7 +51,10 @@ public sealed class MediaProcessingLease(IServiceScopeFactory scopes)
         await using var scope=scopes.CreateAsyncScope();
         var db=scope.ServiceProvider.GetRequiredService<MediaAssetDbContext>();
         await db.Assets.Where(x=>x.TenantId==tenant && x.Id==asset && (x.Status=="Uploaded" || (x.Status=="Ready" && x.ReprocessRequested)) && x.ProcessingLeaseId==lease)
+            // Keep one atomic SQL CASE expression; extracting a helper cannot be translated by EF Core.
+#pragma warning disable S3358
             .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,x=>x.ReprocessRequested?"Ready":x.ProcessingAttempts>=MaxAttempts?"Failed":"Uploaded")
+#pragma warning restore S3358
                 .SetProperty(x=>x.ReprocessRequested,x=>x.ReprocessRequested && x.ProcessingAttempts<MaxAttempts).SetProperty(x=>x.RequestedMaxHeight,x=>x.ProcessingAttempts>=MaxAttempts?(int?)null:x.RequestedMaxHeight).SetProperty(x=>x.ProcessingError,error).SetProperty(x=>x.ProcessingLeaseId,(Guid?)null)
                 .SetProperty(x=>x.ProcessingLeaseUntilUtc,(DateTimeOffset?)null),ct);
     }

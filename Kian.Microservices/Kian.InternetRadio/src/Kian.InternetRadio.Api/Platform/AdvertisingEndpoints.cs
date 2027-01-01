@@ -77,7 +77,7 @@ public static class AdvertisingEndpoints
         return Results.Ok(await db.AdvertisingPolicyRows.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant && x.CenterId == center, ct));
     }
 
-    private static async Task<IResult> Decide(Guid tenant, Guid center, AdRequest request, TenantAccess access, RadioDbContext radio,
+    private static async Task<IResult> Decide(Guid tenant, Guid center, AdRequest request, TenantAccess access,
         AdDecisionService decision, ClaimsPrincipal user, HttpContext http, CancellationToken ct)
     {
         if (request.SessionId == Guid.Empty || string.IsNullOrWhiteSpace(request.BreakKey) || request.BreakKey.Length > 100 ||
@@ -280,7 +280,7 @@ public static class AdvertisingEndpoints
     }
 
     private static async Task<IResult> BreakPlan(Guid tenant, Guid center, Guid contentId, AdvertisingDbContext db,
-        RadioDbContext radio, TenantAccess access, ClaimsPrincipal user, HttpContext http, CancellationToken ct)
+        TenantAccess access, ClaimsPrincipal user, HttpContext http, CancellationToken ct)
     {
         var centers = access.Centers(user, tenant).Where(x => x.PublicId == center);
         if (!await centers.AnyAsync(ct)) return Results.NotFound();

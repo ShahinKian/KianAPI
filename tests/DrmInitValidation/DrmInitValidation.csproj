@@ -8,11 +8,21 @@
   <ItemGroup>
     <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/Infrastructure/DrmInitValidator.cs" Link="DrmInitValidator.cs" />
     <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/Infrastructure/DrmInventoryValidator.cs" Link="DrmInventoryValidator.cs" />
-    <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/Infrastructure/DrmProviderContracts.cs" Link="DrmProviderContracts.cs" />
+    <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/Infrastructure/DrmArtifactEntry.cs" Link="DrmArtifactEntry.cs" />
+    <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/Infrastructure/DrmArtifactInventory.cs" Link="DrmArtifactInventory.cs" />
+    <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/Infrastructure/DrmManifestGrant.cs" Link="DrmManifestGrant.cs" />
+    <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/Infrastructure/DrmPackagingReceipt.cs" Link="DrmPackagingReceipt.cs" />
+    <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/Infrastructure/DrmCleanupReceipt.cs" Link="DrmCleanupReceipt.cs" />
+    <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/Infrastructure/IDrmLicenseProvider.cs" Link="IDrmLicenseProvider.cs" />
+    <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/Infrastructure/DrmPackageAttestation.cs" Link="DrmPackageAttestation.cs" />
+    <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/Infrastructure/DrmLicenseContext.cs" Link="DrmLicenseContext.cs" />
   <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/Infrastructure/DrmStructuralVerifier.cs" Link="DrmStructuralVerifier.cs" />
+  <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/Infrastructure/DrmVerificationBusyException.cs" Link="DrmVerificationBusyException.cs" />
   <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.DataAccess/Platform/DrmProtectionPolicy.cs" Link="DrmProtectionPolicy.cs" />
   <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.DataAccess/Platform/DrmPackagingJob.cs" Link="DrmPackagingJob.cs" />
     <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/Infrastructure/DrmAuthorizationTransport.cs" Link="DrmAuthorizationTransport.cs" />
+    <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/Infrastructure/DrmVerificationDeniedException.cs" Link="DrmVerificationDeniedException.cs" />
+    <Compile Include="../../Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Platform/Infrastructure/DrmVerificationUnavailableException.cs" Link="DrmVerificationUnavailableException.cs" />
     <Compile Include="../../Kian.Microservices/Kian.Authorization/src/Kian.Authorization.Api/DrmServiceCredential.cs" Link="DrmServiceCredential.cs" />
     <Compile Include="../../Kian.Infrastructure/Kian.Core/Globalization/LocalePolicy.cs" Link="LocalePolicy.cs" />
     <Compile Include="../../Kian.Infrastructure/Kian.Core/Globalization/ApiMessageCatalog.cs" Link="ApiMessageCatalog.cs" />

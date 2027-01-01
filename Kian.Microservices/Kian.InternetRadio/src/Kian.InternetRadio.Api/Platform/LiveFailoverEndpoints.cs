@@ -37,7 +37,9 @@ internal static class LiveFailoverEndpoints
         var keys=await db.LiveIngestCredentials.AsNoTracking().Where(x=>x.TenantId==tenant && x.ChannelId==channel &&
             x.RevokedUtc==null && x.ExpiresUtc>now).Select(x=>x.SourceId).ToListAsync(ct);
         var candidates=eligible.Where(x=>keys.Contains(x.Id)).ToArray();
-        return Results.Ok(new {channel,status=ready?"Online":open is null?"AwaitingPublisher":"AwaitingRecovery",
+        var status=open is null?"AwaitingPublisher":"AwaitingRecovery";
+        if(ready)status="Online";
+        return Results.Ok(new {channel,status,
             activeSourceId=open?.SourceId,activePublisherId=open?.Id,leaseExpiresUtc=open?.ExpiresUtc,
             preferredSourceId=candidates.FirstOrDefault()?.Id,
             sources=sources.Select(x=>new{x.Id,x.Priority,x.Protocol,x.Enabled,credentialReady=keys.Contains(x.Id),

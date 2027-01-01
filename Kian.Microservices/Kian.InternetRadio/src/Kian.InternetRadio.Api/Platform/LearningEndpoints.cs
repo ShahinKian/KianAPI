@@ -16,7 +16,7 @@ internal static class LearningEndpoints
         g.MapPut("/courses/{course:guid}/translations/{culture}",Translate);
         g.MapPost("/courses/{course:guid}/modules",Module);
         g.MapPost("/courses/{course:guid}/modules/{module:guid}/lessons",Lesson);
-        g.MapPut("/courses/{course:guid}/status",Status);
+        g.MapPut("/courses/{course:guid}/status",UpdateStatus);
         LearningEnrollmentEndpoints.Map(g);
         LearningCourseManagement.Map(g);
         LearningPaths.Map(g);
@@ -130,7 +130,7 @@ internal static class LearningEndpoints
         return Results.Ok(new{row.Id});
     }
     public sealed record StatusInput(string Status,byte[]? RowVersion);
-    private static async Task<IResult> Status(Guid tenant,Guid course,StatusInput input,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,CancellationToken ct)
+    private static async Task<IResult> UpdateStatus(Guid tenant,Guid course,StatusInput input,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,CancellationToken ct)
     {
         if(await Allowed(db,access,user,tenant,course,true,ct) is null)return Results.NotFound();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
