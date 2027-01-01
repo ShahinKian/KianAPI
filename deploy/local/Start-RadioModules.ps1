@@ -33,12 +33,13 @@ if ([string]::IsNullOrWhiteSpace($connection)) {
     }
 }
 if ([string]::IsNullOrWhiteSpace($connection)) { throw 'Set ConnectionStrings__DefaultConnection in this PowerShell session.' }
-$sql = New-Object System.Data.SqlClient.SqlConnectionStringBuilder
-$sql.ConnectionString = $connection
-if ([string]::IsNullOrWhiteSpace($sql.DataSource)) { throw 'SQL Server address is missing.' }
+# Use the constructor and SQL keyword indexer: Windows PowerShell adapts this builder as IDictionary.
+$sql = [System.Data.SqlClient.SqlConnectionStringBuilder]::new([string]$connection)
+$dataSource = [string]$sql['Data Source']
+if ([string]::IsNullOrWhiteSpace($dataSource)) { throw 'SQL Server address is missing.' }
 # Prevent accidental provisioning on remote/production instances. A local named SQL instance is supported.
-if ($sql.DataSource -notmatch '^(localhost|127\.0\.0\.1|\.|\(local\)|\(localdb\))(\\[A-Za-z0-9_]+|,\d+)?$') {
-    if ($sql.DataSource -notmatch ('^' + [regex]::Escape($env:COMPUTERNAME) + '(\\[A-Za-z0-9_]+|,\d+)?$')) {
+if ($dataSource -notmatch '^(localhost|127\.0\.0\.1|\.|\(local\)|\(localdb\))(\\[A-Za-z0-9_]+|,\d+)?$') {
+    if ($dataSource -notmatch ('^' + [regex]::Escape($env:COMPUTERNAME) + '(\\[A-Za-z0-9_]+|,\d+)?$')) {
         throw 'This local development helper requires a local SQL Server instance. Use the reviewed staging procedure for remote SQL.'
     }
 }
@@ -54,12 +55,11 @@ try {
 }
 # Configure only this shell; preserve the base Radio database and existing identity settings.
 foreach ($context in $contexts) {
-    $moduleSql = New-Object System.Data.SqlClient.SqlConnectionStringBuilder
-    $moduleSql.ConnectionString = $connection
-    $moduleSql.InitialCatalog = $DatabasePrefix + $context
-    $moduleSql.Encrypt = $true
-    $moduleSql.TrustServerCertificate = [bool]$TrustServerCertificate
-    [Environment]::SetEnvironmentVariable("ConnectionStrings__$context", $moduleSql.ConnectionString, 'Process')
+    $moduleSql = [System.Data.SqlClient.SqlConnectionStringBuilder]::new([string]$connection)
+    $moduleSql['Initial Catalog'] = $DatabasePrefix + $context
+    $moduleSql['Encrypt'] = $true
+    $moduleSql['TrustServerCertificate'] = [bool]$TrustServerCertificate
+    [Environment]::SetEnvironmentVariable("ConnectionStrings__$context", $moduleSql.ToString(), 'Process')
 }
 Write-Host 'Ten module connection strings configured in this PowerShell session.'
 if (-not $env:Storage__S3__Endpoint) { Write-Warning 'Media storage still requires a private S3 endpoint, bucket and credentials (environment or Radio configuration).' }
