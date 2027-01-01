@@ -37,7 +37,7 @@ public static class DrmPlaybackEndpoints
             if(PlaybackAdmission.Enforced(config) && !await PlaybackAdmission.LockAsync(db,tenant,uid,ct,tenantWide:true))
                 return Results.Conflict("Playback admission busy; retry.");
             if(!await PlaybackAdmission.LockAsync(db,tenant,uid,ct))return Results.Conflict("Playback admission busy; retry.");
-            now=DateTimeOffset.UtcNow;
+            var now=DateTimeOffset.UtcNow;
             var tenantGuard=await PlaybackAdmission.CheckTenantAsync(db,http,config,tenant,now,ct);
             if(tenantGuard is not null)return tenantGuard;
             if(!await LearningPlaybackAccess.AllowedAsync(http,tenant,center,content,uid,input.LearningCourseId,input.LearningLessonId,now,ct) || !await PlaybackAccess.EntitledAsync(db,tenant,content,uid,now,ct))return Results.NotFound();
