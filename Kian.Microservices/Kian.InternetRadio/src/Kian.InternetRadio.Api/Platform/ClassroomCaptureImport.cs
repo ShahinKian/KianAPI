@@ -67,46 +67,59 @@ internal static class ClassroomCaptureImport
         if(!await Slots.WaitAsync(0,ct))return Results.StatusCode(429);
         try
         {
-            if(capture.ImportRecordingId.HasValue&&capture.ImportRecordingId!=recording)return Results.Conflict();
-            var existing=await assets.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==capture.Id,ct);
-            var durable=streaming && length>Limit && config.GetValue<bool>("Learning:Interactive:CaptureMultipartEnabled") &&
-                config.GetValue<bool>("Learning:Interactive:CaptureDurableMultipartEnabled");
-            var existingResult=await CheckExistingAsync(assets,existing,capture.ImportRecordingId,recording,tenant,row.ContentId,length,durable,capture.Id,ct);
-            if(existingResult is not null)return existingResult;
-            var path=SourcePath(config["Learning:Interactive:CaptureImportRoot"],tenant,course,session,capture.Id);
-            if(path is null)return Results.StatusCode(503);
-            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromMinutes(30));
-            var transfer=timeout.Token;
-            FileStream? source;
-            try{source=await OpenSource(path,length,transfer);}catch(IOException){return Results.NotFound();}catch(UnauthorizedAccessException){return Results.NotFound();}
-            if(source is null)return Results.BadRequest("Capture source failed preliminary validation.");
-            await using var stream=source;
-            var digest=Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(stream,transfer)).ToLowerInvariant();
-            if(stream.Length!=length)return Results.Conflict("Source changed.");
-            stream.Position=0;
-            await using(var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct))
-            {
-                if(!await recordings.AnyAsync(x=>x.RetainUntilUtc>DateTimeOffset.UtcNow,ct))return Results.NotFound();
-                var changed=await captures.Where(x=>x.Id==capture.Id&&x.TerminalStatus==3&&x.ImportRecordingId==null)
-                    .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.ImportRecordingId,(Guid?)recording).SetProperty(x=>x.ImportReservedUtc,(DateTimeOffset?)DateTimeOffset.UtcNow),ct);
-                if(changed!=1 && (!durable || !await captures.AnyAsync(x=>x.Id==capture.Id && x.TerminalStatus==3 && x.ImportRecordingId==recording,ct)))
-                    return Results.Conflict("Import already reserved; reconcile before retry.");
-                await tx.CommitAsync(ct);
-            }
-            if(!await library.Contents.AnyAsync(x=>x.TenantId==tenant&&x.Id==row.ContentId&&x.ClassroomPrivate&&x.Status=="Draft",ct))return Results.Conflict();
-            async Task<bool> StillAllowed(CancellationToken token)
-            {
-                var current=DateTimeOffset.UtcNow;
-                return await LearningEndpoints.Allowed(db,access,user,tenant,course,true,token) is {Status:"Published"} &&
-                    await permissions.AllowsAsync(user,tenant,TenantPermissions.MediaUpload,null,token) &&
-                    await db.ClassroomSessions.AnyAsync(x=>x.TenantId==tenant && x.CourseId==course && x.Id==session && x.Status!="Cancelled" && x.EndsUtc<=current,token) &&
-                    await recordings.AnyAsync(x=>x.RetainUntilUtc>current,token) &&
-                    await captures.AnyAsync(x=>x.Id==capture.Id && x.ImportRecordingId==recording && x.TerminalStatus==3,token) &&
-                    await library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==row.ContentId && x.ClassroomPrivate && x.Status=="Draft",token);
-            }
-            return await MediaAssetEndpoints.UploadStream(tenant,row.ContentId,capture.Id,"classroom-recording.mp4","video/mp4",length,stream,assets,library,router,quota,config,permissions,user,transfer,streaming?StreamingLimit:Limit,digest,streaming && length>Limit && config.GetValue<bool>("Learning:Interactive:CaptureMultipartEnabled"),StillAllowed);
+            return await ImportReservedAsync(tenant,course,session,recording,db,library,access,permissions,user,config,ct,capture,row,length,streaming,captures,recordings,assets,router,quota);
         }
         finally{Slots.Release();}
+    }
+
+    private static async Task<IResult> ImportReservedAsync(Guid tenant,Guid course,Guid session,Guid recording,LearningDbContext db,LibraryDbContext library,TenantAccess access,TenantPermissionService permissions,ClaimsPrincipal user,IConfiguration config,CancellationToken ct,ClassroomCapture capture,ClassroomRecording row,long length,bool streaming,IQueryable<ClassroomCapture> captures,IQueryable<ClassroomRecording> recordings,MediaAssetDbContext assets,MediaStorageRouter router,MediaStorageQuota quota)
+    {
+        if(capture.ImportRecordingId.HasValue&&capture.ImportRecordingId!=recording)return Results.Conflict();
+        var existing=await assets.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==capture.Id,ct);
+        var durable=streaming && length>Limit && config.GetValue<bool>("Learning:Interactive:CaptureMultipartEnabled") &&
+            config.GetValue<bool>("Learning:Interactive:CaptureDurableMultipartEnabled");
+        var existingResult=await CheckExistingAsync(assets,existing,capture.ImportRecordingId,recording,tenant,row.ContentId,length,durable,capture.Id,ct);
+        if(existingResult is not null)return existingResult;
+        var path=SourcePath(config["Learning:Interactive:CaptureImportRoot"],tenant,course,session,capture.Id);
+        if(path is null)return Results.StatusCode(503);
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromMinutes(30));
+        var transfer=timeout.Token;
+        FileStream? source;
+        try{source=await OpenSource(path,length,transfer);}catch(IOException){return Results.NotFound();}catch(UnauthorizedAccessException){return Results.NotFound();}
+        if(source is null)return Results.BadRequest("Capture source failed preliminary validation.");
+        await using var stream=source;
+        var digest=Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(stream,transfer)).ToLowerInvariant();
+        if(stream.Length!=length)return Results.Conflict("Source changed.");
+        stream.Position=0;
+        var reservationError=await ReserveImportAsync(db,recordings,captures,capture.Id,recording,durable,ct);
+        if(reservationError is not null)return reservationError;
+        if(!await library.Contents.AnyAsync(x=>x.TenantId==tenant&&x.Id==row.ContentId&&x.ClassroomPrivate&&x.Status=="Draft",ct))return Results.Conflict();
+        return await MediaAssetEndpoints.UploadStream(tenant,row.ContentId,capture.Id,"classroom-recording.mp4","video/mp4",length,stream,assets,library,router,quota,config,permissions,user,transfer,streaming?StreamingLimit:Limit,digest,streaming && length>Limit && config.GetValue<bool>("Learning:Interactive:CaptureMultipartEnabled"),token=>StillAllowedAsync(db,library,access,permissions,user,tenant,course,session,recording,capture.Id,row.ContentId,recordings,captures,token));
+    }
+
+    private static async Task<IResult?> ReserveImportAsync(LearningDbContext db,IQueryable<ClassroomRecording> recordings,IQueryable<ClassroomCapture> captures,Guid captureId,Guid recording,bool durable,CancellationToken ct)
+    {
+        await using(var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct))
+        {
+            if(!await recordings.AnyAsync(x=>x.RetainUntilUtc>DateTimeOffset.UtcNow,ct))return Results.NotFound();
+            var changed=await captures.Where(x=>x.Id==captureId&&x.TerminalStatus==3&&x.ImportRecordingId==null)
+                .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.ImportRecordingId,(Guid?)recording).SetProperty(x=>x.ImportReservedUtc,(DateTimeOffset?)DateTimeOffset.UtcNow),ct);
+            if(changed!=1 && (!durable || !await captures.AnyAsync(x=>x.Id==captureId && x.TerminalStatus==3 && x.ImportRecordingId==recording,ct)))
+                return Results.Conflict("Import already reserved; reconcile before retry.");
+            await tx.CommitAsync(ct);
+        }
+        return null;
+    }
+
+    private static async Task<bool> StillAllowedAsync(LearningDbContext db,LibraryDbContext library,TenantAccess access,TenantPermissionService permissions,ClaimsPrincipal user,Guid tenant,Guid course,Guid session,Guid recording,Guid captureId,Guid contentId,IQueryable<ClassroomRecording> recordings,IQueryable<ClassroomCapture> captures,CancellationToken ct)
+    {
+        var current=DateTimeOffset.UtcNow;
+        return await LearningEndpoints.Allowed(db,access,user,tenant,course,true,ct) is {Status:"Published"} &&
+            await permissions.AllowsAsync(user,tenant,TenantPermissions.MediaUpload,null,ct) &&
+            await db.ClassroomSessions.AnyAsync(x=>x.TenantId==tenant && x.CourseId==course && x.Id==session && x.Status!="Cancelled" && x.EndsUtc<=current,ct) &&
+            await recordings.AnyAsync(x=>x.RetainUntilUtc>current,ct) &&
+            await captures.AnyAsync(x=>x.Id==captureId && x.ImportRecordingId==recording && x.TerminalStatus==3,ct) &&
+            await library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==contentId && x.ClassroomPrivate && x.Status=="Draft",ct);
     }
 
     private static async Task<IResult?> CheckExistingAsync(MediaAssetDbContext assets,MediaAsset? existing,Guid? importRecordingId,Guid recording,Guid tenant,Guid contentId,long length,bool durable,Guid captureId,CancellationToken ct)

@@ -67,21 +67,26 @@ internal sealed class LiveTranscodingScheduler(IServiceScopeFactory scopes,LiveT
             select new {lease.TenantId,lease.ChannelId,lease.SourceId,lease.Id,channel.MediaKind}).FirstOrDefaultAsync(ct);
         if(candidate is null)return;
         if(capture && !await HasCaptureCapacityAsync(db,candidate.TenantId,tenantBytes,ct))return;
+        await RunCandidateAsync(db,candidate.TenantId,candidate.ChannelId,candidate.Id,candidate.SourceId,candidate.MediaKind,relaySecret,archiveRoot,snapshotRoot,tenantBytes,rolling,capture,ct);
+    }
+
+    private async Task RunCandidateAsync(StreamingDbContext db,Guid tenantId,Guid channelId,Guid publisherId,Guid sourceId,string mediaKind,string relaySecret,string? archiveRoot,string? snapshotRoot,long tenantBytes,bool rolling,bool capture,CancellationToken ct)
+    {
         var admission=new LiveTranscodingAdmission(db);
         var profile=LiveTranscodingProfiles.Select("Audio",null,null,720,1)[0];
         var outputProbe=config.GetValue<bool>("LiveStreaming:Transcoding:OutputProbeEnabled");
         // Rolling probe uses a bounded longer initial transport window; never renew the transport itself.
-        var video=string.Equals(candidate.MediaKind, "Video", StringComparison.Ordinal);
+        var video=string.Equals(mediaKind, "Video", StringComparison.Ordinal);
         rolling=rolling&&!video;
         var units=LiveVideoProbe.MaximumUnits;
         if(!video)units=outputProbe?2:LiveTranscodingWorker.Cost([profile]);
         var global=config.GetValue("LiveStreaming:Transcoding:GlobalUnits",4);
         var tenant=config.GetValue("LiveStreaming:Transcoding:TenantUnits",2);
-        var claim=await admission.ClaimAsync(candidate.TenantId,candidate.ChannelId,candidate.Id,workerId,units,global,tenant,ct,rolling||video||capture?25:10);
+        var claim=await admission.ClaimAsync(tenantId,channelId,publisherId,workerId,units,global,tenant,ct,rolling||video||capture?25:10);
         if(claim is null)return;
-        await worker.RunReservedProbeAsync(admission,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value,
-            workerId,candidate.SourceId,profile,Path.GetTempPath(),ct,relaySecret,outputProbe,rolling,snapshotRoot,video,capture);
-        await ArchiveAsync(db,archiveRoot,snapshotRoot,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value,tenantBytes,rolling,video,ct);
+        await worker.RunReservedProbeAsync(admission,tenantId,channelId,publisherId,claim.Value,
+            workerId,sourceId,profile,Path.GetTempPath(),ct,relaySecret,outputProbe,rolling,snapshotRoot,video,capture);
+        await ArchiveAsync(db,archiveRoot,snapshotRoot,tenantId,channelId,publisherId,claim.Value,tenantBytes,rolling,video,ct);
     }
 
     private static async Task<bool> HasCaptureCapacityAsync(StreamingDbContext db,Guid tenantId,long tenantBytes,CancellationToken ct)

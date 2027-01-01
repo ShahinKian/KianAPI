@@ -91,8 +91,7 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
         using var watchdog=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         try
         {
-            var deadline=await admission.RenewAsync(tenant,channel,publisher,lease,worker,source,stop.Token,rollingProbe||videoProbe||capture?25:10);
-            if(!TrySetWatchdog(watchdog,deadline)){reason="LeaseLost";return;}
+            if(!await RenewWatchdogAsync(admission,tenant,channel,publisher,lease,worker,source,watchdog,stop.Token,rollingProbe||videoProbe||capture?25:10)){reason="LeaseLost";return;}
             task=outputProbe
                 ? OutputProbeAsync(tenant,channel,source,lease,worker,relaySecret!,watchdog.Token,rollingProbe,snapshotRoot,publisher,videoProbe,capture)
                 : ProbeAsync(tenant,channel,source,profile,directory,watchdog.Token,relaySecret,lease,worker);
@@ -102,14 +101,8 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
                 await Task.WhenAny(task,Task.Delay(500,watchdog.Token));
                 if(task.IsCompleted)break;
                 if(watchdog.IsCancellationRequested){reason="Cancelled";break;}
-                if(!await admission.IsCurrentAsync(tenant,channel,publisher,lease,worker,watchdog.Token,source))
+                if(!await CheckProbeLeaseAsync(admission,tenant,channel,publisher,lease,worker,source,watchdog,timer,rollingProbe||videoProbe?25:10))
                 {reason="LeaseLost";break;}
-                if(timer.Elapsed>=TimeSpan.FromSeconds(2))
-                {
-                    deadline=await admission.RenewAsync(tenant,channel,publisher,lease,worker,source,watchdog.Token,rollingProbe||videoProbe?25:10);
-                    if(!TrySetWatchdog(watchdog,deadline)){reason="LeaseLost";break;}
-                    timer.Restart();
-                }
             }
             if(task.IsCompletedSuccessfully && !string.Equals(reason, "LeaseLost", StringComparison.Ordinal) && !watchdog.IsCancellationRequested)
                 reason=await task && await admission.IsCurrentAsync(tenant,channel,publisher,lease,worker,stop.Token,source)?"Completed":"Failed";
@@ -119,8 +112,31 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
         catch(OperationCanceledException){reason="Cancelled";throw;}
         finally
         {
-            await CompleteProbeAsync(stop,task,admission,tenant,lease,worker,reason,elapsed);
+            await stop.CancelAsync();
+            try{if(task is not null)await task;}
+            catch(OperationCanceledException) when(stop.IsCancellationRequested){ /* Cancellation is expected on this shutdown/timeout path. */ }
+            finally
+            {
+                await ReleaseProbeAsync(admission,tenant,lease,worker,reason,elapsed);
+            }
         }
+    }
+
+    private static async Task<bool> CheckProbeLeaseAsync(LiveTranscodingAdmission admission,Guid tenant,Guid channel,Guid publisher,Guid lease,Guid worker,Guid source,CancellationTokenSource watchdog,Stopwatch timer,int windowSeconds)
+    {
+        if(!await admission.IsCurrentAsync(tenant,channel,publisher,lease,worker,watchdog.Token,source))return false;
+        if(timer.Elapsed>=TimeSpan.FromSeconds(2))
+        {
+            if(!await RenewWatchdogAsync(admission,tenant,channel,publisher,lease,worker,source,watchdog,watchdog.Token,windowSeconds))return false;
+            timer.Restart();
+        }
+        return true;
+    }
+
+    private static async Task<bool> RenewWatchdogAsync(LiveTranscodingAdmission admission,Guid tenant,Guid channel,Guid publisher,Guid lease,Guid worker,Guid source,CancellationTokenSource watchdog,CancellationToken ct,int windowSeconds)
+    {
+        var deadline=await admission.RenewAsync(tenant,channel,publisher,lease,worker,source,ct,windowSeconds);
+        return TrySetWatchdog(watchdog,deadline);
     }
 
     private static bool TrySetWatchdog(CancellationTokenSource watchdog,DateTimeOffset? deadline)
@@ -130,17 +146,6 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
         if(remaining<=TimeSpan.FromSeconds(1))return false;
         watchdog.CancelAfter(remaining<TimeSpan.FromSeconds(6)?remaining-TimeSpan.FromMilliseconds(500):TimeSpan.FromSeconds(6));
         return true;
-    }
-
-    private static async Task CompleteProbeAsync(CancellationTokenSource stop,Task<bool>? task,LiveTranscodingAdmission admission,Guid tenant,Guid lease,Guid worker,string reason,Stopwatch elapsed)
-    {
-        await stop.CancelAsync();
-        try{if(task is not null)await task;}
-        catch(OperationCanceledException) when(stop.IsCancellationRequested){ /* Cancellation is expected on this shutdown/timeout path. */ }
-        finally
-        {
-            await ReleaseProbeAsync(admission,tenant,lease,worker,reason,elapsed);
-        }
     }
 
     private async Task<bool> OutputProbeAsync(Guid tenant,Guid channel,Guid source,Guid lease,Guid worker,string secret,CancellationToken ct,bool rolling,string? snapshotRoot,Guid publisher,bool video,bool capture)

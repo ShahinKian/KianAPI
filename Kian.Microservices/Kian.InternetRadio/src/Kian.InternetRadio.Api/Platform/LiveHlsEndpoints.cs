@@ -150,11 +150,8 @@ internal static partial class LiveHlsEndpoints
         if(query is null)return Results.BadRequest();
         var grant=await LiveAudienceEndpoints.AuthorizeAsync(tenant,channel,session,db,access,user,http,ct);
         if(grant is null)return Results.NotFound();
-        var origin=config["LiveStreaming:Hls:Origin"];
-        var secret=config["LiveStreaming:Hls:OriginSecret"];
-        if(!Uri.TryCreate(origin,UriKind.Absolute,out var root) || !string.Equals(root.Scheme, "https", StringComparison.Ordinal) ||
-            !string.Equals(root.AbsolutePath, "/", StringComparison.Ordinal) || root.UserInfo.Length!=0 || root.Query.Length!=0 || root.Fragment.Length!=0 ||
-            secret is not {Length:64} || !secret.All(char.IsAsciiHexDigit))return Results.StatusCode(503);
+        var (root,secret)=ReadOrigin(config);
+        if(root is null || secret is null)return Results.StatusCode(503);
         var clientFactory=http.RequestServices.GetService<IHttpClientFactory>();
         if(clientFactory is null)return Results.StatusCode(503);
         using var client=clientFactory.CreateClient("live-hls");
@@ -182,6 +179,16 @@ internal static partial class LiveHlsEndpoints
         }
         catch(Exception ex) when(!ct.IsCancellationRequested && ex is HttpRequestException or OperationCanceledException or IOException or DecoderFallbackException)
         {return Results.StatusCode(503);}
+    }
+
+    private static (Uri? Root,string? Secret) ReadOrigin(IConfiguration config)
+    {
+        var origin=config["LiveStreaming:Hls:Origin"];
+        var secret=config["LiveStreaming:Hls:OriginSecret"];
+        if(!Uri.TryCreate(origin,UriKind.Absolute,out var root) || !string.Equals(root.Scheme, "https", StringComparison.Ordinal) ||
+            !string.Equals(root.AbsolutePath, "/", StringComparison.Ordinal) || root.UserInfo.Length!=0 || root.Query.Length!=0 || root.Fragment.Length!=0 ||
+            secret is not {Length:64} || !secret.All(char.IsAsciiHexDigit))return (null,null);
+        return (root,secret);
     }
 
     private static IResult Deliver(byte[] bytes,string resource,bool manifest,bool lowLatency,bool blocking)
