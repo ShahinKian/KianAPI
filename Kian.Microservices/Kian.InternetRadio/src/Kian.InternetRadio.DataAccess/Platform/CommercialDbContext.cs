@@ -18,9 +18,9 @@ public sealed class CommercialDbContext(DbContextOptions<CommercialDbContext> op
     public DbSet<TenantInvoice> Invoices => Set<TenantInvoice>();
     public DbSet<InvoicePayment> Payments => Set<InvoicePayment>();
 
-    protected override void OnModelCreating(ModelBuilder model)
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        model.Entity<PaymentIntent>(e=>
+        modelBuilder.Entity<PaymentIntent>(e=>
         {
             e.ToTable("PaymentIntent"); e.HasKey(x=>new {x.TenantId,x.Id});
             e.Property(x=>x.Provider).HasMaxLength(40).IsUnicode(false);
@@ -32,7 +32,7 @@ public sealed class CommercialDbContext(DbContextOptions<CommercialDbContext> op
             e.HasOne<TenantInvoice>().WithMany().HasForeignKey(x=>new {x.TenantId,x.InvoiceId})
                 .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<TenantMarket>(e=>
+        modelBuilder.Entity<TenantMarket>(e=>
         {
             e.ToTable("TenantMarket"); e.HasKey(x=>new {x.TenantId,x.Country,x.Currency});
             e.Property(x=>x.Country).HasMaxLength(2).IsUnicode(false);
@@ -40,7 +40,7 @@ public sealed class CommercialDbContext(DbContextOptions<CommercialDbContext> op
             e.Property(x=>x.Reference).HasMaxLength(150);
             e.Property(x=>x.RowVersion).IsRowVersion();
         });
-        model.Entity<PromotionCoupon>(e=>
+        modelBuilder.Entity<PromotionCoupon>(e=>
         {
             e.ToTable("PromotionCoupon"); e.HasKey(x=>x.Id); e.HasAlternateKey(x=>new {x.TenantId,x.Id});
             e.Property(x=>x.Code).HasMaxLength(40).IsUnicode(false);
@@ -49,7 +49,7 @@ public sealed class CommercialDbContext(DbContextOptions<CommercialDbContext> op
             e.HasOne<ChargeRule>().WithMany().HasForeignKey(x=>new {x.TenantId,x.RuleId})
                 .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<CouponRedemption>(e=>
+        modelBuilder.Entity<CouponRedemption>(e=>
         {
             e.ToTable("CouponRedemption"); e.HasKey(x=>new {x.TenantId,x.InvoiceId});
             e.HasIndex(x=>new {x.TenantId,x.CouponId,x.RecordedUtc});
@@ -58,7 +58,7 @@ public sealed class CommercialDbContext(DbContextOptions<CommercialDbContext> op
             e.HasOne<TenantInvoice>().WithMany().HasForeignKey(x=>new {x.TenantId,x.InvoiceId})
                 .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<ChargeRule>(e=>
+        modelBuilder.Entity<ChargeRule>(e=>
         {
             e.ToTable("ChargeRule"); e.HasKey(x=>x.Id); e.HasAlternateKey(x=>new {x.TenantId,x.Id});
             e.Property(x=>x.Country).HasMaxLength(2).IsUnicode(false);
@@ -69,7 +69,7 @@ public sealed class CommercialDbContext(DbContextOptions<CommercialDbContext> op
             e.HasIndex(x=>new {x.TenantId,x.PlanId,x.StartsUtc});
             e.HasOne<ServicePlan>().WithMany().HasForeignKey(x=>x.PlanId).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<InvoiceCharge>(e=>
+        modelBuilder.Entity<InvoiceCharge>(e=>
         {
             e.ToTable("InvoiceCharge"); e.HasKey(x=>new {x.TenantId,x.InvoiceId});
             e.Property(x=>x.Currency).HasMaxLength(3).IsUnicode(false);
@@ -85,7 +85,7 @@ public sealed class CommercialDbContext(DbContextOptions<CommercialDbContext> op
             e.HasOne<ChargeRule>().WithMany().HasForeignKey(x=>new {x.TenantId,x.RuleId})
                 .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<InvoicePriceSnapshot>(e=>
+        modelBuilder.Entity<InvoicePriceSnapshot>(e=>
         {
             e.ToTable("InvoicePriceSnapshot"); e.HasKey(x=>new {x.TenantId,x.InvoiceId});
             e.Property(x=>x.Country).HasMaxLength(2).IsUnicode(false);
@@ -97,7 +97,7 @@ public sealed class CommercialDbContext(DbContextOptions<CommercialDbContext> op
             e.HasOne<ServicePlan>().WithMany().HasForeignKey(x=>x.PlanId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<RegionalPlanPrice>().WithMany().HasForeignKey(x=>x.RegionalPriceId).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<ExchangeRate>(e=>
+        modelBuilder.Entity<ExchangeRate>(e=>
         {
             e.ToTable("ExchangeRate"); e.HasKey(x=>x.Id);
             e.Property(x=>x.BaseCurrency).HasMaxLength(3).IsUnicode(false);
@@ -106,7 +106,7 @@ public sealed class CommercialDbContext(DbContextOptions<CommercialDbContext> op
             e.Property(x=>x.Source).HasMaxLength(100);
             e.HasIndex(x=>new {x.BaseCurrency,x.QuoteCurrency,x.Source,x.EffectiveUtc}).IsUnique();
         });
-        model.Entity<RegionalPlanPrice>(e=>
+        modelBuilder.Entity<RegionalPlanPrice>(e=>
         {
             e.ToTable("RegionalPlanPrice"); e.HasKey(x=>x.Id);
             e.Property(x=>x.Country).HasMaxLength(2).IsUnicode(false);
@@ -115,14 +115,14 @@ public sealed class CommercialDbContext(DbContextOptions<CommercialDbContext> op
             e.HasIndex(x=>new {x.PlanId,x.Country,x.Currency,x.StartsUtc}).IsUnique();
             e.HasOne<ServicePlan>().WithMany().HasForeignKey(x=>x.PlanId).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<ServicePlan>(e =>
+        modelBuilder.Entity<ServicePlan>(e =>
         {
             e.ToTable("ServicePlan"); e.HasKey(x => x.Id);
             e.Property(x => x.Name).HasMaxLength(200);
             e.Property(x => x.Currency).HasMaxLength(3);
             e.Property(x => x.MonthlyPrice).HasPrecision(19,4);
         });
-        model.Entity<TenantSubscription>(e =>
+        modelBuilder.Entity<TenantSubscription>(e =>
         {
             e.ToTable("TenantSubscription"); e.HasKey(x => x.Id);
             e.HasAlternateKey(x => new { x.TenantId, x.Id });
@@ -132,7 +132,7 @@ public sealed class CommercialDbContext(DbContextOptions<CommercialDbContext> op
             e.Property(x => x.Status).HasMaxLength(20);
             e.HasOne<ServicePlan>().WithMany().HasForeignKey(x => x.PlanId).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<TenantInvoice>(e =>
+        modelBuilder.Entity<TenantInvoice>(e =>
         {
             e.ToTable("TenantInvoice"); e.HasKey(x => x.Id);
             e.HasAlternateKey(x => new { x.TenantId, x.Id });
@@ -143,7 +143,7 @@ public sealed class CommercialDbContext(DbContextOptions<CommercialDbContext> op
             e.HasOne<TenantSubscription>().WithMany().HasForeignKey(x => new { x.TenantId, x.SubscriptionId })
                 .HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<InvoicePayment>(e =>
+        modelBuilder.Entity<InvoicePayment>(e =>
         {
             e.ToTable("InvoicePayment"); e.HasKey(x => x.Id);
             e.HasIndex(x => x.Reference).IsUnique();

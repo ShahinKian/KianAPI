@@ -9,9 +9,9 @@ public sealed class AccessControlDbContext(DbContextOptions<AccessControlDbConte
     public DbSet<TenantRoleAssignment> Assignments => Set<TenantRoleAssignment>();
     public DbSet<TenantSecurityAudit> Audit => Set<TenantSecurityAudit>();
 
-    protected override void OnModelCreating(ModelBuilder model)
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        model.Entity<TenantAccessRole>(e =>
+        modelBuilder.Entity<TenantAccessRole>(e =>
         {
             e.ToTable("TenantAccessRole");
             e.HasKey(x => x.Id);
@@ -20,7 +20,7 @@ public sealed class AccessControlDbContext(DbContextOptions<AccessControlDbConte
             e.Property(x => x.Name).HasMaxLength(100);
             e.Property(x => x.NormalizedName).HasMaxLength(100);
         });
-        model.Entity<TenantRolePermission>(e =>
+        modelBuilder.Entity<TenantRolePermission>(e =>
         {
             e.ToTable("TenantRolePermission");
             e.HasKey(x => new { x.TenantId, x.RoleId, x.Permission });
@@ -29,7 +29,7 @@ public sealed class AccessControlDbContext(DbContextOptions<AccessControlDbConte
                 .HasForeignKey(x => new { x.TenantId, x.RoleId })
                 .HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Cascade);
         });
-        model.Entity<TenantRoleAssignment>(e =>
+        modelBuilder.Entity<TenantRoleAssignment>(e =>
         {
             e.ToTable("TenantRoleAssignment");
             e.HasKey(x => x.Id);
@@ -38,7 +38,7 @@ public sealed class AccessControlDbContext(DbContextOptions<AccessControlDbConte
                 .HasForeignKey(x => new { x.TenantId, x.RoleId })
                 .HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<TenantSecurityAudit>(e =>
+        modelBuilder.Entity<TenantSecurityAudit>(e =>
         {
             e.ToTable("TenantSecurityAudit");
             e.HasKey(x => x.Id);

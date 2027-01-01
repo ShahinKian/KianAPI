@@ -10,9 +10,9 @@ public sealed class TenantProfileDbContext(DbContextOptions<TenantProfileDbConte
     public DbSet<TenantLocale> Locales => Set<TenantLocale>();
     public DbSet<TenantProfile> Profiles => Set<TenantProfile>();
 
-    protected override void OnModelCreating(ModelBuilder model)
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        model.Entity<PlaybackPreference>(e=>
+        modelBuilder.Entity<PlaybackPreference>(e=>
         {
             e.ToTable("PlaybackPreference");
             e.HasKey(x=>new {x.TenantId,x.UserId});
@@ -21,14 +21,14 @@ public sealed class TenantProfileDbContext(DbContextOptions<TenantProfileDbConte
             e.Property(x=>x.SubtitleMode).HasMaxLength(20).IsUnicode(false);
             e.Property(x=>x.RowVersion).IsRowVersion();
         });
-        model.Entity<UserLocalePreference>(e=>
+        modelBuilder.Entity<UserLocalePreference>(e=>
         {
             e.ToTable("UserLocalePreference");
             e.HasKey(x=>new {x.TenantId,x.UserId});
             e.Property(x=>x.Culture).HasMaxLength(64).IsUnicode(false);
             e.Property(x=>x.RowVersion).IsRowVersion();
         });
-        model.Entity<TenantLocalization>(e=>
+        modelBuilder.Entity<TenantLocalization>(e=>
         {
             e.ToTable("TenantLocalization"); e.HasKey(x=>x.TenantId);
             e.Property(x=>x.DefaultCulture).HasMaxLength(64).IsUnicode(false);
@@ -37,13 +37,13 @@ public sealed class TenantProfileDbContext(DbContextOptions<TenantProfileDbConte
             e.Property(x=>x.Calendar).HasMaxLength(20).IsUnicode(false);
             e.Property(x=>x.RowVersion).IsRowVersion();
         });
-        model.Entity<TenantLocale>(e=>
+        modelBuilder.Entity<TenantLocale>(e=>
         {
             e.ToTable("TenantLocale"); e.HasKey(x=>new {x.TenantId,x.Culture});
             e.Property(x=>x.Culture).HasMaxLength(64).IsUnicode(false);
             e.HasOne<TenantLocalization>().WithMany().HasForeignKey(x=>x.TenantId).OnDelete(DeleteBehavior.Cascade);
         });
-        model.Entity<TenantProfile>(e =>
+        modelBuilder.Entity<TenantProfile>(e =>
         {
             e.ToTable("TenantProfile");
             e.HasKey(x => x.TenantId);

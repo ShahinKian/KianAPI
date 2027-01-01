@@ -28,9 +28,9 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
     public DbSet<MediaVariant> Variants => Set<MediaVariant>();
     public DbSet<MediaOutbox> Outbox => Set<MediaOutbox>();
 
-    protected override void OnModelCreating(ModelBuilder model)
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        model.Entity<MediaColdTransition>(e =>
+        modelBuilder.Entity<MediaColdTransition>(e =>
         {
             e.ToTable("MediaColdTransition"); e.HasKey(x=>x.Id);
             e.Property(x=>x.ObservationStatus).HasMaxLength(20);
@@ -45,7 +45,7 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
             e.HasIndex(x=>new { x.TenantId,x.Kind,x.ReplicaId }).IsUnique();
             e.HasIndex(x=>new { x.Status,x.LeaseUntilUtc });
         });
-        model.Entity<HlsColdRestore>(e =>
+        modelBuilder.Entity<HlsColdRestore>(e =>
         {
             e.ToTable("HlsColdRestore"); e.HasKey(x=>x.Id);
             e.Property(x=>x.LocationCode).HasMaxLength(40);
@@ -57,7 +57,7 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
             e.HasIndex(x=>new { x.TenantId,x.ReplicaId }).IsUnique().HasFilter("[Status] IN ('Queued','Restoring','Available')");
             e.HasIndex(x=>new { x.Status,x.NextCheckUtc,x.LeaseUntilUtc });
         });
-        model.Entity<MediaColdRestore>(e =>
+        modelBuilder.Entity<MediaColdRestore>(e =>
         {
             e.ToTable("MediaColdRestore"); e.HasKey(x=>x.Id);
             e.Property(x=>x.LocationCode).HasMaxLength(40);
@@ -70,7 +70,7 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
             e.HasIndex(x=>new { x.TenantId,x.ReplicaId }).IsUnique().HasFilter("[Status] IN ('Queued','Restoring','Available')");
             e.HasIndex(x=>new { x.Status,x.NextCheckUtc,x.LeaseUntilUtc });
         });
-        model.Entity<MediaVariantRelocation>(e =>
+        modelBuilder.Entity<MediaVariantRelocation>(e =>
         {
             e.ToTable("MediaVariantRelocation"); e.HasKey(x=>x.Id);
             e.Property(x=>x.CopyError).HasMaxLength(100);
@@ -83,7 +83,7 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
             e.HasIndex(x=>new { x.TenantId,x.VariantId }).IsUnique().HasFilter("[Status]<>'Released'");
             e.HasIndex(x=>new { x.Status,x.DestinationCode });
         });
-        model.Entity<MediaReplicaDisposal>(e =>
+        modelBuilder.Entity<MediaReplicaDisposal>(e =>
         {
             e.ToTable("MediaReplicaDisposal"); e.HasKey(x=>x.Id);
             e.Property(x=>x.Kind).HasMaxLength(20);
@@ -94,7 +94,7 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
             e.HasIndex(x=>new { x.TenantId,x.Kind,x.ReplicaId }).IsUnique().HasFilter("[Status]='Held'");
             e.HasIndex(x=>new { x.TenantId,x.Status,x.EligibleUtc });
         });
-        model.Entity<MediaRelocation>(e =>
+        modelBuilder.Entity<MediaRelocation>(e =>
         {
             e.ToTable("MediaRelocation"); e.HasKey(x=>x.Id);
             e.HasIndex(x=>new { x.TenantId,x.RecoveryReplicaId });
@@ -113,7 +113,7 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
             e.HasOne<MediaStorageLocation>().WithMany().HasForeignKey(x=>x.SourceCode).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<MediaStorageLocation>().WithMany().HasForeignKey(x=>x.DestinationCode).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<MediaVariantDisposal>(e =>
+        modelBuilder.Entity<MediaVariantDisposal>(e =>
         {
             e.ToTable("MediaVariantDisposal"); e.HasKey(x=>x.Id);
             e.Property(x=>x.LocationCode).HasMaxLength(40);
@@ -123,7 +123,7 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
             e.HasIndex(x=>new { x.TenantId,x.VariantId }).IsUnique().HasFilter("[Status]='Held'");
             e.HasIndex(x=>new { x.TenantId,x.Status,x.EligibleUtc });
         });
-        model.Entity<MediaVariantReplica>(e =>
+        modelBuilder.Entity<MediaVariantReplica>(e =>
         {
             e.ToTable("MediaVariantReplica"); e.HasKey(x=>x.Id);
             e.Property(x=>x.Purpose).HasMaxLength(20);
@@ -140,7 +140,7 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
             e.HasOne<MediaStorageLocation>().WithMany().HasForeignKey(x=>x.SourceCode).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<MediaStorageLocation>().WithMany().HasForeignKey(x=>x.DestinationCode).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<MediaReplica>(e =>
+        modelBuilder.Entity<MediaReplica>(e =>
         {
             e.ToTable("MediaReplica"); e.HasKey(x=>x.Id);
             e.HasIndex(x=>new { x.TenantId,x.ColdRestoreId });
@@ -158,32 +158,32 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
             e.HasOne<MediaStorageLocation>().WithMany().HasForeignKey(x=>x.SourceCode).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<MediaStorageLocation>().WithMany().HasForeignKey(x=>x.DestinationCode).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<MediaRetentionPolicy>(e =>
+        modelBuilder.Entity<MediaRetentionPolicy>(e =>
         {
             e.ToTable("MediaRetentionPolicy"); e.HasKey(x=>x.TenantId);
             e.Property(x=>x.RowVersion).IsRowVersion();
         });
-        model.Entity<TenantStoragePlacement>(e =>
+        modelBuilder.Entity<TenantStoragePlacement>(e =>
         {
             e.ToTable("TenantStoragePlacement"); e.HasKey(x=>x.TenantId);
             e.Property(x=>x.LocationCode).HasMaxLength(40);
             e.Property(x=>x.RowVersion).IsRowVersion();
             e.HasOne<MediaStorageLocation>().WithMany().HasForeignKey(x=>x.LocationCode).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<TenantCdnRoute>(e=>
+        modelBuilder.Entity<TenantCdnRoute>(e=>
         {
             e.ToTable("TenantCdnRoute"); e.HasKey(x=>new {x.TenantId,x.Country,x.EdgeCode});
             e.Property(x=>x.Country).HasMaxLength(2).IsUnicode(false);
             e.Property(x=>x.EdgeCode).HasMaxLength(40).IsUnicode(false);
             e.Property(x=>x.RowVersion).IsRowVersion();
         });
-        model.Entity<TenantStorageRegion>(e=>
+        modelBuilder.Entity<TenantStorageRegion>(e=>
         {
             e.ToTable("TenantStorageRegion"); e.HasKey(x=>x.TenantId);
             e.Property(x=>x.Country).HasMaxLength(2).IsUnicode(false);
             e.Property(x=>x.RowVersion).IsRowVersion();
         });
-        model.Entity<MediaStorageLocation>(e =>
+        modelBuilder.Entity<MediaStorageLocation>(e =>
         {
             e.ToTable("MediaStorageLocation"); e.HasKey(x=>x.Code);
             e.Property(x=>x.Country).HasMaxLength(2).IsUnicode(false);
@@ -191,7 +191,7 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
             e.Property(x=>x.Name).HasMaxLength(100);
             e.Property(x=>x.RowVersion).IsRowVersion();
         });
-        model.Entity<MediaWatermarkPolicy>(e =>
+        modelBuilder.Entity<MediaWatermarkPolicy>(e =>
         {
             e.ToTable("MediaWatermarkPolicy"); e.HasKey(x=>x.TenantId);
             e.Property(x=>x.Text).HasMaxLength(100);
@@ -199,7 +199,7 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
             e.Property(x=>x.Position).HasMaxLength(20);
             e.Property(x=>x.RowVersion).IsRowVersion();
         });
-        model.Entity<MediaCaption>(e =>
+        modelBuilder.Entity<MediaCaption>(e =>
         {
             e.ToTable("MediaCaption"); e.HasKey(x=>x.Id);
             e.HasIndex(x=>new { x.TenantId,x.AssetId,x.Language,x.Kind }).IsUnique();
@@ -210,7 +210,7 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
             e.HasOne<MediaAsset>().WithMany().HasForeignKey(x=>new { x.TenantId,x.AssetId })
                 .HasPrincipalKey(x=>new { x.TenantId,x.Id }).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<MediaQuarantine>(e =>
+        modelBuilder.Entity<MediaQuarantine>(e =>
         {
             e.ToTable("MediaQuarantine");
             e.HasKey(x => x.Id);
@@ -223,7 +223,7 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
             e.HasOne<MediaStorageLocation>().WithMany().HasForeignKey(x=>x.StorageLocationCode).OnDelete(DeleteBehavior.Restrict);
             e.HasIndex(x => new { x.TenantId, x.StorageLocationCode, x.ObjectKey }).IsUnique().HasFilter("[Status]='Held'");
         });
-        model.Entity<MediaCover>(e =>
+        modelBuilder.Entity<MediaCover>(e =>
         {
             e.ToTable("MediaCover");
             e.HasKey(x => new { x.TenantId, x.ContentId });
@@ -231,7 +231,7 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
             e.HasOne<MediaAsset>().WithMany().HasForeignKey(x => new { x.TenantId, x.AssetId })
                 .HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<MediaMultipartUpload>(e =>
+        modelBuilder.Entity<MediaMultipartUpload>(e =>
         {
             e.ToTable("MediaMultipartUpload");
             e.HasKey(x => new { x.TenantId, x.AssetId });
@@ -243,7 +243,7 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
             e.HasOne<MediaAsset>().WithMany().HasForeignKey(x => new { x.TenantId, x.AssetId })
                 .HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<MediaAsset>(e =>
+        modelBuilder.Entity<MediaAsset>(e =>
         {
             e.ToTable("MediaAsset"); e.HasKey(x => x.Id);
             e.HasAlternateKey(x => new { x.TenantId, x.Id });
@@ -260,7 +260,7 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
             e.HasIndex(x => new { x.TenantId, x.Sha256 });
             e.Property(x => x.RowVersion).IsRowVersion();
         });
-        model.Entity<MediaVariantTrack>(e=>
+        modelBuilder.Entity<MediaVariantTrack>(e=>
         {
             e.ToTable("MediaVariantTrack");
             e.HasKey(x=>new {x.TenantId,x.AssetId,x.VariantId,x.Rendition});
@@ -270,7 +270,7 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
             e.HasOne<MediaVariant>().WithMany(x=>x.Tracks).HasForeignKey(x=>new {x.TenantId,x.AssetId,x.VariantId})
                 .HasPrincipalKey(x=>new {x.TenantId,x.AssetId,x.Id}).OnDelete(DeleteBehavior.Cascade);
         });
-        model.Entity<MediaVariant>(e =>
+        modelBuilder.Entity<MediaVariant>(e =>
         {
             e.ToTable("MediaVariant"); e.HasKey(x => x.Id);
             e.HasIndex(x => new { x.TenantId, x.AssetId, x.Format }).IsUnique().HasFilter("[IsActive]=1");
@@ -282,7 +282,7 @@ public sealed class MediaAssetDbContext(DbContextOptions<MediaAssetDbContext> op
             e.HasOne<MediaStorageLocation>().WithMany().HasForeignKey(x=>x.StorageLocationCode).OnDelete(DeleteBehavior.Restrict);
             e.Property(x => x.ManifestName).HasMaxLength(100);
         });
-        model.Entity<MediaOutbox>(e =>
+        modelBuilder.Entity<MediaOutbox>(e =>
         {
             e.ToTable("MediaOutbox"); e.HasKey(x => x.Id);
             e.HasIndex(x => new { x.PublishedUtc, x.NextAttemptUtc });

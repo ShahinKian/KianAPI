@@ -45,10 +45,10 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
     public DbSet<LibraryPublication> Publications => Set<LibraryPublication>();
     public DbSet<LibraryRelation> Relations => Set<LibraryRelation>();
 
-    protected override void OnModelCreating(ModelBuilder model)
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        ContentMetadataConfiguration.Configure(model);
-        model.Entity<LibraryContentTranslation>(e=>
+        ContentMetadataConfiguration.Configure(modelBuilder);
+        modelBuilder.Entity<LibraryContentTranslation>(e=>
         {
             e.ToTable("LibraryContentTranslation"); e.HasKey(x=>new {x.TenantId,x.ContentId,x.Culture});
             e.Property(x=>x.Culture).HasMaxLength(64).IsUnicode(false);
@@ -60,7 +60,7 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
             e.HasOne<LibraryContent>().WithMany().HasForeignKey(x=>new {x.TenantId,x.ContentId})
                 .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<ContentCategoryTranslation>(e=>
+        modelBuilder.Entity<ContentCategoryTranslation>(e=>
         {
             e.ToTable("ContentCategoryTranslation"); e.HasKey(x=>new {x.TenantId,x.CategoryId,x.Culture});
             e.Property(x=>x.Culture).HasMaxLength(64).IsUnicode(false);
@@ -69,7 +69,7 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
             e.HasOne<ContentCategory>().WithMany().HasForeignKey(x=>new {x.TenantId,x.CategoryId})
                 .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<ContentPersonTranslation>(e=>
+        modelBuilder.Entity<ContentPersonTranslation>(e=>
         {
             e.ToTable("ContentPersonTranslation"); e.HasKey(x=>new {x.TenantId,x.PersonId,x.Culture});
             e.Property(x=>x.Culture).HasMaxLength(64).IsUnicode(false);
@@ -80,7 +80,7 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
                 .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
         });
 
-        model.Entity<DiscoverySelection>(e=>
+        modelBuilder.Entity<DiscoverySelection>(e=>
         {
             e.ToTable("DiscoverySelection");
             e.HasKey(x=>new {x.TenantId,x.CenterId,x.ContentId});
@@ -88,7 +88,7 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
             e.HasOne<LibraryContent>().WithMany().HasForeignKey(x=>new {x.TenantId,x.ContentId})
                 .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<PersonalPlaylist>(e=>
+        modelBuilder.Entity<PersonalPlaylist>(e=>
         {
             e.ToTable("PersonalPlaylist");
             e.HasKey(x=>new {x.TenantId,x.CenterId,x.UserId,x.Id});
@@ -96,7 +96,7 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
             e.Property(x=>x.RowVersion).IsRowVersion();
             e.HasIndex(x=>new {x.TenantId,x.CenterId,x.UserId,x.UpdatedUtc,x.Id});
         });
-        model.Entity<PersonalPlaylistItem>(e=>
+        modelBuilder.Entity<PersonalPlaylistItem>(e=>
         {
             e.ToTable("PersonalPlaylistItem");
             e.HasKey(x=>new {x.TenantId,x.CenterId,x.UserId,x.PlaylistId,x.Position});
@@ -106,7 +106,7 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
             e.HasOne<LibraryContent>().WithMany().HasForeignKey(x=>new {x.TenantId,x.ContentId})
                 .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<PersonalLibraryItem>(e=>
+        modelBuilder.Entity<PersonalLibraryItem>(e=>
         {
             e.ToTable("PersonalLibraryItem");
             e.HasKey(x=>new {x.TenantId,x.CenterId,x.UserId,x.Kind,x.ContentId});
@@ -115,12 +115,12 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
             e.HasOne<LibraryContent>().WithMany().HasForeignKey(x=>new {x.TenantId,x.ContentId})
                 .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<DrmProtectionPolicy>(e=>
+        modelBuilder.Entity<DrmProtectionPolicy>(e=>
         {
             e.ToTable("DrmProtectionPolicy"); e.HasKey(x=>x.TenantId);
             e.Property(x=>x.RowVersion).IsRowVersion();
         });
-        model.Entity<DrmPackagingAudit>(e=>
+        modelBuilder.Entity<DrmPackagingAudit>(e=>
         {
             e.ToTable("DrmPackagingAudit"); e.HasKey(x=>x.Id);
             e.Property(x=>x.Action).HasMaxLength(30).IsUnicode(false);
@@ -129,7 +129,7 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
             e.HasOne<DrmPackagingJob>().WithMany().HasForeignKey(x=>new {x.TenantId,x.JobId})
                 .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<DrmPackagingJob>(e=>
+        modelBuilder.Entity<DrmPackagingJob>(e=>
         {
             e.ToTable("DrmPackagingJob"); e.HasKey(x=>x.Id);
             e.HasAlternateKey(x=>new {x.TenantId,x.Id});
@@ -149,7 +149,7 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
             e.HasOne<LibraryContent>().WithMany().HasForeignKey(x=>new {x.TenantId,x.ContentId})
                 .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<DrmVerificationAudit>(e=>
+        modelBuilder.Entity<DrmVerificationAudit>(e=>
         {
             e.ToTable("DrmVerificationAudit"); e.HasKey(x=>x.Id);
             e.Property(x=>x.Action).HasMaxLength(20).IsUnicode(false);
@@ -158,7 +158,7 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
             e.HasOne<DrmVerificationJob>().WithMany().HasForeignKey(x=>new {x.TenantId,x.JobId})
                 .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<DrmVerificationJob>(e=>
+        modelBuilder.Entity<DrmVerificationJob>(e=>
         {
             e.ToTable("DrmVerificationJob"); e.HasKey(x=>x.Id);
             e.HasAlternateKey(x=>new {x.TenantId,x.Id});
@@ -175,7 +175,7 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
             e.HasOne<DrmPackage>().WithMany().HasForeignKey(x=>new {x.TenantId,x.PackageId})
                 .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<DrmPackage>(e=>
+        modelBuilder.Entity<DrmPackage>(e=>
         {
             e.ToTable("DrmPackage"); e.HasKey(x=>x.Id);
             e.HasAlternateKey(x=>new {x.TenantId,x.Id});
@@ -192,12 +192,12 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
             e.HasOne<LibraryContent>().WithMany().HasForeignKey(x=>new {x.TenantId,x.ContentId})
                 .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<DrmPolicyAudit>(e=>
+        modelBuilder.Entity<DrmPolicyAudit>(e=>
         {
             e.ToTable("DrmPolicyAudit"); e.HasKey(x=>x.Id);
             e.HasIndex(x=>new {x.TenantId,x.CreatedUtc});
         });
-        model.Entity<HlsKeyVersion>(e =>
+        modelBuilder.Entity<HlsKeyVersion>(e =>
         {
             e.ToTable("HlsKeyVersion"); e.HasKey(x=>x.Version);
             e.Property(x=>x.Version).HasMaxLength(32).IsUnicode(false);
@@ -206,41 +206,41 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
             e.HasIndex(x=>x.Status).IsUnique().HasFilter("[Status]='Active'");
             e.HasIndex(x=>x.ScheduledActivationUtc).IsUnique().HasFilter("[ScheduledActivationUtc] IS NOT NULL AND [Status]='Staged'");
         });
-        model.Entity<HlsKeyLifecycleAudit>(e =>
+        modelBuilder.Entity<HlsKeyLifecycleAudit>(e =>
         {
             e.ToTable("HlsKeyLifecycleAudit"); e.HasKey(x=>x.Id);
             e.Property(x=>x.Version).HasMaxLength(32).IsUnicode(false);
             e.Property(x=>x.Action).HasMaxLength(20);
             e.HasIndex(x=>new { x.Version,x.CreatedUtc });
         });
-        model.Entity<AudiencePackageAudit>(e=>
+        modelBuilder.Entity<AudiencePackageAudit>(e=>
         {
             e.ToTable("AudiencePackageAudit");e.HasKey(x=>x.Id);
             e.Property(x=>x.Action).HasMaxLength(20).IsUnicode(false);
             e.HasOne<AudiencePackage>().WithMany().HasForeignKey(x=>new {x.TenantId,x.PackageId}).OnDelete(DeleteBehavior.Restrict);
             e.HasIndex(x=>new {x.TenantId,x.PackageId,x.CreatedUtc,x.Id});
         });
-        model.Entity<AudiencePackage>(e=>
+        modelBuilder.Entity<AudiencePackage>(e=>
         {
             e.ToTable("AudiencePackage");e.HasKey(x=>new {x.TenantId,x.Id});
             e.Property(x=>x.Name).HasMaxLength(200);
             e.Property(x=>x.RowVersion).IsRowVersion();
         });
-        model.Entity<AudiencePackageContent>(e=>
+        modelBuilder.Entity<AudiencePackageContent>(e=>
         {
             e.ToTable("AudiencePackageContent");e.HasKey(x=>new {x.TenantId,x.PackageId,x.ContentId});
             e.HasOne<AudiencePackage>().WithMany().HasForeignKey(x=>new {x.TenantId,x.PackageId}).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<ContentRights>().WithMany().HasForeignKey(x=>new {x.TenantId,x.ContentId}).OnDelete(DeleteBehavior.Restrict);
             e.HasIndex(x=>new {x.TenantId,x.ContentId,x.PackageId});
         });
-        model.Entity<AudiencePackageMembership>(e=>
+        modelBuilder.Entity<AudiencePackageMembership>(e=>
         {
             e.ToTable("AudiencePackageMembership");e.HasKey(x=>new {x.TenantId,x.PackageId,x.UserId});
             e.HasOne<AudiencePackage>().WithMany().HasForeignKey(x=>new {x.TenantId,x.PackageId}).OnDelete(DeleteBehavior.Restrict);
             e.Property(x=>x.RowVersion).IsRowVersion();
             e.HasIndex(x=>new {x.TenantId,x.UserId,x.PackageId});
         });
-        model.Entity<ContentAccessAudit>(e=>
+        modelBuilder.Entity<ContentAccessAudit>(e=>
         {
             e.ToTable("ContentAccessAudit");e.HasKey(x=>x.Id);
             e.Property(x=>x.Action).HasMaxLength(20).IsUnicode(false);
@@ -249,26 +249,26 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
             e.HasIndex(x=>new {x.TenantId,x.ContentId,x.CreatedUtc,x.Id});
             e.HasOne<ContentRights>().WithMany().HasForeignKey(x=>new {x.TenantId,x.ContentId}).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<ContentAccessPolicy>(e=>
+        modelBuilder.Entity<ContentAccessPolicy>(e=>
         {
             e.ToTable("ContentAccessPolicy");e.HasKey(x=>new {x.TenantId,x.ContentId});
             e.Property(x=>x.Mode).HasMaxLength(20).IsUnicode(false);
             e.Property(x=>x.RowVersion).IsRowVersion();
             e.HasOne<ContentRights>().WithMany().HasForeignKey(x=>new {x.TenantId,x.ContentId}).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<ContentAccessGrant>(e=>
+        modelBuilder.Entity<ContentAccessGrant>(e=>
         {
             e.ToTable("ContentAccessGrant");e.HasKey(x=>new {x.TenantId,x.ContentId,x.UserId});
             e.Property(x=>x.RowVersion).IsRowVersion();
             e.HasOne<ContentAccessPolicy>().WithMany().HasForeignKey(x=>new {x.TenantId,x.ContentId}).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<ContentRegionalRight>(e=>
+        modelBuilder.Entity<ContentRegionalRight>(e=>
         {
             e.ToTable("ContentRegionalRight"); e.HasKey(x=>new {x.TenantId,x.ContentId,x.Country});
             e.Property(x=>x.Country).HasMaxLength(2).IsUnicode(false);
             e.HasOne<ContentRights>().WithMany().HasForeignKey(x=>new {x.TenantId,x.ContentId}).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<ContentRights>(e =>
+        modelBuilder.Entity<ContentRights>(e =>
         {
             e.ToTable("ContentRights");
             e.HasKey(x => new { x.TenantId, x.ContentId });
@@ -277,7 +277,7 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
             e.HasOne<LibraryContent>().WithMany().HasForeignKey(x => new { x.TenantId, x.ContentId })
                 .HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<ContentRevision>(e =>
+        modelBuilder.Entity<ContentRevision>(e =>
         {
             e.ToTable("ContentRevision");
             e.HasKey(x => x.Id);
@@ -287,17 +287,17 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
             e.HasOne<LibraryContent>().WithMany().HasForeignKey(x => new { x.TenantId, x.ContentId })
                 .HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<PlaybackWatermarkPolicy>(e =>
+        modelBuilder.Entity<PlaybackWatermarkPolicy>(e =>
         {
             e.ToTable("PlaybackWatermarkPolicy"); e.HasKey(x=>x.TenantId);
             e.Property(x=>x.RowVersion).IsRowVersion();
         });
-        model.Entity<PlaybackWatermarkAudit>(e =>
+        modelBuilder.Entity<PlaybackWatermarkAudit>(e =>
         {
             e.ToTable("PlaybackWatermarkAudit"); e.HasKey(x=>x.Id);
             e.HasIndex(x=>new { x.TenantId,x.SessionId,x.CreatedUtc });
         });
-        model.Entity<PlaybackQualityEvent>(e =>
+        modelBuilder.Entity<PlaybackQualityEvent>(e =>
         {
             e.ToTable("PlaybackQualityEvent");e.HasKey(x=>new {x.TenantId,x.SessionId,x.EventId});
             e.Property(x=>x.Kind).HasMaxLength(20).IsUnicode(false);
@@ -306,7 +306,7 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
                 .HasPrincipalKey(x=>new {x.TenantId,x.Id}).OnDelete(DeleteBehavior.Restrict);
             e.HasIndex(x=>new {x.TenantId,x.ReceivedUtc});
         });
-        model.Entity<PlaybackSession>(e =>
+        modelBuilder.Entity<PlaybackSession>(e =>
         {
             e.ToTable("PlaybackSession"); e.HasKey(x => x.Id);
             e.Property(x=>x.DrmSystem).HasMaxLength(20).IsUnicode(false);
@@ -325,7 +325,7 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
             e.HasOne<LibraryContent>().WithMany().HasForeignKey(x => new { x.TenantId, x.ContentId })
                 .HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<Brand>(e =>
+        modelBuilder.Entity<Brand>(e =>
         {
             e.ToTable("Brand"); e.HasKey(x => x.Id);
             e.HasAlternateKey(x => new { x.TenantId, x.Id });
@@ -333,13 +333,13 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
             e.Property(x => x.Name).HasMaxLength(200);
             e.Property(x => x.Slug).HasMaxLength(100);
         });
-        model.Entity<BrandCenter>(e =>
+        modelBuilder.Entity<BrandCenter>(e =>
         {
             e.ToTable("BrandCenter"); e.HasKey(x => new { x.TenantId, x.BrandId, x.CenterId });
             e.HasOne<Brand>().WithMany().HasForeignKey(x => new { x.TenantId, x.BrandId })
                 .HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<LibraryContent>(e =>
+        modelBuilder.Entity<LibraryContent>(e =>
         {
             e.ToTable("LibraryContent"); e.HasKey(x => x.Id);
             e.HasAlternateKey(x => new { x.TenantId, x.Id });
@@ -353,14 +353,14 @@ public sealed class LibraryDbContext(DbContextOptions<LibraryDbContext> options)
             e.Property(x => x.Status).HasMaxLength(20);
             e.Property(x => x.RowVersion).IsRowVersion();
         });
-        model.Entity<LibraryPublication>(e =>
+        modelBuilder.Entity<LibraryPublication>(e =>
         {
             e.ToTable("LibraryPublication"); e.HasKey(x => x.Id);
             e.HasIndex(x => new { x.TenantId, x.CenterId, x.ContentId }).IsUnique();
             e.HasOne<LibraryContent>().WithMany().HasForeignKey(x => new { x.TenantId, x.ContentId })
                 .HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
         });
-        model.Entity<LibraryRelation>(e =>
+        modelBuilder.Entity<LibraryRelation>(e =>
         {
             e.ToTable("LibraryRelation"); e.HasKey(x => new { x.TenantId, x.ParentId, x.ChildId });
             e.HasIndex(x => new { x.TenantId, x.ParentId, x.Position }).IsUnique();

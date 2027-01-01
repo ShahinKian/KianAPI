@@ -15,9 +15,9 @@ public sealed class InboxNotification
 public sealed class NotificationDbContext(DbContextOptions<NotificationDbContext> options):DbContext(options)
 {
     public DbSet<InboxNotification> Inbox=>Set<InboxNotification>();
-    protected override void OnModelCreating(ModelBuilder b)
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        b.Entity<InboxNotification>(e=>{
+        modelBuilder.Entity<InboxNotification>(e=>{
             e.ToTable("InboxNotification");e.HasKey(x=>new{x.TenantId,x.Id});
             e.Property(x=>x.Title).HasMaxLength(200);e.Property(x=>x.Body).HasMaxLength(2000);
             e.HasIndex(x=>new{x.TenantId,x.RecipientId,x.CreatedUtc,x.Id});
