@@ -122,6 +122,24 @@ status,members=call("/gateway/tenants/"+tid+"/members",token=access)
 expect(status,200,"initial tenant membership")
 assert any(m["userId"]==actor and m["tenantRole"]=="Owner" for m in members), "authenticated admin is the initial owner"
 expect(call("/gateway/tenants/"+tid+"/bootstrap",token=access)[0],200,"bootstrap")
+expect(call("/gateway/Auth/users")[0],401,"anonymous account listing rejected")
+status,modules=call("/gateway/tenants/platform/modules",token=access)
+expect(status,200,"platform setup status")
+assert len(modules["modules"])==10 and all(m["database"]=="notConfigured" for m in modules["modules"])
+fixture={"username":"tenant-smoke-user","firstName":"Smoke","lastName":"User","phoneNumber":"09120000002","password":"Synthetic-fixture-password"}
+status,created=call("/gateway/Auth/users","POST",fixture,access)
+expect(status,201,"create central normal account")
+assert "password" not in created and "passwordHashed" not in created
+expect(call("/gateway/Auth/users","POST",fixture,access)[0],409,"duplicate account rejected")
+status,users=call("/gateway/Auth/users?search=tenant-smoke-user",token=access)
+expect(status,200,"search central user")
+assert len(users)==1 and users[0]["id"]==created["id"] and not users[0]["isPlatformAdmin"]
+status,other=call("/gateway/Auth/login","POST",{"username":fixture["username"],"password":fixture["password"]})
+expect(status,200,"created user can login")
+expect(call("/gateway/Auth/users",token=other["accessToken"])[0],403,"normal account cannot list identities")
+expect(call("/gateway/Auth/users","POST",fixture,other["accessToken"])[0],403,"normal account cannot create identities")
+expect(call("/gateway/tenants/platform/modules",token=other["accessToken"])[0],403,"normal account cannot inspect platform modules")
+
 status,rotated=call("/gateway/Auth/refreshToken","POST",{"refreshToken":refresh})
 expect(status,200,"refresh")
 expect(call("/gateway/tenants/",token=access)[0],401,"old access revoked")

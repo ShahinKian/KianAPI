@@ -64,6 +64,23 @@ def invoke(server,user,database,text):
         raise RuntimeError("SQL migration rejected or interrupted; inspect journal with deployment operator. No automatic retry.")
     return result.stdout.decode("utf-8",errors="replace")
 
+def apply_plan(context, header, checks, run):
+    # Each execution revalidates history under an exclusive session lock.
+    while True:
+        state=run("\n".join(header+["SELECT 'KIAN_VERSION:'+CONVERT(varchar(12),ISNULL(MAX(Version),0)) FROM dbo.KianStagingMigrationJournal;","GO",""]))
+        matches=re.findall(r"(?m)^KIAN_VERSION:(\d+)\s*$",state)
+        if len(matches)!=1:raise RuntimeError("Unexpected journal response")
+        current=int(matches[0])
+        if current==len(checks):
+            print(f"{context}: all {current} migrations verified.")
+            return
+        version,name,digest,text=checks[current]
+        guard=f"IF ISNULL((SELECT MAX(Version) FROM dbo.KianStagingMigrationJournal),0)<>{current} THROW 51007, 'Concurrent migration; restart after review', 1;"
+        insert=f"INSERT dbo.KianStagingMigrationJournal(ContextName,Version,FileName,Digest,Completed) VALUES({literal(context)},{version},{literal(name)},{literal(digest)},0);"
+        done=f"IF @@TRANCOUNT<>0 THROW 51008, 'Unclosed migration transaction', 1;\nUPDATE dbo.KianStagingMigrationJournal SET Completed=1,CompletedUtc=SYSUTCDATETIME() WHERE Version={version} AND Completed=0;\nIF @@ROWCOUNT<>1 THROW 51009, 'Journal update failed', 1;"
+        run("\n".join(header+[guard,insert,"GO","SET ANSI_NULLS ON; SET ANSI_PADDING ON; SET ANSI_WARNINGS ON; SET ARITHABORT ON; SET CONCAT_NULL_YIELDS_NULL ON; SET QUOTED_IDENTIFIER ON; SET NUMERIC_ROUNDABORT OFF;","GO",text,"GO",done,"GO",""]))
+        print(f"{context}: migration {version} completed.")
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--context",required=True)
@@ -80,21 +97,7 @@ def main():
         print(f"Plan: {args.context}, {args.database}, {len(checks)} versioned scripts; no connection made.")
         return
     if args.confirm_database!=args.database:raise ValueError("Explicit matching database confirmation required")
-    # Each execution revalidates history under an exclusive session lock.
-    while True:
-        state=invoke(args.server,args.user,args.database,"\n".join(header+["SELECT 'KIAN_VERSION:'+CONVERT(varchar(12),ISNULL(MAX(Version),0)) FROM dbo.KianStagingMigrationJournal;","GO",""]))
-        matches=re.findall(r"(?m)^KIAN_VERSION:(\d+)\s*$",state)
-        if len(matches)!=1:raise RuntimeError("Unexpected journal response")
-        current=int(matches[0])
-        if current==len(checks):
-            print(f"{args.context}: all {current} migrations verified.")
-            return
-        version,name,digest,text=checks[current]
-        guard=f"IF ISNULL((SELECT MAX(Version) FROM dbo.KianStagingMigrationJournal),0)<>{current} THROW 51007, 'Concurrent migration; restart after review', 1;"
-        insert=f"INSERT dbo.KianStagingMigrationJournal(ContextName,Version,FileName,Digest,Completed) VALUES({literal(args.context)},{version},{literal(name)},{literal(digest)},0);"
-        done=f"IF @@TRANCOUNT<>0 THROW 51008, 'Unclosed migration transaction', 1;\nUPDATE dbo.KianStagingMigrationJournal SET Completed=1,CompletedUtc=SYSUTCDATETIME() WHERE Version={version} AND Completed=0;\nIF @@ROWCOUNT<>1 THROW 51009, 'Journal update failed', 1;"
-        invoke(args.server,args.user,args.database,"\n".join(header+[guard,insert,"GO","SET ANSI_NULLS ON; SET ANSI_PADDING ON; SET ANSI_WARNINGS ON; SET ARITHABORT ON; SET CONCAT_NULL_YIELDS_NULL ON; SET QUOTED_IDENTIFIER ON; SET NUMERIC_ROUNDABORT OFF;","GO",text,"GO",done,"GO",""]))
-        print(f"{args.context}: migration {version} completed.")
+    apply_plan(args.context, header, checks, lambda text: invoke(args.server,args.user,args.database,text))
 if __name__=="__main__":
     try:main()
     except (ValueError,RuntimeError,OSError,subprocess.TimeoutExpired) as e:

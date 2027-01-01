@@ -14,31 +14,74 @@
   "Routes": [
     {
       "UpstreamPathTemplate": "/gateway/Auth/login",
-      "UpstreamHttpMethod": ["POST"],
+      "UpstreamHttpMethod": [
+        "POST"
+      ],
       "DownstreamPathTemplate": "/api/v1/Auth/login",
       "DownstreamScheme": "http",
-      "DownstreamHostAndPorts": [{ "Host": "authorization", "Port": 5001 }]
+      "DownstreamHostAndPorts": [
+        {
+          "Host": "authorization",
+          "Port": 5001
+        }
+      ]
     },
     {
       "UpstreamPathTemplate": "/gateway/Auth/refreshToken",
-      "UpstreamHttpMethod": ["POST"],
+      "UpstreamHttpMethod": [
+        "POST"
+      ],
       "DownstreamPathTemplate": "/api/v1/Auth/refreshToken",
       "DownstreamScheme": "http",
-      "DownstreamHostAndPorts": [{ "Host": "authorization", "Port": 5001 }]
+      "DownstreamHostAndPorts": [
+        {
+          "Host": "authorization",
+          "Port": 5001
+        }
+      ]
     },
     {
       "UpstreamPathTemplate": "/gateway/Auth/logout/{refreshToken}",
-      "UpstreamHttpMethod": ["POST"],
+      "UpstreamHttpMethod": [
+        "POST"
+      ],
       "DownstreamPathTemplate": "/api/v1/Auth/logout/{refreshToken}",
       "DownstreamScheme": "http",
-      "DownstreamHostAndPorts": [{ "Host": "authorization", "Port": 5001 }]
+      "DownstreamHostAndPorts": [
+        {
+          "Host": "authorization",
+          "Port": 5001
+        }
+      ]
     },
     {
       "UpstreamPathTemplate": "/gateway/Auth/Network/select",
-      "UpstreamHttpMethod": ["Get"],
+      "UpstreamHttpMethod": [
+        "Get"
+      ],
       "DownstreamPathTemplate": "/api/v1/Auth/Network/select",
       "DownstreamScheme": "http",
-      "DownstreamHostAndPorts": [{ "Host": "authorization", "Port": 5001 }]
+      "DownstreamHostAndPorts": [
+        {
+          "Host": "authorization",
+          "Port": 5001
+        }
+      ]
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/Auth/users",
+      "UpstreamHttpMethod": [
+        "GET",
+        "POST"
+      ],
+      "DownstreamPathTemplate": "/api/v1/Auth/users",
+      "DownstreamScheme": "http",
+      "DownstreamHostAndPorts": [
+        {
+          "Host": "authorization",
+          "Port": 5001
+        }
+      ]
     }
   ]
 }

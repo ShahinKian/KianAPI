@@ -66,6 +66,7 @@ public static class PlatformModules
     public static void Map(WebApplication app)
     {
         TenantBootstrapEndpoints.Map(app);
+        PlatformStatusEndpoints.Map(app);
         if (!string.IsNullOrWhiteSpace(app.Configuration.GetConnectionString("Notifications")))
             NotificationEndpoints.Map(app);
         MapMedia(app);

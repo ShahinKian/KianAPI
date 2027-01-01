@@ -2,9 +2,9 @@ name: Staging foundation validation
 on:
   push:
     branches: [feature/multitenant-aod-vod]
-    paths: ["deploy/staging/**", "deploy/Dockerfile.media-worker", "database/**", "Kian.Microservices/Kian.InternetRadio/**", "tests/ReleaseIntegration/staging-migrations.sh", "tests/ReleaseIntegration/backup-restore.sh", "tests/ReleaseIntegration/test_backup_restore.py", "tests/ReleaseIntegration/staging-proxy.sh", ".editorconfig", ".github/workflows/staging-compose.yml"]
+    paths: ["deploy/staging/**", "deploy/local/**", "deploy/Dockerfile.media-worker", "database/**", "Kian.Microservices/Kian.InternetRadio/**", "tests/ReleaseIntegration/staging-migrations.sh", "tests/ReleaseIntegration/backup-restore.sh", "tests/ReleaseIntegration/test_backup_restore.py", "tests/ReleaseIntegration/staging-proxy.sh", ".editorconfig", ".github/workflows/staging-compose.yml"]
   pull_request:
-    paths: ["deploy/staging/**", "database/**", "tests/ReleaseIntegration/staging-migrations.sh", "tests/ReleaseIntegration/staging-proxy.sh", "tests/ReleaseIntegration/test_backup_restore.py", ".github/workflows/staging-compose.yml"]
+    paths: ["deploy/staging/**", "deploy/local/**", "database/**", "tests/ReleaseIntegration/staging-migrations.sh", "tests/ReleaseIntegration/staging-proxy.sh", "tests/ReleaseIntegration/test_backup_restore.py", ".github/workflows/staging-compose.yml"]
 permissions:
   contents: read
 jobs:
@@ -17,6 +17,7 @@ jobs:
       - run: python3 deploy/staging/migrate.py > /tmp/kian-migrations.json
       - run: python3 -m py_compile deploy/staging/preflight.py deploy/staging/migrate.py
       - run: python3 deploy/staging/test_migrations.py
+      - run: python3 -m unittest discover -s deploy/local -p 'test_setup_modules.py'
       - run: python3 -m py_compile deploy/staging/install.py deploy/staging/healthcheck.py
       - run: python3 -m unittest discover -s deploy/staging -p 'test_install.py'
       - run: python3 -m unittest discover -s deploy/staging -p 'test_alpha.py'
