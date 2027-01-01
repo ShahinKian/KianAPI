@@ -70,6 +70,8 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           global-json-file: global.json
+      - name: Build API Gateway with default Debug analyzers
+        run: dotnet build Kian.ApiGateway/Kian.ApiGateway.csproj -c Debug '-clp:Summary'
       - name: Build Kian.Core with default Debug analyzers
         run: dotnet build Kian.Infrastructure/Kian.Core/Kian.Core.csproj -c Debug
       - name: Verify legacy allocation analyzer is absent from the default package graph

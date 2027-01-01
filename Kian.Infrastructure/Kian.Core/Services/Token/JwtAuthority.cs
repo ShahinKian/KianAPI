@@ -1,3 +1,4 @@
+#nullable enable
 namespace Kian.Core.Services.Token;
 
 public static class JwtAuthority

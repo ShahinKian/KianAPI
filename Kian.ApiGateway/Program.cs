@@ -12,7 +12,7 @@ builder.Services.AddCors(options => options.AddPolicy("Frontends", policy =>
 var routes = new JsonArray();
 foreach (var file in new[] { "ocelot.auth.json", "ocelot.vod.json" })
 {
-    var config = JsonNode.Parse(File.ReadAllText(Path.Combine(builder.Environment.ContentRootPath, file)))
+    var config = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(builder.Environment.ContentRootPath, file)))
         ?? throw new InvalidOperationException("Invalid gateway configuration.");
     var source = config["Routes"]?.AsArray() ?? throw new InvalidOperationException("Missing routes.");
     var host = file == "ocelot.auth.json"
