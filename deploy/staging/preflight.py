@@ -4,6 +4,12 @@ import os, re, sys
 from pathlib import Path
 from urllib.parse import urlsplit
 KEYS=["AUTH","RADIO","ACCESSCONTROL","ADVERTISING","COMMERCIAL","LEARNING","LIBRARY","MEDIA","NOTIFICATIONS","PORTAL","STREAMING","TENANTPROFILE"]
+def bootstrap_configuration_valid(password, phone):
+    phone=phone.strip()
+    if not password.strip() and not phone:
+        return True
+    return bool(password.strip()) and 8<=len(password)<=1024 and re.fullmatch(r"09[0-9]{9}",phone) is not None
+
 def validate(values):
     errors=[]
     secrets=[values.get(k,"") for k in ["KIAN_SESSION_KEY","KIAN_MEDIA_SESSION_KEY","KIAN_LEARNING_SESSION_KEY"]]
@@ -36,7 +42,7 @@ def validate(values):
     root=Path(values.get("KIAN_SOURCE_ROOT",""))
     if not root.is_absolute() or not all((root/r/"Dockerfile").is_file() for r in ["KianFrontAdmin","KianFrontMedia","KianFrontLearning"]):errors.append("Portal source directories missing.")
     password=values.get("KIAN_BOOTSTRAP_PASSWORD","")
-    if password and (len(password)<16 or not values.get("KIAN_BOOTSTRAP_PHONE")):errors.append("Bootstrap requires strong password and phone.")
+    if not bootstrap_configuration_valid(password,values.get("KIAN_BOOTSTRAP_PHONE","")):errors.append("Bootstrap requires an 8-1024 character password and an Iranian mobile number (11 digits starting with 09).")
     return errors
 if __name__=="__main__":
     errors=validate(os.environ)

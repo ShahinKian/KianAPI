@@ -8,7 +8,7 @@ pids=()
 cleanup(){ for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done; docker rm -f "$name" >/dev/null 2>&1 || true; rm -rf "$work"; }
 trap cleanup EXIT
 password="Aa1!$(openssl rand -hex 24)"
-admin="Aa1!$(openssl rand -hex 24)"
+admin="Aa1!$(openssl rand -hex 2)" # Exactly eight characters: test the requested minimum.
 mkdir -m 700 "$work/previous"
 (umask 077; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$work/signing.pem" 2>/dev/null)
 (umask 077; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$work/next.pem" 2>/dev/null)

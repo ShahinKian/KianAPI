@@ -39,7 +39,7 @@ public class AuthDbInitializer : IApplicationDbInitializer
                 _logger.LogInformation("Authorization bootstrap: initial admin created with Admin role.");
                 break;
             case BootstrapOutcome.MissingConfiguration:
-                _logger.LogWarning("Authorization bootstrap skipped: user database is empty. Set BootstrapAdmin:Password (16-1024 characters) and BootstrapAdmin:PhoneNumber before starting Authorization.");
+                _logger.LogWarning("Authorization bootstrap skipped: user database is empty. Set BootstrapAdmin:Password (8-1024 characters) and BootstrapAdmin:PhoneNumber (11 digits starting with 09) before starting Authorization.");
                 break;
             case BootstrapOutcome.ExistingWithoutAdmin:
                 _logger.LogWarning("Authorization bootstrap skipped: users already exist but no active Admin was found. An authorized recovery procedure is required; existing accounts are not modified.");
@@ -94,9 +94,9 @@ public class AuthDbInitializer : IApplicationDbInitializer
         var phone = configuration["BootstrapAdmin:PhoneNumber"]?.Trim();
         if (string.IsNullOrWhiteSpace(password) && string.IsNullOrWhiteSpace(phone))
             return BootstrapOutcome.MissingConfiguration;
-        if (string.IsNullOrWhiteSpace(password) || password.Length is < 16 or > 1024 ||
-            string.IsNullOrWhiteSpace(phone) || phone.Length > 20)
-            throw new InvalidOperationException("Invalid BootstrapAdmin configuration: specify a 16-1024 character password and a non-empty phone number of at most 20 characters.");
+        if (string.IsNullOrWhiteSpace(password) || password.Length is < 8 or > 1024 ||
+            phone is not { Length: 11 } || !phone.StartsWith("09", StringComparison.Ordinal) || !phone.All(char.IsAsciiDigit))
+            throw new InvalidOperationException("Invalid BootstrapAdmin configuration: specify an 8-1024 character password and an Iranian mobile number (11 ASCII digits starting with 09).");
 
         var user = new User
         {
