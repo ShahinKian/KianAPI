@@ -34,13 +34,21 @@ services:
     environment:
       ASPNETCORE_URLS: http://127.0.0.1:5001
       ConnectionStrings__DefaultConnection: "${KIAN_AUTH_SQL:?required}"
-      BearerTokens__Key: "${KIAN_JWT_KEY:?required}"
-      BearerTokens__Issuer: kian-staging
+      BearerTokens__SigningPrivateKeyPath: /run/kian-jwt/signing.pem
+      BearerTokens__PreviousPublicKeyDirectory: /run/kian-jwt/previous
+      BearerTokens__Issuer: http://127.0.0.1:5001
       BearerTokens__Audience: kian-staging
       BearerTokens__AccessTokenExpirationMinutes: "15"
       BearerTokens__RefreshTokenExpirationMinutes: "60"
       BootstrapAdmin__Password: "${KIAN_BOOTSTRAP_PASSWORD:-}"
       BootstrapAdmin__PhoneNumber: "${KIAN_BOOTSTRAP_PHONE:-}"
+    volumes:
+      - type: bind
+        source: "${KIAN_JWT_KEY_DIRECTORY:?required}"
+        target: /run/kian-jwt
+        read_only: true
+        bind:
+          create_host_path: false
     restart: unless-stopped
   radio:
     build:
@@ -55,9 +63,8 @@ services:
     environment:
       ASPNETCORE_URLS: http://127.0.0.1:5002
       Authorization__InternalBaseUrl: http://127.0.0.1:5001/
-      BearerTokens__Key: "${KIAN_JWT_KEY:?required}"
-      BearerTokens__Issuer: kian-staging
-      BearerTokens__Audience: kian-staging
+      Authorization__Authority: http://127.0.0.1:5001
+      Authorization__Audience: kian-staging
       ConnectionStrings__DefaultConnection: "${KIAN_RADIO_SQL:?required}"
       ConnectionStrings__AccessControl: "${KIAN_ACCESSCONTROL_SQL:?required}"
       ConnectionStrings__Advertising: "${KIAN_ADVERTISING_SQL:?required}"

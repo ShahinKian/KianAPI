@@ -1,6 +1,5 @@
 using System.Security.Claims;
-using System.Text;
-using Kian.Core.Domain.Dtos;
+using Kian.Core.Services.Token;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 
@@ -10,11 +9,11 @@ public static class TenantSecurity
 {
     public static void AddTenantSecurity(IServiceCollection services, IConfiguration configuration)
     {
-        var settings = configuration.GetSection("BearerTokens").Get<BearerTokensOptions>()
-            ?? throw new InvalidOperationException("BearerTokens configuration is required.");
-        if (string.IsNullOrWhiteSpace(settings.Key) || Encoding.UTF8.GetByteCount(settings.Key) < 32 ||
-            string.IsNullOrWhiteSpace(settings.Issuer) || string.IsNullOrWhiteSpace(settings.Audience))
-            throw new InvalidOperationException("Configure a strong JWT key, issuer and audience.");
+        var authority = JwtAuthority.RequireOrigin(configuration["Authorization:Authority"]);
+        var issuer = authority.GetLeftPart(UriPartial.Authority);
+        var audience = configuration["Authorization:Audience"];
+        if (string.IsNullOrWhiteSpace(audience))
+            throw new InvalidOperationException("Configure Authorization:Audience.");
         var endpoint = configuration["Authorization:InternalBaseUrl"];
         if (!Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) ||
             (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal) && !(string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.Ordinal) && uri.IsLoopback)) ||
@@ -32,13 +31,20 @@ public static class TenantSecurity
         });
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
         {
+            options.Authority = issuer;
+            options.MetadataAddress = issuer + "/.well-known/oauth-authorization-server";
+            options.RequireHttpsMetadata = authority.Scheme == Uri.UriSchemeHttps;
+            options.BackchannelHttpHandler = new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false };
+            options.BackchannelTimeout = TimeSpan.FromSeconds(5);
             options.TokenValidationParameters = new TokenValidationParameters
             {
-                ValidateIssuer = true, ValidIssuer = settings.Issuer,
-                ValidateAudience = true, ValidAudience = settings.Audience,
+                ValidateIssuer = true, ValidIssuer = issuer,
+                IssuerValidator = (value, _, _) => string.Equals(value, issuer, StringComparison.Ordinal)
+                    ? value : throw new SecurityTokenInvalidIssuerException("Unexpected token issuer."),
+                ValidateAudience = true, ValidAudience = audience,
                 ValidateIssuerSigningKey = true,
-                IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(settings.Key)),
-                ValidAlgorithms = new[] { SecurityAlgorithms.HmacSha256 },
+                TryAllIssuerSigningKeys = false,
+                ValidAlgorithms = new[] { SecurityAlgorithms.RsaSha256 },
                 ValidateLifetime = true, RequireExpirationTime = true,
                 ClockSkew = TimeSpan.Zero
             };

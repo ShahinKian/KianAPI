@@ -9,8 +9,11 @@ cleanup(){ for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done; do
 trap cleanup EXIT
 password="Aa1!$(openssl rand -hex 24)"
 admin="Aa1!$(openssl rand -hex 24)"
-jwt="$(openssl rand -hex 48)"
-echo "::add-mask::$password"; echo "::add-mask::$admin"; echo "::add-mask::$jwt"
+mkdir -m 700 "$work/previous"
+(umask 077; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$work/signing.pem" 2>/dev/null)
+(umask 077; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$work/next.pem" 2>/dev/null)
+openssl pkey -in "$work/next.pem" -pubout -out "$work/previous/next.pem"
+echo "::add-mask::$password"; echo "::add-mask::$admin"
 export MSSQL_SA_PASSWORD="$password"
 docker run -d --name "$name" -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD -e MSSQL_PID=Developer -p 127.0.0.1::1433 mcr.microsoft.com/mssql/server:2022-latest >/dev/null
 ready=0
@@ -23,19 +26,20 @@ sqlport="$(docker port "$name" 1433/tcp | sed -n 's/^127\.0\.0\.1://p')"
 [[ "$sqlport" =~ ^[0-9]+$ ]]
 read -r authport radioport gatewayport < <(python3 -c 'import socket; s=[socket.socket() for _ in range(3)]; [x.bind(("127.0.0.1",0)) for x in s]; print(*(x.getsockname()[1] for x in s))')
 export ASPNETCORE_ENVIRONMENT=Production DOTNET_ENVIRONMENT=Production
-export BearerTokens__Key="$jwt" BearerTokens__Issuer=kian-smoke BearerTokens__Audience=kian-smoke
+export BearerTokens__Issuer="http://127.0.0.1:$authport" BearerTokens__Audience=kian-smoke
 export BearerTokens__AccessTokenExpirationMinutes=15 BearerTokens__RefreshTokenExpirationMinutes=60
 export BearerTokens__AllowMultipleLoginsFromTheSameUser=false BearerTokens__AllowSignoutAllUserActiveClients=false
 export BootstrapAdmin__Password="$admin" BootstrapAdmin__PhoneNumber=09120000000
 connection="Server=127.0.0.1,$sqlport;User ID=sa;Password=$password;Encrypt=True;TrustServerCertificate=True;Connect Timeout=10"
 authdir="Kian.Microservices/Kian.Authorization/src/Kian.Authorization.Api"
 radiodir="Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api"
-start(){ local dir="$1" dll="$2" port="$3" db="$4"; (cd "$dir"; export ASPNETCORE_URLS="http://127.0.0.1:$port" ConnectionStrings__DefaultConnection="$connection;Database=$db"; exec dotnet "bin/Release/net10.0/$dll.dll") >"$work/$dll.log" 2>&1 & pids+=("$!"); }
+start(){ local dir="$1" dll="$2" port="$3" db="$4"; (cd "$dir"; export ASPNETCORE_URLS="http://127.0.0.1:$port" ConnectionStrings__DefaultConnection="$connection;Database=$db"; if [[ "$dll" == Kian.Authorization.Api ]]; then export BearerTokens__SigningPrivateKeyPath="$work/signing.pem" BearerTokens__PreviousPublicKeyDirectory="$work/previous"; fi; exec dotnet "bin/Release/net10.0/$dll.dll") >"$work/$dll.log" 2>&1 & pids+=("$!"); }
 wait_http(){ local url="$1"; for i in $(seq 1 90); do if curl -sS --max-time 2 -o /dev/null "$url" 2>/dev/null; then return; fi; sleep 2; done; echo "Service did not start: $url"; exit 1; }
 start "$authdir" Kian.Authorization.Api "$authport" KianSmokeAuth
 wait_http "http://127.0.0.1:$authport/internal/session/validate"
 unset BootstrapAdmin__Password BootstrapAdmin__PhoneNumber
-export Authorization__InternalBaseUrl="http://127.0.0.1:$authport/"
+unset BearerTokens__Issuer BearerTokens__Audience BearerTokens__AccessTokenExpirationMinutes BearerTokens__RefreshTokenExpirationMinutes BearerTokens__AllowMultipleLoginsFromTheSameUser BearerTokens__AllowSignoutAllUserActiveClients
+export Authorization__InternalBaseUrl="http://127.0.0.1:$authport/" Authorization__Authority="http://127.0.0.1:$authport" Authorization__Audience=kian-smoke
 start "$radiodir" Kian.InternetRadio.Api "$radioport" KianSmokeRadio
 wait_http "http://127.0.0.1:$radioport/health/live"
 export Downstream__AuthorizationHost=127.0.0.1 Downstream__AuthorizationPort="$authport" Downstream__RadioHost=127.0.0.1 Downstream__RadioPort="$radioport"
@@ -44,7 +48,7 @@ wait_http "http://127.0.0.1:$gatewayport/gateway/tenants/"
 # Keep secrets out of command arguments and logs; same client UA for all calls.
 export SMOKE_GATEWAY="http://127.0.0.1:$gatewayport" SMOKE_ADMIN_PASSWORD="$admin"
 python3 - <<'PY'
-import os,json,urllib.request,urllib.error,base64
+import os,json,urllib.request,urllib.error,base64,hmac,hashlib
 base=os.environ["SMOKE_GATEWAY"]
 def call(path,method="GET",body=None,token=None):
     headers={"User-Agent":"KianSmoke/1.0","Accept":"application/json"}
@@ -63,6 +67,27 @@ expect(call("/gateway/tenants/")[0],401,"anonymous tenant access")
 status,login=call("/gateway/Auth/login","POST",{"username":"admin","password":os.environ["SMOKE_ADMIN_PASSWORD"]})
 expect(status,200,"real login")
 access=login["accessToken"]; refresh=login["refreshToken"]
+authority=os.environ["Authorization__Authority"]
+with urllib.request.urlopen(authority+"/.well-known/oauth-authorization-server",timeout=10) as response:
+    metadata=json.load(response)
+assert metadata["issuer"]==authority and metadata["jwks_uri"]==authority+"/.well-known/jwks.json"
+with urllib.request.urlopen(metadata["jwks_uri"],timeout=10) as response:
+    jwks=json.load(response)["keys"]
+assert len(jwks)==2 and len({k["kid"] for k in jwks})==2
+assert all(set(k)=={"kty","use","alg","kid","n","e"} and k["alg"]=="RS256" and k["kty"]=="RSA" for k in jwks)
+header=json.loads(base64.urlsafe_b64decode(access.split(".")[0]+"==="))
+assert header["alg"]=="RS256" and header["kid"] in {k["kid"] for k in jwks}
+assert json.loads(base64.urlsafe_b64decode(refresh.split(".")[0]+"==="))["alg"]=="RS256"
+expect(call("/gateway/tenants/",token=refresh)[0],401,"refresh token rejected by resource server")
+def b64(data): return base64.urlsafe_b64encode(data).decode().rstrip("=")
+_,payload,signature=access.split(".")
+tampered=access.rsplit(".",1)[0]+"."+("A" if signature[0]!="A" else "B")+signature[1:]
+expect(call("/gateway/tenants/",token=tampered)[0],401,"tampered signature rejected")
+# Attempt algorithm confusion using a published RSA modulus as an HMAC secret.
+forged=b64(json.dumps({"alg":"HS256","kid":header["kid"],"typ":"JWT"}).encode())+"."+payload
+public_modulus=next(k["n"] for k in jwks if k["kid"]==header["kid"])
+forged+="."+b64(hmac.new(public_modulus.encode(),forged.encode(),hashlib.sha256).digest())
+expect(call("/gateway/tenants/",token=forged)[0],401,"HS256 rejected")
 expect(call("/gateway/tenants/",token=access)[0],200,"central token validation")
 claims=json.loads(base64.urlsafe_b64decode(access.split(".")[1]+"==="))
 actor=int(claims.get("http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier") or claims.get("nameid") or claims.get("sub"))

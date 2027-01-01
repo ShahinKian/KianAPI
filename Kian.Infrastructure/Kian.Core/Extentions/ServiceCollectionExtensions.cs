@@ -68,7 +68,6 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IAntiForgeryCookieService, AntiForgeryCookieService>();
         services.AddSingleton<ISecurityService, SecurityService>();
         services.AddScoped<IDeviceDetectionService, DeviceDetectionService>();
-        services.AddScoped<ITokenFactoryService, TokenFactoryService>();
         return services;
     }
     private static IServiceCollection AddAllInterceptors(this IServiceCollection services)

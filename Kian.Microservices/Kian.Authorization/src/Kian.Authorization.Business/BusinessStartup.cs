@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
 using System.Threading.Tasks;
 using Mapster;
 using MapsterMapper;
@@ -69,6 +68,15 @@ public static class BusinessStartup
         });
     public static void AddCustomJwtBearer(this IServiceCollection services, IConfiguration configuration)
     {
+        var bearerTokenOption = configuration.GetSection("BearerTokens").Get<BearerTokensOptions>()
+            ?? throw new InvalidOperationException("BearerTokens configuration is required.");
+        JwtAuthority.RequireOrigin(bearerTokenOption.Issuer);
+        if (string.IsNullOrWhiteSpace(bearerTokenOption.Audience))
+            throw new InvalidOperationException("Configure BearerTokens:Audience.");
+        var signingKeys = JwtSigningKeys.Load(bearerTokenOption);
+        services.AddSingleton(signingKeys);
+        services.AddScoped<ITokenFactoryService, TokenFactoryService>();
+
         // Only needed for custom roles.
         services.AddAuthorization(options =>
         {
@@ -88,10 +96,6 @@ public static class BusinessStartup
             {
                 cfg.RequireHttpsMetadata = true;
                 cfg.SaveToken = false;
-                var bearerTokenOption = configuration.GetSection(key: "BearerTokens").Get<BearerTokensOptions>() ?? throw new InvalidOperationException(message: "bearerTokenOption is null");
-                if (string.IsNullOrWhiteSpace(bearerTokenOption.Key) || Encoding.UTF8.GetByteCount(bearerTokenOption.Key) < 32 ||
-                    string.IsNullOrWhiteSpace(bearerTokenOption.Issuer) || string.IsNullOrWhiteSpace(bearerTokenOption.Audience))
-                    throw new InvalidOperationException("Configure a strong JWT key, issuer and audience.");
                 cfg.TokenValidationParameters = new TokenValidationParameters
                 {
                     // site that makes the token
@@ -101,11 +105,12 @@ public static class BusinessStartup
                     // site that consumes the token
                     ValidAudience = bearerTokenOption.Audience,
                     ValidateAudience = true,
-                    IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(bearerTokenOption.Key)),
+                    IssuerSigningKeys = signingKeys.ValidationKeys,
 
                     // verify signature to avoid tampering
                     ValidateIssuerSigningKey = true,
-                    ValidAlgorithms = new[] { SecurityAlgorithms.HmacSha256 },
+                    TryAllIssuerSigningKeys = false,
+                    ValidAlgorithms = new[] { SecurityAlgorithms.RsaSha256 },
                     RequireExpirationTime = true,
                     ValidateLifetime = true, // validate the expiration
                     // tolerance for the expiration date

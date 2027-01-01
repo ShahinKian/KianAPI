@@ -6,9 +6,12 @@ from urllib.parse import urlsplit
 KEYS=["AUTH","RADIO","ACCESSCONTROL","ADVERTISING","COMMERCIAL","LEARNING","LIBRARY","MEDIA","NOTIFICATIONS","PORTAL","STREAMING","TENANTPROFILE"]
 def validate(values):
     errors=[]
-    secrets=[values.get(k,"") for k in ["KIAN_JWT_KEY","KIAN_SESSION_KEY","KIAN_MEDIA_SESSION_KEY","KIAN_LEARNING_SESSION_KEY"]]
-    if not re.fullmatch(r"[0-9a-fA-F]{64,128}",secrets[0]) or any(not re.fullmatch(r"[0-9a-fA-F]{64}",x) for x in secrets[1:]) or len(set(x.lower() for x in secrets))!=4:
-        errors.append("Require four independent random keys (JWT 64–128 hex, portal keys 64 hex).")
+    secrets=[values.get(k,"") for k in ["KIAN_SESSION_KEY","KIAN_MEDIA_SESSION_KEY","KIAN_LEARNING_SESSION_KEY"]]
+    if any(not re.fullmatch(r"[0-9a-fA-F]{64}",x) for x in secrets) or len(set(x.lower() for x in secrets))!=3:
+        errors.append("Require three independent random portal session keys (64 hex).")
+    jwt_dir=Path(values.get("KIAN_JWT_KEY_DIRECTORY",""))
+    if not jwt_dir.is_absolute() or not (jwt_dir/"signing.pem").is_file() or not (jwt_dir/"previous").is_dir():
+        errors.append("Require absolute JWT key directory containing signing.pem and previous/.")
     databases=[]
     for k in KEYS:
         v=values.get("KIAN_"+k+"_SQL","")

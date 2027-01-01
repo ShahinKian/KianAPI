@@ -222,6 +222,8 @@ jobs:
           global-json-file: global.json
       - name: Build central services
         run: dotnet build KianAPI.sln -c Release -p:TreatWarningsAsErrors=false -p:CodeAnalysisTreatWarningsAsErrors=false
+      - name: Verify RSA key rotation and retirement
+        run: dotnet run --project tests/JwtKeyRotation/JwtKeyRotation.csproj -c Release -p:TreatWarningsAsErrors=false -p:CodeAnalysisTreatWarningsAsErrors=false
       - name: Run real identity and gateway smoke
         run: bash tests/ReleaseIntegration/identity-gateway.sh
   validation:

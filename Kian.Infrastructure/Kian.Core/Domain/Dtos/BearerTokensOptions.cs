@@ -7,7 +7,8 @@ namespace Kian.Core.Domain.Dtos;
 
 public class BearerTokensOptions
 {
-    public required string Key { set; get; }
+    public required string SigningPrivateKeyPath { set; get; }
+    public string? PreviousPublicKeyDirectory { set; get; }
     public required string Issuer { set; get; }
     public required string Audience { set; get; }
     public int AccessTokenExpirationMinutes { set; get; }

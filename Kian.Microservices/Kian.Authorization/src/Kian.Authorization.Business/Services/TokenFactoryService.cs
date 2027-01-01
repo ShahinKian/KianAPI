@@ -4,21 +4,22 @@ using System.Globalization;
 using System.IdentityModel.Tokens.Jwt;
 using System.Linq;
 using System.Security.Claims;
-using System.Text;
 using System.Threading.Tasks;
 using Kian.Core.Domain.Dtos;
 using Kian.Core.Services.Security;
+using Kian.Core.Services.Token;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 
-namespace Kian.Core.Services.Token;
+namespace Kian.Authorization.Business.Services;
 
 public class TokenFactoryService(
     ISecurityService securityService,
     IOptionsSnapshot<BearerTokensOptions> configuration,
     ILogger<TokenFactoryService> logger,
-    IDeviceDetectionService deviceDetectionService
+    IDeviceDetectionService deviceDetectionService,
+    JwtSigningKeys signingKeys
 
 ) : ITokenFactoryService
 {
@@ -79,9 +80,10 @@ configuration ?? throw new ArgumentNullException(nameof(configuration));
                  RequireExpirationTime = true,
                  ValidateIssuer = true,
                  ValidateAudience = true,
-                 IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_configuration.Value.Key)),
+                 IssuerSigningKeys = signingKeys.ValidationKeys,
                  ValidateIssuerSigningKey = true,
-                 ValidAlgorithms = new[] { SecurityAlgorithms.HmacSha256 },
+                 TryAllIssuerSigningKeys = false,
+                 ValidAlgorithms = new[] { SecurityAlgorithms.RsaSha256 },
                  ValidateLifetime = true,
                  ClockSkew = TimeSpan.Zero
              },
@@ -146,8 +148,7 @@ configuration ?? throw new ArgumentNullException(nameof(configuration));
             claims.Add(new Claim(ClaimTypes.Role, role.RoleName, ClaimValueTypes.String, _configuration.Value.Issuer));
         }
 
-        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_configuration.Value.Key));
-        var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
+        var creds = signingKeys.Credentials;
         var now = DateTime.UtcNow;
         var token = new JwtSecurityToken(_configuration.Value.Issuer,
         _configuration.Value.Audience,
@@ -183,8 +184,7 @@ configuration ?? throw new ArgumentNullException(nameof(configuration));
 
         };
 
-        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_configuration.Value.Key));
-        var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
+        var creds = signingKeys.Credentials;
         var now = DateTime.UtcNow;
         var token = new JwtSecurityToken(
             _configuration.Value.Issuer,
