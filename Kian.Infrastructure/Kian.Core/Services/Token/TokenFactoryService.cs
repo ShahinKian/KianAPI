@@ -91,7 +91,10 @@ configuration ?? throw new ArgumentNullException(nameof(configuration));
         catch (Exception ex)
         {
 
+            // Token validation exceptions can carry sensitive JWT details. Log only the type.
+#pragma warning disable S6667 // Deliberate redaction; do not pass the original exception to the logger.
             _logger.LogWarning("Refresh token validation failed: {ExceptionType}", ex.GetType().Name);
+#pragma warning restore S6667
         }
         if (decodedRefreshTokenPrincipal?.FindFirst("token_use")?.Value != "refresh") return null;
         return decodedRefreshTokenPrincipal?.Claims

@@ -25,6 +25,12 @@
         <ReportAnalyzer>true</ReportAnalyzer>
     </PropertyGroup>
 
+    <!-- Heap-allocation diagnostics are advisory, including when emitted for OpenAPI generated sources.
+         Keep security, compiler, and NuGet audit diagnostics subject to the existing error policy. -->
+    <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
+        <WarningsNotAsErrors>$(WarningsNotAsErrors);HAA0202;HAA0301;HAA0302;HAA0401;HAA0601</WarningsNotAsErrors>
+    </PropertyGroup>
+
     <ItemGroup Condition="'$(Configuration)' == 'Debug'">
         <PackageReference Include="Microsoft.CodeAnalysis.NetAnalyzers">
             <PrivateAssets>all</PrivateAssets>

@@ -13,7 +13,12 @@ public static class ChargePolicy
         if(!MoneyPolicy.Valid(currency,subtotal) || !ValidRule(currency,kind,value,tax))return false;
         var scale=MoneyPolicy.MinorUnits(currency)!.Value;
         decimal Round(decimal amount)=>decimal.Round(amount,scale,MidpointRounding.AwayFromZero);
-        var discount=kind=="Percent"?Round(subtotal*value/100):kind=="Fixed"?value:0;
+        var discount=kind switch
+        {
+            "Percent"=>Round(subtotal*value/100),
+            "Fixed"=>value,
+            _=>0m
+        };
         if(discount>subtotal)return false;
         var taxable=subtotal-discount;
         var charge=Round(taxable*tax/100);

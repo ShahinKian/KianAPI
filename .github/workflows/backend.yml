@@ -59,6 +59,19 @@ jobs:
       - name: Solution tests
         timeout-minutes: 3
         run: dotnet test KianAPI.sln --no-build --no-restore -c Release
+  windows-core-debug:
+    # Reproduce the default Windows dotnet build of the shared core.
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - name: Build Kian.Core with default Debug analyzers
+        run: dotnet build Kian.Infrastructure/Kian.Core/Kian.Core.csproj -c Debug
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -202,11 +215,12 @@ jobs:
         run: bash tests/ReleaseIntegration/identity-gateway.sh
   validation:
     if: always()
-    needs: [build, changes, drm-fixtures, drm-sql, media-fixtures, classroom-config, identity-gateway]
+    needs: [build, windows-core-debug, changes, drm-fixtures, drm-sql, media-fixtures, classroom-config, identity-gateway]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     env:
       BUILD: ${{ needs.build.result }}
+      WINDOWS_DEBUG: ${{ needs.windows-core-debug.result }}
       CHANGES: ${{ needs.changes.result }}
       FIXTURES: ${{ needs.drm-fixtures.result }}
       SQL: ${{ needs.drm-sql.result }}
@@ -218,7 +232,7 @@ jobs:
       - name: Enforce validation result
         run: |
           set -euo pipefail
-          [[ "$BUILD" == success && "$CHANGES" == success && "$FIXTURES" == success && "$MEDIA" == success && "$CLASSROOM" == success && "$IDENTITY" == success ]]
+          [[ "$BUILD" == success && "$WINDOWS_DEBUG" == success && "$CHANGES" == success && "$FIXTURES" == success && "$MEDIA" == success && "$CLASSROOM" == success && "$IDENTITY" == success ]]
           if [[ "$SQL_REQUIRED" == true ]]; then
             [[ "$SQL" == success ]]
           else
