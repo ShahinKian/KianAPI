@@ -1,0 +1,429 @@
+{
+  "Routes": [
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/centers/{center}/commerce-report",
+      "UpstreamHttpMethod": [
+        "GET"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/centers/{center}/commerce-report",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/centers/{center}/courses",
+      "UpstreamHttpMethod": [
+        "GET",
+        "POST"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/centers/{center}/courses",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/centers/{center}/paths",
+      "UpstreamHttpMethod": [
+        "GET",
+        "POST"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/centers/{center}/paths",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/centers/{center}/pending-orders",
+      "UpstreamHttpMethod": [
+        "GET"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/centers/{center}/pending-orders",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/certificates",
+      "UpstreamHttpMethod": [
+        "GET"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/certificates",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/certificates/{certificate}",
+      "UpstreamHttpMethod": [
+        "GET"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/certificates/{certificate}",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/certificates/{certificate}/revoke",
+      "UpstreamHttpMethod": [
+        "POST"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/certificates/{certificate}/revoke",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}",
+      "UpstreamHttpMethod": [
+        "GET"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/analytics",
+      "UpstreamHttpMethod": [
+        "GET"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/analytics",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/assessments",
+      "UpstreamHttpMethod": [
+        "GET",
+        "POST"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/assessments",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/assessments/{assessment}",
+      "UpstreamHttpMethod": [
+        "GET"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/assessments/{assessment}",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/assessments/{assessment}/publish",
+      "UpstreamHttpMethod": [
+        "PUT"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/assessments/{assessment}/publish",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/assessments/{assessment}/questions",
+      "UpstreamHttpMethod": [
+        "POST"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/assessments/{assessment}/questions",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/assessments/{assessment}/questions/copy",
+      "UpstreamHttpMethod": [
+        "POST"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/assessments/{assessment}/questions/copy",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/assessments/{assessment}/results",
+      "UpstreamHttpMethod": [
+        "GET"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/assessments/{assessment}/results",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/assessments/{assessment}/start",
+      "UpstreamHttpMethod": [
+        "POST"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/assessments/{assessment}/start",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/assessments/{assessment}/submit",
+      "UpstreamHttpMethod": [
+        "POST"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/assessments/{assessment}/submit",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/certificates/{actor}",
+      "UpstreamHttpMethod": [
+        "POST"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/certificates/{actor}",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/completions/{actor}",
+      "UpstreamHttpMethod": [
+        "POST"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/completions/{actor}",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/completions/{actor}/revoke",
+      "UpstreamHttpMethod": [
+        "POST"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/completions/{actor}/revoke",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/enrollments/{actor}",
+      "UpstreamHttpMethod": [
+        "DELETE",
+        "PUT"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/enrollments/{actor}",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/instructors/{actor}",
+      "UpstreamHttpMethod": [
+        "DELETE",
+        "PUT"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/instructors/{actor}",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/lessons/{lesson}/progress",
+      "UpstreamHttpMethod": [
+        "PUT"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/lessons/{lesson}/progress",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/lessons/{lesson}/release",
+      "UpstreamHttpMethod": [
+        "PUT"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/lessons/{lesson}/release",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/lessons/{lesson}/translations/{culture}",
+      "UpstreamHttpMethod": [
+        "PUT"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/lessons/{lesson}/translations/{culture}",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/modules",
+      "UpstreamHttpMethod": [
+        "POST"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/modules",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/modules/{module}/lessons",
+      "UpstreamHttpMethod": [
+        "POST"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/modules/{module}/lessons",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/modules/{module}/translations/{culture}",
+      "UpstreamHttpMethod": [
+        "PUT"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/modules/{module}/translations/{culture}",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/offers",
+      "UpstreamHttpMethod": [
+        "GET"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/offers",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/offers/{currency}",
+      "UpstreamHttpMethod": [
+        "PUT"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/offers/{currency}",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/orders/{order}",
+      "UpstreamHttpMethod": [
+        "PUT"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/orders/{order}",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/prerequisites/{required}",
+      "UpstreamHttpMethod": [
+        "DELETE",
+        "PUT"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/prerequisites/{required}",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/progress",
+      "UpstreamHttpMethod": [
+        "GET"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/progress",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/sessions",
+      "UpstreamHttpMethod": [
+        "GET",
+        "POST"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/sessions",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/sessions/{session}/attendance",
+      "UpstreamHttpMethod": [
+        "GET"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/sessions/{session}/attendance",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/sessions/{session}/attendance/{actor}",
+      "UpstreamHttpMethod": [
+        "PUT"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/sessions/{session}/attendance/{actor}",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/sessions/{session}/interactive/hand",
+      "UpstreamHttpMethod": [
+        "PUT"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/sessions/{session}/interactive/hand",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/sessions/{session}/interactive/join",
+      "UpstreamHttpMethod": [
+        "POST"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/sessions/{session}/interactive/join",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/sessions/{session}/interactive/participants",
+      "UpstreamHttpMethod": [
+        "GET"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/sessions/{session}/interactive/participants",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/sessions/{session}/interactive/policy",
+      "UpstreamHttpMethod": [
+        "GET",
+        "PUT"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/sessions/{session}/interactive/policy",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/sessions/{session}/seat",
+      "UpstreamHttpMethod": [
+        "DELETE",
+        "PUT"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/sessions/{session}/seat",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/sessions/{session}/status",
+      "UpstreamHttpMethod": [
+        "PUT"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/sessions/{session}/status",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/status",
+      "UpstreamHttpMethod": [
+        "PUT"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/status",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/students",
+      "UpstreamHttpMethod": [
+        "GET"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/students",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/translations",
+      "UpstreamHttpMethod": [
+        "GET"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/translations",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/courses/{course}/translations/{culture}",
+      "UpstreamHttpMethod": [
+        "PUT"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/courses/{course}/translations/{culture}",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/orders",
+      "UpstreamHttpMethod": [
+        "GET"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/orders",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/orders/{order}",
+      "UpstreamHttpMethod": [
+        "DELETE"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/orders/{order}",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/orders/{order}/confirm",
+      "UpstreamHttpMethod": [
+        "PUT"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/orders/{order}/confirm",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/paths/{path}",
+      "UpstreamHttpMethod": [
+        "GET"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/paths/{path}",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/paths/{path}/courses/{course}",
+      "UpstreamHttpMethod": [
+        "PUT"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/paths/{path}/courses/{course}",
+      "Priority": 10
+    },
+    {
+      "UpstreamPathTemplate": "/gateway/tenants/{tenant}/learning/paths/{path}/publish",
+      "UpstreamHttpMethod": [
+        "POST"
+      ],
+      "DownstreamPathTemplate": "/api/v1/tenants/{tenant}/learning/paths/{path}/publish",
+      "Priority": 10
+    }
+  ]
+}

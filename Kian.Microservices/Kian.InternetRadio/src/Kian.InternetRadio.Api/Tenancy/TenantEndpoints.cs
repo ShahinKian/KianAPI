@@ -20,6 +20,7 @@ public static class TenantEndpoints
         group.MapGet("/administration", ListForAdministration).RequireAuthorization("PlatformAdmin");
         group.MapPut("/{tenant:guid}/activation", SetActivation).RequireAuthorization("PlatformAdmin");
         group.MapGet("/{tenant:guid}/members", ListMembers).RequireAuthorization("PlatformAdmin");
+        group.MapGet("/{tenant:guid}/member-options", MemberOptions);
         group.MapPost("/{tenant:guid}/members/{userId:long}", GrantMembership).RequireAuthorization("PlatformAdmin");
         group.MapDelete("/{tenant:guid}/members/{userId:long}", RevokeMembership).RequireAuthorization("PlatformAdmin");
         group.MapGet("/{tenant:guid}/centers", ListCenters);
@@ -127,6 +128,27 @@ public static class TenantEndpoints
         return Results.Ok(await db.CompanyUsers.AsNoTracking().Where(x => x.CompanyId == company.Id && x.UserId != null)
             .OrderBy(x => x.Id).Skip((page - 1) * size).Take(size)
             .Select(x => new { x.UserId, x.TenantRole, x.JoinedAtDate }).ToListAsync(ct));
+    }
+
+    // Tenant-owner lookup used by forms; do not expose the global identity directory.
+    private static async Task<IResult> MemberOptions(Guid tenant, RadioDbContext db, ClaimsPrincipal user,
+        TenantAccess access, HttpContext http, CancellationToken ct, string? search = null, int page = 1, int size = 25)
+    {
+        http.Response.Headers.CacheControl = "private, no-store";
+        if (page is < 1 or > 100000 || size is < 1 or > 100 || search?.Length > 100) return Results.BadRequest();
+        var company = await access.Companies(user, true).SingleOrDefaultAsync(x => x.PublicId == tenant, ct);
+        if (company is null) return Results.NotFound();
+        var query = db.CompanyUsers.AsNoTracking().Where(x => x.CompanyId == company.Id && x.UserId != null);
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim();
+            if (long.TryParse(term, NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id > 0)
+                query = query.Where(x => x.UserId == id || (x.Username != null && x.Username.Contains(term)));
+            else
+                query = query.Where(x => x.Username != null && x.Username.Contains(term));
+        }
+        return Results.Ok(await query.OrderBy(x => x.Id).Skip((page - 1) * size).Take(size)
+            .Select(x => new { x.UserId, x.Username, x.TenantRole }).ToListAsync(ct));
     }
 
     public sealed record RoleRequest(string Role);

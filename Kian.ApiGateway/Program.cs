@@ -30,6 +30,28 @@ foreach (var file in new[] { "ocelot.auth.json", "ocelot.vod.json" })
         routes.Add(copy);
     }
 }
+// Split LMS-owned routes only when explicitly enabled. Media/provider integrations
+// keep using the existing Radio catch-all against the same verified grouped database.
+if (builder.Configuration.GetValue<bool>("Downstream:LearningEnabled"))
+{
+    var learningHost = builder.Configuration["Downstream:LearningHost"] ?? "localhost";
+    var learningPort = builder.Configuration.GetValue("Downstream:LearningPort", 5009);
+    var learningScheme = builder.Configuration["Downstream:LearningScheme"] ?? "http";
+    if (learningPort is < 1 or > 65535 || Uri.CheckHostName(learningHost) == UriHostNameType.Unknown ||
+        !Uri.TryCreate(learningScheme + "://" + learningHost + ":" + learningPort, UriKind.Absolute, out var learningOrigin) ||
+        !(string.Equals(learningOrigin.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal) ||
+          (string.Equals(learningOrigin.Scheme, Uri.UriSchemeHttp, StringComparison.Ordinal) && learningOrigin.IsLoopback)))
+        throw new InvalidOperationException("Learning gateway routing requires HTTPS or loopback HTTP.");
+    var learning = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(builder.Environment.ContentRootPath, "ocelot.learning.json")));
+    var learningRoutes = learning?["Routes"]?.AsArray() ?? throw new InvalidOperationException("Missing Learning routes.");
+    foreach (var route in learningRoutes)
+    {
+        var copy = route!.DeepClone();
+        copy["DownstreamScheme"] = learningScheme;
+        copy["DownstreamHostAndPorts"] = new JsonArray(new JsonObject { ["Host"] = learningHost, ["Port"] = learningPort });
+        routes.Add(copy);
+    }
+}
 var radioHost = builder.Configuration["Downstream:RadioHost"] ?? "localhost";
 var radioPort = builder.Configuration.GetValue("Downstream:RadioPort", 5002);
 foreach (var path in new[] { "/tenants", "/tenants/{everything}" })
@@ -68,6 +90,21 @@ builder.Configuration.AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(merg
 builder.Services.AddOcelot(builder.Configuration);
 var app = builder.Build();
 app.UseCors("Frontends");
+app.Use(async (http, next) =>
+{
+    // The broad tenant route must not publish the private service-to-service decisions.
+    if (http.Request.Path.StartsWithSegments("/gateway/tenants", StringComparison.OrdinalIgnoreCase, out var remainder))
+    {
+        var segments = (remainder.Value ?? "").Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length >= 3 && string.Equals(segments[1], "learning", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(segments[2], "internal", StringComparison.OrdinalIgnoreCase))
+        {
+            http.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+    }
+    await next(http);
+});
 if (app.Environment.IsDevelopment()) app.MapOpenApi();
 await app.UseOcelot();
 await app.RunAsync();

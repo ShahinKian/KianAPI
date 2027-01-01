@@ -1,9 +1,9 @@
 # Grouped databases and LMS extraction
 
-Status: **phase 6 — standalone LMS academic, licensed progress, order and classroom scheduling operations and opt-in grouped runtime**. Legacy mode remains the default.
+Status: **phase 7 — standalone LMS academic, interactive classroom, licensed progress and order operations and opt-in grouped runtime**. Legacy mode remains the default.
 All ten module contexts and the media/live worker registrations now support grouped schemas.
-The gateway, existing migration SQL and deployed legacy configuration are unchanged.
-Do not migrate or redirect a production database in this phase. The standalone LMS academic host is opt-in and the combined host still serves the full existing contract.
+The gateway has an opt-in LMS route manifest; existing migration SQL and deployed legacy configuration are unchanged.
+Do not migrate or redirect a production database in this phase. The standalone LMS host is opt-in and the combined host still serves the full existing contract.
 
 ## Target ownership
 
@@ -89,7 +89,7 @@ The test fixture builds all ten EF models, executes a query against each schema,
 checks legacy model-cache isolation, and runs base Radio EF migrations into Platform dbo.
 The existing Docker production deployment configuration is not switched automatically.
 
-## Phases 3–6: standalone LMS service
+## Phases 3–7: standalone LMS service
 
 Four independent projects now live under `Kian.Microservices/Kian.Learning/src`:
 Domain (all Learning/Classroom model types), DataAccess (LearningDbContext
@@ -105,7 +105,7 @@ User-Agent to the authenticated platform access endpoints. Tenant module policy,
 membership, owner and content type checks remain under Platform/Media ownership,
 with localization preserved through the access decision. Dependency failure
 returns 503; missing access remains denied. The shared course operations are
-used by both hosts during transition. The shared route inventory now includes 56 routes: 42 academic, six course-commerce, seven classroom scheduling/attendance and one licensed progress-write route.
+used by both hosts during transition. The shared route inventory now includes 61 routes: 42 academic, six course-commerce, seven classroom scheduling/attendance, one licensed progress-write and five interactive classroom routes.
 
 Current standalone coverage (same existing route prefix):
 - Create/list/read courses
@@ -146,7 +146,7 @@ Adjust the platform origin to the running Radio API; non-loopback calls require
 HTTPS. This host listens at localhost:5009 using the provided launch profile.
 For standalone order creation and manual reconciliation, explicitly supply the same `Learning__Commerce__Enabled` and `Learning__Commerce__ManualConfirmationEnabled` flags as the combined deployment. Both remain opt-in. Manual confirmation stays restricted to PlatformAdmin and verifies current target membership.
 The Dockerfile is `deploy/Dockerfile.learning` (build from repository root).
-Do not expose the staging host on the public gateway yet.
+Use the opt-in routing only in isolated staging; do not expose either downstream host directly.
 
 The standalone progress write uses a dedicated tenant/center/content-scoped media
 decision endpoint. The Platform/Media owner evaluates current publication, rights,
@@ -171,15 +171,29 @@ enabled and the country is valid. Missing or untrusted country cannot authorize
 regional content. The service token must remain private and the internal routes
 must not be exposed to browsers.
 
-Live/interactive classroom, playback session authorization and recovery flows
-are still served by InternetRadio.
-The gateway is unchanged; do not enable concurrent production writers or remove
-the old host/worker registrations before routing and ownership tests pass.
+Interactive classroom policy, join token, hand raise and participant list now
+run in the LMS using shared rules. Set the same existing Learning:Interactive
+configuration on the LMS for actual join-token issuance. Runtime provider operations,
+private live-channel linking/admission, signed webhooks, archive, recording/capture,
+playback authorization and recovery workers remain in Radio as integration boundaries.
+They still use the same grouped Learning database and must not be duplicated.
+
+An opt-in gateway manifest covers exactly the standalone routes. The existing combined
+configuration remains the default. In isolated grouped staging, start the combined Radio
+and standalone Learning against the SAME verified grouped Learning catalog, then set
+`Downstream__LearningEnabled=true`, `Downstream__LearningHost=localhost`,
+`Downstream__LearningPort=5009` and `Downstream__LearningScheme=http` on the Gateway.
+Non-loopback requires HTTPS. Keep both downstream hosts private. Provider integration
+routes continue to use Radio; never publicly route internal decision endpoints.
+Do not enable both direct public writer APIs; use the Gateway. Regional requests
+require the verified edge topology above; the default gateway does not establish
+trusted country provenance. This staged hybrid cutover does not remove Radio's
+Learning database credential or prove independent provider operation.
 
 ## Required next phases — no production cutover yet
 
 1. Confirm grouped-runtime CI before enabling this layout outside isolated staging.
-2. Complete the independent Kian.Learning service beyond the 56 extracted routes. The current
+2. Complete the independent Kian.Learning service beyond the 61 extracted routes. The current
    InternetRadio API maps Learning, ClassroomPresence and ClassroomOperations
    routes when Learning and Library connections exist. Learning and Classroom
    handlers directly use Radio (tenant membership/rights), Library (playback

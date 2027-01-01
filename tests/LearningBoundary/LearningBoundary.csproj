@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <EmbeddedResource Include="../../Kian.ApiGateway/ocelot.learning.json" LogicalName="LearningGatewayRoutes.json" />
     <ProjectReference Include="../../Kian.Microservices/Kian.Learning/src/Kian.Learning.Api/Kian.Learning.Api.csproj" />
   </ItemGroup>
 </Project>

@@ -124,7 +124,8 @@ internal static class ClassroomEndpoints
         // FirstOrDefault is translated inside EF's SQL expression tree; only ToListAsync executes I/O.
 #pragma warning disable AsyncFixer02
         return Results.Ok(await Seats(db,tenant,course,session).AsNoTracking().OrderBy(x=>x.UserId).Skip((page-1)*size).Take(size)
-            .Select(x=>new{x.UserId,x.ReservedUtc,present=db.ClassroomAttendance.Where(a=>a.TenantId==tenant && a.CourseId==course && a.SessionId==session && a.UserId==x.UserId).Select(a=>(bool?)a.Present).FirstOrDefault()}).ToListAsync(ct));
+            .Select(x=>new{x.UserId,x.ReservedUtc,present=db.ClassroomAttendance.Where(a=>a.TenantId==tenant && a.CourseId==course && a.SessionId==session && a.UserId==x.UserId).Select(a=>(bool?)a.Present).FirstOrDefault(),
+            rowVersion=db.ClassroomAttendance.Where(a=>a.TenantId==tenant && a.CourseId==course && a.SessionId==session && a.UserId==x.UserId).Select(a=>a.RowVersion).FirstOrDefault()}).ToListAsync(ct));
 #pragma warning restore AsyncFixer02
     }
 }

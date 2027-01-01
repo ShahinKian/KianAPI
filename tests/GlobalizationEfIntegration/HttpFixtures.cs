@@ -1455,10 +1455,24 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                 using(var response=await Send(HttpMethod.Delete,coursePath+"/instructors/2",1))
                     Check(response.StatusCode==HttpStatusCode.NoContent,"remove instructor role for student admission fixture");
                 var interactive=classroomPath+"/interactive";
+                using(var response=await Send(HttpMethod.Get,interactive+"/policy",2))
+                    Check(response.StatusCode==HttpStatusCode.NotFound,"student cannot read owner policy");
+                using(var response=await Send(HttpMethod.Get,interactive+"/policy",1))
+                {
+                    Check(response.StatusCode==HttpStatusCode.OK,"owner reads unconfigured interactive policy");
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                    Check(!json.RootElement.GetProperty("configured").GetBoolean() && json.RootElement.GetProperty("rowVersion").ValueKind==JsonValueKind.Null,"policy missing version contract");
+                }
                 using(var response=await Send(HttpMethod.Put,interactive+"/policy",2,new{enabled=true,studentPublish=false,rowVersion=(byte[]?)null}))
                     Check(response.StatusCode==HttpStatusCode.NotFound,"student cannot configure interactive room");
                 using(var response=await Send(HttpMethod.Put,interactive+"/policy",1,new{enabled=true,studentPublish=false,rowVersion=(byte[]?)null}))
                     Check(response.StatusCode==HttpStatusCode.OK,"owner configures interactive room");
+                using(var response=await Send(HttpMethod.Get,interactive+"/policy",1))
+                {
+                    Check(response.StatusCode==HttpStatusCode.OK,"owner reads saved policy");
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                    Check(json.RootElement.GetProperty("configured").GetBoolean() && json.RootElement.GetProperty("enabled").GetBoolean() && json.RootElement.GetProperty("rowVersion").GetBytesFromBase64().Length==8,"policy edit version returned");
+                }
                 app.Configuration["Learning:Interactive:Enabled"]="true";
                 app.Configuration["Learning:Interactive:ApiKey"]="fixture-key";
                 app.Configuration["Learning:Interactive:ApiSecret"]="fixture-secret-32-bytes-minimum-123456";
@@ -1644,6 +1658,12 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                     Check(response.StatusCode==HttpStatusCode.OK,"active private classroom join");
                 using(var response=await Send(HttpMethod.Put,classroomPath+"/attendance/2",1,new{present=true,rowVersion=(byte[]?)null}))
                     Check(response.StatusCode==HttpStatusCode.OK,"manual attendance recorded");
+                using(var response=await Send(HttpMethod.Get,classroomPath+"/attendance",1))
+                {
+                    Check(response.StatusCode==HttpStatusCode.OK,"roster after attendance");
+                    using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                    Check(json.RootElement.EnumerateArray().Any(row=>row.GetProperty("userId").GetInt64()==2 && row.GetProperty("rowVersion").GetBytesFromBase64().Length==8),"attendance edit version returned");
+                }
                 using(var response=await Send(HttpMethod.Post,interactive+"/runtime/close",1))
                     Check(response.StatusCode==HttpStatusCode.NotFound,"runtime disabled by default");
                 app.Configuration["Learning:Interactive:RuntimeEnabled"]="true";

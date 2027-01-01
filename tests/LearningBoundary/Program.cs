@@ -2,6 +2,7 @@
 using System.Net;
 using System.Security.Claims;
 using System.Text;
+using System.Text.Json;
 using Kian.Learning.Api;
 using Kian.InternetRadio.Api.Platform.Infrastructure;
 using Microsoft.Extensions.Configuration;
@@ -105,7 +106,7 @@ LearningAcademicEndpoints.Map(app.MapGroup("/api/v1/tenants/{tenant:guid}/learni
 var endpoints = ((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints).OfType<RouteEndpoint>().ToArray();
 var routes = endpoints.SelectMany(endpoint => endpoint.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods
         .Select(method => method + " " + endpoint.RoutePattern.RawText)).ToArray();
-Check(routes.Length == 56 && routes.Distinct(StringComparer.Ordinal).Count() == 56, "56 unique LMS routes");
+Check(routes.Length == 61 && routes.Distinct(StringComparer.Ordinal).Count() == 61, "61 unique LMS routes");
 Check(routes.Any(route => route.StartsWith("POST ", StringComparison.Ordinal) && route.EndsWith("/assessments/{assessment:guid}/submit", StringComparison.Ordinal)), "assessment submit mapped");
 Check(routes.Any(route => route.StartsWith("PUT ", StringComparison.Ordinal) && route.EndsWith("/orders/{order:guid}/confirm", StringComparison.Ordinal)), "manual confirmation mapped");
 Check(endpoints.Single(endpoint => endpoint.RoutePattern.RawText!.EndsWith("/orders/{order:guid}/confirm", StringComparison.Ordinal))
@@ -113,6 +114,17 @@ Check(endpoints.Single(endpoint => endpoint.RoutePattern.RawText!.EndsWith("/ord
 Check(routes.Any(route => route.StartsWith("POST ", StringComparison.Ordinal) && route.EndsWith("/courses/{course:guid}/sessions", StringComparison.Ordinal)), "classroom scheduling mapped");
 Check(routes.Any(route => route.StartsWith("PUT ", StringComparison.Ordinal) && route.EndsWith("/attendance/{actor:long}", StringComparison.Ordinal)), "classroom attendance mapped");
 Check(routes.Any(route => route.StartsWith("PUT ", StringComparison.Ordinal) && route.EndsWith("/lessons/{lesson:guid}/progress", StringComparison.Ordinal)), "licensed progress write mapped");
+Check(routes.Any(route => route.StartsWith("GET ", StringComparison.Ordinal) && route.EndsWith("/interactive/policy", StringComparison.Ordinal)), "interactive policy read mapped");
+Check(routes.Any(route => route.StartsWith("POST ", StringComparison.Ordinal) && route.EndsWith("/interactive/join", StringComparison.Ordinal)), "interactive join mapped");
+using var manifestStream = typeof(FixtureHandler).Assembly.GetManifestResourceStream("LearningGatewayRoutes.json")
+    ?? throw new InvalidOperationException("Missing gateway manifest.");
+using var manifest = await JsonDocument.ParseAsync(manifestStream);
+var gatewayRoutes = manifest.RootElement.GetProperty("Routes").EnumerateArray()
+    .SelectMany(route => route.GetProperty("UpstreamHttpMethod").EnumerateArray().Select(method =>
+        method.GetString() + " " + route.GetProperty("DownstreamPathTemplate").GetString())).ToArray();
+var normalizedRoutes = routes.Select(route => route.Replace(":guid}", "}", StringComparison.Ordinal)
+    .Replace(":long}", "}", StringComparison.Ordinal)).ToArray();
+Check(gatewayRoutes.Length == 61 && gatewayRoutes.ToHashSet(StringComparer.Ordinal).SetEquals(normalizedRoutes), "gateway manifest exact LMS coverage");
 Console.WriteLine("Learning boundary fixtures passed.");
 
 static void Check(bool valid, string name)

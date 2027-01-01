@@ -153,7 +153,7 @@ public static class LearningPathEndpoints
         if(!await Reviewer(tenant,course,db,access,user,false,ct))return Results.NotFound();
         if(page is <1 or >1000 || size is <1 or >100)return Results.BadRequest();
         return Results.Ok(await db.Enrollments.AsNoTracking().Where(x=>x.TenantId==tenant && x.CourseId==course)
-            .OrderBy(x=>x.UserId).Skip((page-1)*size).Take(size).Select(x=>new{x.UserId,x.StartsUtc,x.EndsUtc,x.RevokedUtc,
+            .OrderBy(x=>x.UserId).Skip((page-1)*size).Take(size).Select(x=>new{x.UserId,x.StartsUtc,x.EndsUtc,x.RevokedUtc,x.RowVersion,
             completed=db.Completions.Any(v=>v.TenantId==tenant && v.CourseId==course && v.UserId==x.UserId && v.RevokedUtc==null)}).ToListAsync(ct));
     }
 }
