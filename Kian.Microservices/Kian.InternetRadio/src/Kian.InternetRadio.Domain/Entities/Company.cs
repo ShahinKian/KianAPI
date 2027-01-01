@@ -18,6 +18,8 @@ public class Company : BaseEntity, IActiveEntity,
     public string Logo { get; set; }
     public bool IsDeleted { get; set; }
     public bool IsActive { get; set; }
+    // Null preserves existing customer access until explicitly configured by a platform administrator.
+    public int? ModuleMask { get; set; }
     public DateTimeOffset? DeletedOnUtc { get; set; }
     
     public virtual ICollection<CompanyUser> CompanyUsers { get; set; }

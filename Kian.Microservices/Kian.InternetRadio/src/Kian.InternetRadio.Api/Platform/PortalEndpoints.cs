@@ -149,7 +149,8 @@ public static class PortalEndpoints
         var normalized = NormalizeHost(host);
         if (normalized is null || !ValidSlug(slug)) return Results.BadRequest();
         var domain = await db.Domains.AsNoTracking().SingleOrDefaultAsync(x => x.Host == normalized && x.Verified, ct);
-        if (domain is null || !await radio.Companies.AnyAsync(x => x.PublicId == domain.TenantId && x.IsActive && !x.IsDeleted, ct))
+        if (domain is null || !await radio.Companies.AnyAsync(x => x.PublicId == domain.TenantId && x.IsActive && !x.IsDeleted &&
+            ((x.ModuleMask ?? TenantModulePolicy.All) & TenantModulePolicy.Portal) != 0, ct))
             return Results.NotFound();
         var portal = await db.Portals.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == domain.TenantId, ct);
         if(portal is null)return Results.NotFound();

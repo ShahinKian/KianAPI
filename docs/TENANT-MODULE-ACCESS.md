@@ -1,0 +1,10 @@
+# Tenant module grants
+The global Authorization role Admin is the platform Super Admin. Tenant ownership is separate. This package stores an optional stable bitmask on the existing Radio Company entity. The base EF migration adds a nullable column; existing rows retain access (null means historical all). No media/module databases or stored financial amounts are recreated.
+ 
+The host's connection strings and S3 settings indicate deployment availability. Customer assignments indicate allowed product features. Bootstrap modules combines these; entitlements separately reports the assigned module keys. Learning and media require library.
+ 
+Global admins may create a tenant with an explicit module list and read/update it through GET/PUT /api/v1/tenants/{tenant}/module-access/. Other identities cannot mutate grants. Existing clients may omit modules when creating a tenant for compatibility; the new admin UI always supplies the selection. A customer with zero selected features remains able to select its workspace and use core tenant management that existing role policies permit.
+ 
+TenantModuleGate enforces module assignment on authenticated tenant-scoped API route templates before endpoint execution. Existing membership, resource and role checks remain authoritative; global admins retain operational access for maintenance. Unclassified tenant feature paths are denied until explicitly mapped. Public portal resolution checks the stored portal grant. This gate is not a blanket claim about every internal worker, existing streaming session, or non-tenant public media URL; those require a separate lifecycle/revocation audit before production. Revoking a grant does not delete customer data.
+ 
+Backup the base Radio database before running the EF migration. Restart Radio using the previously configured module launcher. Test with a separate tenant owner and a globally authorized admin. The existing identity and Gateway smoke now exercises rejected dependency selections, admin-only grants, direct API denial, and grant restoration.

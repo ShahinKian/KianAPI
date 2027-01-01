@@ -139,6 +139,29 @@ expect(status,200,"created user can login")
 expect(call("/gateway/Auth/users",token=other["accessToken"])[0],403,"normal account cannot list identities")
 expect(call("/gateway/Auth/users","POST",fixture,other["accessToken"])[0],403,"normal account cannot create identities")
 expect(call("/gateway/tenants/platform/modules",token=other["accessToken"])[0],403,"normal account cannot inspect platform modules")
+# Entitlements are stored on the base tenant, not inferred from installed module databases.
+expect(call("/gateway/tenants/","POST",{"name":"Invalid dependencies","description":"","modules":["media"]},access)[0],400,"invalid module dependencies rejected")
+status,restricted=call("/gateway/tenants/","POST",{"name":"Restricted tenant","description":"","ownerUserId":created["id"],"modules":[]},access)
+expect(status,201,"create tenant with explicit empty module grant")
+rid=restricted["publicId"]
+status,grant=call("/gateway/tenants/"+rid+"/module-access/",token=access)
+expect(status,200,"platform admin reads module grants")
+assert grant["configured"] is True and grant["modules"] == []
+expect(call("/gateway/tenants/"+rid+"/module-access/",token=other["accessToken"])[0],403,"tenant owner cannot inspect admin grants")
+expect(call("/gateway/tenants/"+rid+"/module-access/","PUT",{"modules":["library"]},other["accessToken"])[0],403,"tenant owner cannot self-grant modules")
+status,boot=call("/gateway/tenants/"+rid+"/bootstrap",token=other["accessToken"])
+expect(status,200,"restricted owner can still bootstrap")
+assert boot["entitlements"]["library"] is False
+status,center=call("/gateway/tenants/"+rid+"/centers","POST",{"name":"Restricted center","description":"","vodType":10},access)
+expect(status,201,"admin creates center for restricted tenant")
+catalog="/gateway/tenants/"+rid+"/centers/"+center["publicId"]+"/catalog"
+expect(call(catalog,token=other["accessToken"])[0],404,"disabled module blocks direct tenant endpoint")
+expect(call("/gateway/tenants/"+rid+"/module-access/","PUT",{"modules":["library"]},access)[0],204,"admin updates module grants")
+expect(call(catalog,token=other["accessToken"])[0],200,"granted module restores tenant catalog access")
+status,boot=call("/gateway/tenants/"+rid+"/bootstrap",token=other["accessToken"])
+expect(status,200,"bootstrap reflects changed grant")
+assert boot["entitlements"]["library"] is True
+
 
 status,rotated=call("/gateway/Auth/refreshToken","POST",{"refreshToken":refresh})
 expect(status,200,"refresh")

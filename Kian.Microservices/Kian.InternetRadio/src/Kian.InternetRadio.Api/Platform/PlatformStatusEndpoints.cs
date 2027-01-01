@@ -29,7 +29,7 @@ internal static class PlatformStatusEndpoints
             Check("portal", services.GetService<PortalDbContext>(), true, ct),
             Check("streaming", services.GetService<StreamingDbContext>(), true, ct),
             Check("tenantProfile", services.GetService<TenantProfileDbContext>(), true, ct));
-        return Results.Ok(new { modules = rows, privateStorageConfigured = storage });
+        return Results.Ok(new { modules = rows, privateStorageConfigured = storage, tenantModuleAccessSupported = true });
     }
 
     private static async Task<ModuleStatus> Check(string key, DbContext? db, bool dependencyConfigured, CancellationToken ct)

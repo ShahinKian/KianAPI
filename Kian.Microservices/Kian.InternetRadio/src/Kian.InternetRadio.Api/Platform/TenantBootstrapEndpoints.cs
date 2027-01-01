@@ -13,7 +13,10 @@ internal static class TenantBootstrapEndpoints
     private static async Task<IResult> Read(Guid tenant,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct,string? culture=null)
     {
         http.Response.Headers.CacheControl="private, no-store";
-        if(!await access.Companies(user).AnyAsync(x=>x.PublicId==tenant,ct))return Results.NotFound();
+        var company = await access.Companies(user).Where(x => x.PublicId == tenant)
+            .Select(x => new { x.ModuleMask }).SingleOrDefaultAsync(ct);
+        if (company is null) return Results.NotFound();
+        var entitlements = TenantModulePolicy.Flags(company.ModuleMask);
         if(culture is not null&&LocalePolicy.CanonicalCulture(culture) is null)return Results.BadRequest();
         var owner=await access.Companies(user,true).AnyAsync(x=>x.PublicId==tenant,ct);
         var services=http.RequestServices;
@@ -27,16 +30,16 @@ internal static class TenantBootstrapEndpoints
         if(supported.Count==0)supported.Add(fallback);
         var resolved=LocalePolicy.Resolve(culture,supported,fallback);
         var branding=portal is null?null:await portal.Portals.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant,ct);
-        var library=available.IsService(typeof(LibraryDbContext));
-        var streaming=available.IsService(typeof(StreamingDbContext));
+        var library=entitlements["library"]&&available.IsService(typeof(LibraryDbContext));
+        var streaming=entitlements["streaming"]&&available.IsService(typeof(StreamingDbContext));
         return Results.Ok(new{contractVersion=1,tenantId=tenant,roleHints=new{owner,platformAdmin=user.IsInRole("Admin")},
             branding=branding is null?null:new{branding.Title,theme=PortalEndpoints.SafeTheme(branding.ThemeJson)},
             localization=new{defaultCulture=fallback,culture=resolved,direction=LocalePolicy.Direction(resolved),supportedCultures=supported,
                 timeZoneId=settings?.TimeZoneId??legacy?.TimeZoneId??"Asia/Tehran",currency=settings?.Currency,calendar=settings?.Calendar,configured=settings is not null},
-            modules=new{library,streaming,broadcast=streaming,learning=library&&available.IsService(typeof(LearningDbContext)),
-                media=library&&available.IsService(typeof(MediaAssetDbContext))&&available.IsService(typeof(Kian.InternetRadio.Api.Platform.Infrastructure.IPrivateMediaStore)),
-                advertising=available.IsService(typeof(AdvertisingDbContext)),commercial=available.IsService(typeof(CommercialDbContext)),
-                portal=portal is not null,tenantProfile=profile is not null,accessControl=available.IsService(typeof(AccessControlDbContext)),notifications=available.IsService(typeof(NotificationDbContext))},
-            moduleFlagsAreDeploymentHints=true,onlineCheckoutAvailable=false});
+            modules=new{library,streaming,broadcast=streaming,learning=entitlements["learning"]&&library&&available.IsService(typeof(LearningDbContext)),
+                media=entitlements["media"]&&library&&available.IsService(typeof(MediaAssetDbContext))&&available.IsService(typeof(Kian.InternetRadio.Api.Platform.Infrastructure.IPrivateMediaStore)),
+                advertising=entitlements["advertising"]&&available.IsService(typeof(AdvertisingDbContext)),commercial=entitlements["commercial"]&&available.IsService(typeof(CommercialDbContext)),
+                portal=entitlements["portal"]&&portal is not null,tenantProfile=entitlements["tenantProfile"]&&profile is not null,accessControl=entitlements["accessControl"]&&available.IsService(typeof(AccessControlDbContext)),notifications=entitlements["notifications"]&&available.IsService(typeof(NotificationDbContext))},
+            entitlements, moduleFlagsAreDeploymentHints=true,onlineCheckoutAvailable=false});
     }
 }

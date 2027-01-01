@@ -65,6 +65,7 @@ app.UseCors("VodCorsPolicy");
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
+app.UseMiddleware<TenantModuleGate>();
 app.UseMiddleware<TenantLocalizationMiddleware>();
 app.UseMiddleware<Kian.InternetRadio.Api.Platform.Infrastructure.TrustedRegionMiddleware>();
 app.MapHealthChecks("/health/live");

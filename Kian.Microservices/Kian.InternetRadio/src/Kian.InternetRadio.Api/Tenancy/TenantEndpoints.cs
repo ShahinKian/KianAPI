@@ -14,6 +14,7 @@ public static class TenantEndpoints
     public static void Map(WebApplication app)
     {
         var group = app.MapGroup("/api/v1/tenants").RequireAuthorization().WithTags("Tenant AOD/VOD").RequireRateLimiting("tenant-api");
+        TenantModuleEndpoints.Map(group);
         group.MapGet("/", ListTenants);
         group.MapPost("/", CreateTenant).RequireAuthorization("PlatformAdmin");
         group.MapGet("/administration", ListForAdministration).RequireAuthorization("PlatformAdmin");
@@ -95,19 +96,22 @@ public static class TenantEndpoints
             .Select(x => new { x.PublicId, x.Name, x.Description, x.VodType }).ToListAsync(ct));
     }
 
-    public sealed record TenantRequest(string Name, string Description, long OwnerUserId = 0);
+    public sealed record TenantRequest(string Name, string Description, long OwnerUserId = 0, string[]? Modules = null);
 
     private static async Task<IResult> CreateTenant(TenantRequest request, RadioDbContext db, CentralSessionValidator identity, HttpContext http, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(request.Name) || request.Name.Length > 100 ||
             request.Description is null || request.Description.Length > 1000)
             return Results.BadRequest();
+        var mask = TenantModulePolicy.All;
+        if (request.Modules is not null && !TenantModulePolicy.TryMask(request.Modules, out mask))
+            return Results.BadRequest("Invalid module selection.");
         var ownerUserId = request.OwnerUserId;
         if (ownerUserId == 0 && !long.TryParse(http.User.FindFirst(ClaimTypes.NameIdentifier)?.Value, CultureInfo.InvariantCulture, out ownerUserId))
             return Results.BadRequest("Active initial owner is required.");
         if (!await ActiveUser(ownerUserId, identity, http, ct)) return Results.BadRequest("Active initial owner is required.");
         var tenant = new Company { PublicId = Guid.NewGuid(), Name = request.Name.Trim(), Description = request.Description,
-            IsActive = true, Logo = "", Url = "",
+            IsActive = true, Logo = "", Url = "", ModuleMask = mask,
             CompanyUsers = new List<CompanyUser> { TenantMembershipService.NewMember(ownerUserId, "Owner") } };
         db.Companies.Add(tenant);
         await db.SaveChangesAsync(ct);
