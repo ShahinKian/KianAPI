@@ -83,6 +83,10 @@ while read -r context count <&3; do
   esac
   sql "KianStagingGroupedFixture$group" "SET NOCOUNT ON; IF (SELECT COUNT(*) FROM [$schema].KianStagingMigrationJournal WHERE Completed=1 AND ContextName=N'$context')<>$count THROW 51000,'Wrong grouped journal',1; IF NOT EXISTS(SELECT 1 FROM sys.tables WHERE schema_id=SCHEMA_ID(N'$schema') AND name<>N'KianStagingMigrationJournal') THROW 51000,'Module tables missing',1;"
 done 3< "$tmp/contexts"
+dotnet run --project tests/GlobalizationEfIntegration/GlobalizationEfIntegration.csproj -c Release --no-build -- --grouped
+sql KianStagingGroupedFixtureMedia "UPDATE library.KianStagingMigrationJournal SET Completed=0 WHERE Version=1"
+if dotnet run --project tests/GlobalizationEfIntegration/GlobalizationEfIntegration.csproj -c Release --no-build -- --grouped; then echo "Grouped runtime accepted incomplete migration"; exit 1; fi
+sql KianStagingGroupedFixtureMedia "UPDATE library.KianStagingMigrationJournal SET Completed=1 WHERE Version=1"
 sql KianStagingGroupedFixtureMedia "UPDATE library.KianStagingMigrationJournal SET Digest=REPLICATE('0',64) WHERE Version=1"
 if grouped KianStagingGroupedFixture; then echo "Grouped runner accepted changed digest"; exit 1; fi
 sql master "CREATE DATABASE KianStagingGroupedUnmanagedPlatform"

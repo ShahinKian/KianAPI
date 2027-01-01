@@ -31,6 +31,7 @@ if (args.Contains("--live-transcoding-worker", StringComparer.Ordinal))
 }
 
 var builder = WebApplication.CreateBuilder(args);
+await Kian.InternetRadio.DataAccess.Platform.ModuleDatabaseLayout.ValidateAllAsync(builder.Configuration);
 
 // Add services to the container.
 builder.Services.AddStartupServices(builder.Configuration);

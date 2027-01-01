@@ -53,6 +53,15 @@ jobs:
           global-json-file: global.json
       - run: dotnet build Kian.Tools/Kian.DatabaseMigrator -c Release
       - run: dotnet run --project Kian.Tools/Kian.DatabaseMigrator -c Release --no-build -- --self-test
+      - name: Parse grouped Windows launcher
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'deploy/local/Start-RadioModules.ps1'), [ref]$tokens, [ref]$errors)
+          if ($errors.Count -ne 0) { $errors | Write-Error; exit 1 }
+      - name: Compile grouped EF runtime fixtures
+        run: dotnet build tests/GlobalizationEfIntegration/GlobalizationEfIntegration.csproj -c Release -p:TreatWarningsAsErrors=false -p:CodeAnalysisTreatWarningsAsErrors=false
       - run: bash tests/ReleaseIntegration/staging-migrations.sh
       - name: Build native migration container and test plan without SQL
         run: |

@@ -4,18 +4,25 @@ param(
     [switch]$Apply,
     [switch]$Run,
     [switch]$TrustServerCertificate,
+    [switch]$Grouped,
     [string]$DatabasePrefix = 'KianStagingLocal',
     [string]$LaunchProfile = 'http'
 )
 $ErrorActionPreference = 'Stop'
 if ($Run -and -not $Apply) { throw '-Run requires -Apply.' }
-if ($DatabasePrefix -cnotmatch '^KianStagingLocal[A-Za-z0-9_]{0,30}$') { throw 'Choose a dedicated KianStagingLocal database prefix.' }
+if ($Grouped) {
+    if (-not $PSBoundParameters.ContainsKey('DatabasePrefix')) { $DatabasePrefix = 'KianStagingGroupedLocal' }
+    if ($DatabasePrefix -cnotmatch '^KianStagingGroupedLocal[A-Za-z0-9_]{0,28}$') { throw 'Choose a dedicated KianStagingGroupedLocal database prefix.' }
+} elseif ($DatabasePrefix -cnotmatch '^KianStagingLocal[A-Za-z0-9_]{0,30}$') {
+    throw 'Choose a dedicated KianStagingLocal database prefix.'
+}
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $radio = Join-Path $root 'Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api'
 $runner = Join-Path $root 'Kian.Tools/Kian.DatabaseMigrator/Kian.DatabaseMigrator.csproj'
 $contexts = @('AccessControl','Advertising','Commercial','Learning','Library','Media','Notifications','Portal','Streaming','TenantProfile')
 
 $migratorArgs = @('--prefix', $DatabasePrefix)
+if ($Grouped) { $migratorArgs += '--grouped' }
 if (-not $Apply) {
     & dotnet run --project $runner -- @migratorArgs
     if ($LASTEXITCODE -ne 0) { throw 'Migration plan failed.' }
@@ -53,15 +60,36 @@ try {
 } finally {
     $env:KIAN_MIGRATOR_CONNECTION = $previousConnection
 }
-# Configure only this shell; preserve the base Radio database and existing identity settings.
+# Grouped mode targets only fresh, separately named staging databases.
+# Legacy mode keeps the existing base Radio database and identity configuration.
+$groups = @{
+    AccessControl='Platform'; Notifications='Platform'; Portal='Platform'; TenantProfile='Platform'
+    Advertising='Commerce'; Commercial='Commerce'
+    Library='Media'; Media='Media'; Streaming='Media'; Learning='Learning'
+}
+if ($Grouped) {
+    Write-Warning 'Fresh grouped staging databases only. Existing tenants and media metadata are NOT copied.'
+    $platformSql = [System.Data.SqlClient.SqlConnectionStringBuilder]::new([string]$connection)
+    $platformSql['Initial Catalog'] = $DatabasePrefix + 'Platform'
+    $platformSql['Encrypt'] = $true
+    $platformSql['TrustServerCertificate'] = [bool]$TrustServerCertificate
+    $env:ConnectionStrings__DefaultConnection = $platformSql.ToString()
+    $env:DatabaseLayout__Mode = 'Grouped'
+    $env:DatabaseLayout__Prefix = $DatabasePrefix
+} else {
+    $env:DatabaseLayout__Mode = 'Legacy'
+    Remove-Item Env:DatabaseLayout__Prefix -ErrorAction SilentlyContinue
+}
 foreach ($context in $contexts) {
     $moduleSql = [System.Data.SqlClient.SqlConnectionStringBuilder]::new([string]$connection)
-    $moduleSql['Initial Catalog'] = $DatabasePrefix + $context
+    $databaseSuffix = if ($Grouped) { $groups[$context] } else { $context }
+    $moduleSql['Initial Catalog'] = $DatabasePrefix + $databaseSuffix
     $moduleSql['Encrypt'] = $true
     $moduleSql['TrustServerCertificate'] = [bool]$TrustServerCertificate
     [Environment]::SetEnvironmentVariable("ConnectionStrings__$context", $moduleSql.ToString(), 'Process')
 }
-Write-Host 'Ten module connection strings configured in this PowerShell session.'
+if ($Grouped) { Write-Host 'Grouped staging: four databases with ten module schemas; Authorization remains separate.' }
+else { Write-Host 'Ten module connection strings configured in this PowerShell session.' }
 if (-not $env:Storage__S3__Endpoint) { Write-Warning 'Media storage still requires a private S3 endpoint, bucket and credentials (environment or Radio configuration).' }
 if ($Run) {
     Push-Location $radio

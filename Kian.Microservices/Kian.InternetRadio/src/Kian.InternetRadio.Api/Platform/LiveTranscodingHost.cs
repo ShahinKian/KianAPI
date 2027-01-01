@@ -10,6 +10,7 @@ internal static class LiveTranscodingHost
     {
         var builder=Host.CreateApplicationBuilder(args);
         var config=builder.Configuration;
+        await ModuleDatabaseLayout.ValidateAsync(config, ["Streaming"]);
         var connection=config.GetConnectionString("Streaming");
         var secret=config["LiveStreaming:Transcoding:RelaySecret"];
         if(!config.GetValue<bool>("LiveStreaming:Transcoding:ProbeEnabled") ||
@@ -26,7 +27,7 @@ internal static class LiveTranscodingHost
              !config.GetValue<bool>("LiveStreaming:Transcoding:SnapshotPublishingEnabled") || tenant<2 ||
              string.IsNullOrWhiteSpace(config["LiveStreaming:Recording:Root"]) || string.IsNullOrWhiteSpace(config["LiveStreaming:Transcoding:SnapshotRoot"])))
             throw new InvalidOperationException("Sequential capture requires private archive, snapshot and output mode.");
-        builder.Services.AddDbContext<StreamingDbContext>(o=>o.UseSqlServer(connection));
+        builder.Services.AddDbContext<StreamingDbContext>(o => ModuleDatabaseLayout.ConfigureSqlServer(o, connection, config));
         builder.Services.AddSingleton(new LiveTranscodingWorker(global,tenant));
         builder.Services.AddHostedService<LiveTranscodingScheduler>();
         using var host=builder.Build();

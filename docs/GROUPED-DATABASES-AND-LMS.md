@@ -1,8 +1,9 @@
 # Grouped databases and LMS extraction
 
-Status: **phase 1 — isolated staging provisioning only**. The deployed API, EF
-model mappings, gateway, existing migration SQL, and legacy launcher are unchanged.
-Do not point any running API or media worker at these schemas yet.
+Status: **phase 2 — opt-in grouped staging runtime**. Legacy mode remains the default.
+All ten module contexts and the media/live worker registrations now support grouped schemas.
+The gateway, existing migration SQL and deployed legacy configuration are unchanged.
+Do not migrate or redirect a production database in this phase.
 
 ## Target ownership
 
@@ -49,12 +50,48 @@ The original migration files and their legacy byte hashes do not change.
 The staging fixture verifies actual SQL execution, replay, journal counts,
 schema ownership and refusal of modified or unmanaged journals/databases.
 
+## Phase 2: run against fresh grouped staging databases
+
+On Windows, the existing local helper now supports an explicit `-Grouped` switch:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\deploy\local\Start-RadioModules.ps1 -Grouped
+powershell -ExecutionPolicy Bypass -File .\deploy\local\Start-RadioModules.ps1 -Grouped -Apply -Run
+```
+
+For an isolated local SQL Server with a self-signed certificate, add
+`-TrustServerCertificate` only when necessary. Existing identity/JWT and storage
+configuration is still required. The grouped launcher targets fresh Platform dbo
+and module schemas; it does not preserve/copy existing tenant rows.
+
+For Linux or a Docker test container set `DatabaseLayout__Mode=Grouped` and
+`DatabaseLayout__Prefix=KianStagingGroupedLocal` in the process environment.
+Set existing `ConnectionStrings__` keys to these catalogs, with the appropriate
+credentials and SQL Server addresses:
+
+| Connection key | Catalog suffix (append to prefix) |
+| --- | --- |
+| DefaultConnection, AccessControl, Notifications, Portal, TenantProfile | Platform |
+| Advertising, Commercial | Commerce |
+| Library, Media, Streaming | Media |
+| Learning | Learning |
+
+Radio checks all configured grouped journals before registering services; grouped
+mode requires all eleven keys and matching per-group SQL Server addresses. Workers
+check only their applicable connections. SQL credentials need read permissions on
+`dbo.KianGroupedLayout` and each relevant schema journal as well as the necessary
+module permissions. The native migrator still verifies script digests; runtime
+checks the layout marker, context, completed journal versions and expected count.
+Update the expected migration counts in `ModuleDatabaseLayout` when new migration
+files are introduced; the disposable SQL integration fixture enforces this.
+
+The test fixture builds all ten EF models, executes a query against each schema,
+checks legacy model-cache isolation, and runs base Radio EF migrations into Platform dbo.
+The existing Docker production deployment configuration is not switched automatically.
+
 ## Required next phases — no production cutover yet
 
-1. Add explicit runtime grouped-layout configuration, EF schema mapping and
-   model-cache isolation. Verify all ten contexts and standalone media/live
-   worker registrations. Verify base Radio EF migrations in Platform dbo;
-   keep authorization independent. Fail startup when layout/database mismatch.
+1. Confirm grouped-runtime CI before enabling this layout outside isolated staging.
 2. Introduce an independent Kian.Learning service. The current
    InternetRadio API maps Learning, ClassroomPresence and ClassroomOperations
    routes when Learning and Library connections exist. Learning and Classroom
@@ -82,5 +119,5 @@ schema ownership and refusal of modified or unmanaged journals/databases.
    with independently scoped SQL users and credentials. Keep the front-end
    gateway contract stable.
 
-This phase does not migrate existing data, change runtime connection strings,
-or deploy a standalone LMS service.
+This phase enables explicit grouped runtime configuration but does not migrate existing
+data, change deployed connection strings, or deploy a standalone LMS service.

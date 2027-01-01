@@ -23,32 +23,32 @@ public static class PlatformModules
         services.AddScoped<Kian.InternetRadio.Api.Platform.Infrastructure.MediaStorageQuota>();
         services.AddScoped<Kian.InternetRadio.Api.Platform.Infrastructure.MediaReferenceCheck>();
         if (configuration.GetConnectionString("TenantProfile") is { Length: > 0 } tenantProfile)
-            services.AddDbContext<TenantProfileDbContext>(options => options.UseSqlServer(tenantProfile));
+            services.AddDbContext<TenantProfileDbContext>(options => ModuleDatabaseLayout.ConfigureSqlServer(options, tenantProfile, configuration));
         if (configuration.GetConnectionString("AccessControl") is { Length: > 0 } accessControl)
-            services.AddDbContext<AccessControlDbContext>(options => options.UseSqlServer(accessControl));
+            services.AddDbContext<AccessControlDbContext>(options => ModuleDatabaseLayout.ConfigureSqlServer(options, accessControl, configuration));
         if (configuration.GetConnectionString("Notifications") is { Length: > 0 } notifications)
-            services.AddDbContext<NotificationDbContext>(options => options.UseSqlServer(notifications));
+            services.AddDbContext<NotificationDbContext>(options => ModuleDatabaseLayout.ConfigureSqlServer(options, notifications, configuration));
         if (configuration.GetConnectionString("Portal") is { Length: > 0 } portal)
-            services.AddDbContext<PortalDbContext>(options => options.UseSqlServer(portal));
+            services.AddDbContext<PortalDbContext>(options => ModuleDatabaseLayout.ConfigureSqlServer(options, portal, configuration));
         if (configuration.GetConnectionString("Commercial") is { Length: > 0 } commercial)
-            services.AddDbContext<CommercialDbContext>(options => options.UseSqlServer(commercial));
+            services.AddDbContext<CommercialDbContext>(options => ModuleDatabaseLayout.ConfigureSqlServer(options, commercial, configuration));
         if (configuration.GetConnectionString("Media") is { Length: > 0 } media)
-            services.AddDbContext<MediaAssetDbContext>(options => options.UseSqlServer(media));
+            services.AddDbContext<MediaAssetDbContext>(options => ModuleDatabaseLayout.ConfigureSqlServer(options, media, configuration));
         if (configuration.GetConnectionString("Library") is { Length: > 0 } library)
         {
-            services.AddDbContext<LibraryDbContext>(options => options.UseSqlServer(library));
+            services.AddDbContext<LibraryDbContext>(options => ModuleDatabaseLayout.ConfigureSqlServer(options, library, configuration));
             services.AddHostedService<Kian.InternetRadio.Api.Platform.Infrastructure.PlaybackQualityRetentionWorker>();
         }
         if (HasDrmPackagingDependencies(configuration))
             services.AddScoped<Kian.InternetRadio.Api.Platform.Infrastructure.DrmPackagingProcessor>();
         if (configuration.GetConnectionString("Advertising") is { Length: > 0 } advertising)
         {
-            services.AddDbContext<AdvertisingDbContext>(options => options.UseSqlServer(advertising));
+            services.AddDbContext<AdvertisingDbContext>(options => ModuleDatabaseLayout.ConfigureSqlServer(options, advertising, configuration));
             services.AddScoped<AdDecisionService>();
         }
         if (configuration.GetConnectionString("Learning") is { Length: > 0 } learning)
         {
-            services.AddDbContext<LearningDbContext>(options => options.UseSqlServer(learning));
+            services.AddDbContext<LearningDbContext>(options => ModuleDatabaseLayout.ConfigureSqlServer(options, learning, configuration));
             services.AddHostedService<ClassroomRevocationWorker>();
             services.AddHostedService<ClassroomRecordingRetentionWorker>();
             services.AddHostedService<ClassroomCaptureRecoveryWorker>();
@@ -56,7 +56,7 @@ public static class PlatformModules
             services.AddHostedService<ClassroomMultipartCleanupWorker>();
         }
         if (configuration.GetConnectionString("Streaming") is { Length: > 0 } streaming)
-            services.AddDbContext<StreamingDbContext>(options => options.UseSqlServer(streaming));
+            services.AddDbContext<StreamingDbContext>(options => ModuleDatabaseLayout.ConfigureSqlServer(options, streaming, configuration));
     }
 
     internal static bool HasDrmPackagingDependencies(IConfiguration configuration) =>

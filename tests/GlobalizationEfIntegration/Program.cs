@@ -3,6 +3,12 @@ using Kian.InternetRadio.DataAccess.Platform;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 
+if (args.Contains("--grouped", StringComparer.Ordinal))
+{
+    await GroupedLayoutFixtures.RunAsync();
+    return;
+}
+
 var connection=Environment.GetEnvironmentVariable("KIAN_EF_FIXTURE_CONNECTION")
     ?? throw new InvalidOperationException("Fixture connection required.");
 using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(60));

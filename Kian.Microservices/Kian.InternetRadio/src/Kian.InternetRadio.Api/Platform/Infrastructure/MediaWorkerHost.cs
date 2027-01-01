@@ -10,6 +10,7 @@ public static class MediaWorkerHost
     {
         var builder=Host.CreateApplicationBuilder(args);
         var config=builder.Configuration;
+        await ModuleDatabaseLayout.ValidateAsync(config, ["Media", "Commercial", "Library", "DefaultConnection"]);
         var media=config.GetConnectionString("Media");
         if (string.IsNullOrWhiteSpace(media) ||
             string.IsNullOrWhiteSpace(config.GetConnectionString("RabbitMQ")) ||
@@ -17,11 +18,11 @@ public static class MediaWorkerHost
             throw new InvalidOperationException("Media worker requires Media, RabbitMQ and S3 configuration.");
         if (!config.GetValue<bool>("MediaWorker:Enabled"))
             throw new InvalidOperationException("Enable MediaWorker:Enabled in the worker process.");
-        builder.Services.AddDbContext<MediaAssetDbContext>(options=>options.UseSqlServer(media));
+        builder.Services.AddDbContext<MediaAssetDbContext>(options => ModuleDatabaseLayout.ConfigureSqlServer(options, media, config));
         if (config.GetConnectionString("Commercial") is { Length: > 0 } commercial)
-            builder.Services.AddDbContext<CommercialDbContext>(options=>options.UseSqlServer(commercial));
+            builder.Services.AddDbContext<CommercialDbContext>(options => ModuleDatabaseLayout.ConfigureSqlServer(options, commercial, config));
         if (config.GetConnectionString("Library") is { Length: > 0 } library)
-            builder.Services.AddDbContext<LibraryDbContext>(options=>options.UseSqlServer(library));
+            builder.Services.AddDbContext<LibraryDbContext>(options => ModuleDatabaseLayout.ConfigureSqlServer(options, library, config));
         builder.Services.AddScoped<MediaStorageQuota>();
         PlatformInfrastructure.Register(builder.Services,config);
         RegisterPackaging(builder,config);
