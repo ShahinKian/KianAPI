@@ -23,6 +23,10 @@ if (!Uri.TryCreate(origin, UriKind.Absolute, out var platform) ||
     !string.IsNullOrEmpty(platform.Fragment) || !string.Equals(platform.AbsolutePath, "/", StringComparison.Ordinal))
     throw new InvalidOperationException("Configure Learning:PlatformOrigin as HTTPS or loopback HTTP.");
 
+var serviceToken = builder.Configuration[LearningInternalCredential.ConfigurationKey];
+if (!LearningInternalCredential.IsValid(serviceToken))
+    throw new InvalidOperationException("Configure InternalServices:Learning:Token with 32 random bytes encoded as 64 hex digits.");
+builder.Services.AddSingleton(new LearningServiceCredential(serviceToken!));
 TenantSecurity.AddTenantSecurity(builder.Services, builder.Configuration);
 builder.Services.AddDbContext<LearningDbContext>(options => LearningDatabase.Configure(options, connection));
 builder.Services.AddHttpContextAccessor();
@@ -60,5 +64,5 @@ app.UseAuthorization();
 app.UseRateLimiter();
 app.MapHealthChecks("/health/live");
 var group = app.MapGroup("/api/v1/tenants/{tenant:guid}/learning").RequireAuthorization().RequireRateLimiting("tenant-api");
-LearningCourseEndpoints.Map(group);
+LearningAcademicEndpoints.Map(group);
 await app.RunAsync();

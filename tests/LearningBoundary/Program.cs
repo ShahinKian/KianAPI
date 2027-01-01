@@ -3,7 +3,13 @@ using System.Net;
 using System.Security.Claims;
 using System.Text;
 using Kian.Learning.Api;
+using Kian.Learning.Business;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.EntityFrameworkCore;
+using Kian.InternetRadio.DataAccess.Platform;
 
 var tenant = Guid.NewGuid();
 var center = Guid.NewGuid();
@@ -16,16 +22,22 @@ http.Request.Headers.AcceptLanguage = "fa-IR";
 var accessor = new HttpContextAccessor { HttpContext = http };
 using var handler = new FixtureHandler();
 using var client = new HttpClient(handler) { BaseAddress = new Uri("https://platform.invalid/") };
-var access = new RemoteLearningAccess(client, accessor);
+var access = new RemoteLearningAccess(client, accessor, new LearningServiceCredential(new string('a',64)));
 var ct = CancellationToken.None;
 Check(await access.CanAccessCenterAsync(user, tenant, center, false, ct), "member read");
 Check(handler.Path == $"/api/v1/tenants/{tenant:D}/learning/internal/centers/{center:D}/access", "tenant and center propagated");
 Check(handler.Bearer == "fixture-token" && handler.Agent == "fixture-client" && handler.Language == "fa-IR", "original caller context");
+Check(handler.ServiceToken == new string('a',64), "dedicated LMS credential forwarded");
 Check(access.Culture == "fa-IR" && http.Response.Headers["X-Kian-Culture"] == "fa-IR", "locale parity");
 Check(!await access.CanAccessCenterAsync(user, tenant, center, true, ct), "member cannot write");
 handler.Json = """{"allowed":true,"owner":true,"culture":"fa-IR"}""";
 Check(await access.CanAccessCenterAsync(user, tenant, center, true, ct), "owner write");
 handler.Status = HttpStatusCode.NoContent;
+Check(await access.CanAccessTenantAsync(user, tenant, ct), "tenant access");
+Check(handler.Path == $"/api/v1/tenants/{tenant:D}/learning/internal/access", "scoped tenant decision");
+Check(await access.IsTenantMemberAsync(user, tenant, 42, ct), "target member");
+Check(handler.Path == $"/api/v1/tenants/{tenant:D}/learning/internal/members/42", "target member contract");
+Check(!await access.IsTenantMemberAsync(user, tenant, 0, ct), "invalid target member");
 Check(await access.ContentMatchesAsync(user, tenant, center, content, "Video", ct), "media match");
 Check(handler.Path == $"/api/v1/tenants/{tenant:D}/learning/internal/centers/{center:D}/content/{content:D}?kind=Video", "scoped media contract");
 Check(!await access.ContentMatchesAsync(user, tenant, center, content, "Offline", ct), "invalid media kind");
@@ -38,6 +50,24 @@ handler.Json = """{"owner":true}""";
 await RejectAsync(() => access.CanAccessCenterAsync(user, tenant, center, true, ct), "incomplete decision");
 http.Request.Headers.Remove("Authorization");
 await RejectAsync(() => access.CanAccessCenterAsync(user, tenant, center, false, ct), "missing bearer");
+Check(!LearningInternalCredential.Matches(new string('a',64),new string('b',64)), "wrong service credential");
+Check(!LearningInternalCredential.Matches(new string('a',64),"invalid"), "malformed service credential");
+Check(LearningInternalCredential.Matches(new string('a',64),new string('A',64)), "valid credential bytes");
+
+// Materialize the standalone route inventory with DI, without opening SQL or HTTP connections.
+var builder = WebApplication.CreateBuilder();
+builder.Services.AddAuthorization();
+builder.Services.AddDbContext<LearningDbContext>(options =>
+    options.UseSqlServer("Server=127.0.0.1;Database=LearningFixture;Integrated Security=True;Encrypt=True"));
+builder.Services.AddSingleton<ILearningAccess>(access);
+await using var app = builder.Build();
+LearningAcademicEndpoints.Map(app.MapGroup("/api/v1/tenants/{tenant:guid}/learning").RequireAuthorization());
+var routes = ((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints)
+    .OfType<RouteEndpoint>().SelectMany(endpoint => endpoint.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods
+        .Select(method => method + " " + endpoint.RoutePattern.RawText)).ToArray();
+Check(routes.Length == 42 && routes.Distinct(StringComparer.Ordinal).Count() == 42, "42 unique academic routes");
+Check(routes.Any(route => route.StartsWith("POST ", StringComparison.Ordinal) && route.EndsWith("/assessments/{assessment:guid}/submit", StringComparison.Ordinal)), "assessment submit mapped");
+Check(!routes.Any(route => route.StartsWith("PUT ", StringComparison.Ordinal) && route.EndsWith("/lessons/{lesson:guid}/progress", StringComparison.Ordinal)), "regional progress write stays on Radio");
 Console.WriteLine("Learning boundary fixtures passed.");
 
 static void Check(bool valid, string name)
@@ -60,6 +90,7 @@ internal sealed class FixtureHandler : HttpMessageHandler
     internal string? Bearer { get; private set; }
     internal string? Agent { get; private set; }
     internal string? Language { get; private set; }
+    internal string? ServiceToken { get; private set; }
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
@@ -67,6 +98,7 @@ internal sealed class FixtureHandler : HttpMessageHandler
         Bearer = request.Headers.Authorization?.Parameter;
         Agent = request.Headers.UserAgent.ToString();
         Language = request.Headers.AcceptLanguage.ToString();
+        ServiceToken = request.Headers.GetValues(LearningInternalCredential.Header).Single();
         return Task.FromResult(new HttpResponseMessage(Status) { Content = new StringContent(Json, Encoding.UTF8, "application/json") });
     }
 }

@@ -8,6 +8,7 @@ using Kian.InternetRadio.Api.Tenancy;
 using Kian.InternetRadio.DataAccess.Context;
 using Kian.InternetRadio.DataAccess.Platform;
 using Kian.InternetRadio.Domain.Entities;
+using Kian.Learning.Business;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -104,7 +105,8 @@ internal static class HttpFixtures
         {
             ["RegionalAccess:TrustedEdge:Enabled"]="false",
             ["RegionalAccess:HlsEnabled"]="true",
-            ["Storage:HlsSegmentProxyEnabled"]="true"
+            ["Storage:HlsSegmentProxyEnabled"]="true",
+            [LearningInternalCredential.ConfigurationKey]=new string('a',64)
         });
         builder.Services.AddDbContext<RadioDbContext>(o=>o.UseSqlServer(radioConnection));
         builder.Services.AddDbContext<LibraryDbContext>(o=>o.UseSqlServer(connection));
@@ -127,6 +129,7 @@ internal static class HttpFixtures
         builder.Services.AddSingleton<LiveHlsBudget>();
         builder.Services.AddHttpClient("live-hls").ConfigurePrimaryHttpMessageHandler(()=>liveOrigin);
         builder.Services.AddScoped<TenantAccess>();
+        builder.Services.AddScoped<ILearningAccess,LocalLearningAccess>();
         builder.Services.AddScoped<TenantPermissionService>();
         builder.Services.AddSingleton<TrustedRegionResolver>();
         builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o=>
@@ -152,6 +155,7 @@ internal static class HttpFixtures
         PlaybackEndpoints.Map(app);
         StreamingEndpoints.Map(app);
         LearningEndpoints.Map(app);
+        LearningPlatformAccessEndpoints.Map(app);
         AdvertisingEndpoints.Map(app);
         BroadcastEndpoints.Map(app);
         CommercialEndpoints.Map(app);
@@ -212,6 +216,24 @@ VALUES({variant},{tenant},{asset},N'HLS',N'fixture',N'master.m3u8',100,{now})",c
             }
             static void Check(bool success,string name)
             {if(!success)throw new InvalidOperationException("HTTP fixture failed: "+name);Console.WriteLine("Passed HTTP: "+name);}
+            async Task<HttpResponseMessage> InternalLearning(string path, long actor, string? credential)
+            {
+                using var request=new HttpRequestMessage(HttpMethod.Get,path);
+                request.Headers.Authorization=new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer",Token(actor));
+                if(credential is not null) request.Headers.Add(LearningInternalCredential.Header,credential);
+                return await client.SendAsync(request,ct);
+            }
+            var memberDecision=$"/api/v1/tenants/{tenant:D}/learning/internal/members/2";
+            using(var response=await InternalLearning(memberDecision,1,null))
+                Check(response.StatusCode==HttpStatusCode.NotFound,"LMS membership contract denies missing service credential");
+            using(var response=await InternalLearning(memberDecision,1,new string('b',64)))
+                Check(response.StatusCode==HttpStatusCode.NotFound,"LMS membership contract denies wrong service credential");
+            using(var response=await InternalLearning(memberDecision,3,new string('a',64)))
+                Check(response.StatusCode==HttpStatusCode.NotFound,"LMS membership contract denies foreign caller");
+            using(var response=await InternalLearning(memberDecision,1,new string('a',64)))
+                Check(response.StatusCode==HttpStatusCode.NoContent,"LMS membership contract verifies tenant member");
+            using(var response=await InternalLearning($"/api/v1/tenants/{tenant:D}/learning/internal/members/3",1,new string('a',64)))
+                Check(response.StatusCode==HttpStatusCode.NotFound,"LMS membership contract denies foreign target");
             var initialCatalog=$"/api/v1/tenants/{tenant:D}/library/centers/{center:D}/catalog";
             using(var response=await Send(HttpMethod.Get,initialCatalog))
                 Check(response.StatusCode==HttpStatusCode.Unauthorized,"frontend catalog requires authentication");

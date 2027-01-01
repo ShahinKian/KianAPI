@@ -14,10 +14,31 @@ internal sealed class LearningDependencyUnavailableException : Exception
     public LearningDependencyUnavailableException() : base("Learning platform access unavailable.") { }
 }
 
-internal sealed class RemoteLearningAccess(HttpClient client, IHttpContextAccessor accessor) : ILearningAccess
+internal sealed class LearningServiceCredential(string token)
+{
+    internal string Token { get; } = token;
+}
+
+internal sealed class RemoteLearningAccess(HttpClient client, IHttpContextAccessor accessor, LearningServiceCredential credential) : ILearningAccess
 {
     private sealed record CenterDecision(bool? Allowed, bool? Owner, string? Culture);
     public string Culture { get; private set; } = CultureInfo.CurrentUICulture.Name;
+
+    public Task<bool> CanAccessTenantAsync(ClaimsPrincipal user, Guid tenant, CancellationToken cancellationToken) =>
+        CheckAsync(user, $"api/v1/tenants/{tenant:D}/learning/internal/access", cancellationToken);
+
+    public Task<bool> IsTenantMemberAsync(ClaimsPrincipal user, Guid tenant, long actor, CancellationToken cancellationToken) =>
+        actor <= 0 ? Task.FromResult(false) :
+        CheckAsync(user, $"api/v1/tenants/{tenant:D}/learning/internal/members/{actor.ToString(CultureInfo.InvariantCulture)}", cancellationToken);
+
+    private async Task<bool> CheckAsync(ClaimsPrincipal user, string path, CancellationToken cancellationToken)
+    {
+        if (user.Identity?.IsAuthenticated != true) return false;
+        using var response = await SendAsync(path, cancellationToken);
+        if (Denied(response.StatusCode)) return false;
+        if (response.StatusCode != HttpStatusCode.NoContent) throw new LearningDependencyUnavailableException();
+        return true;
+    }
 
     public async Task<bool> CanAccessCenterAsync(ClaimsPrincipal user, Guid tenant, Guid center,
         bool requireOwner, CancellationToken cancellationToken)
@@ -63,6 +84,8 @@ internal sealed class RemoteLearningAccess(HttpClient client, IHttpContextAccess
             throw new LearningDependencyUnavailableException();
         using var request = new HttpRequestMessage(HttpMethod.Get, path);
         request.Headers.Authorization = authorization;
+        if (!LearningInternalCredential.IsValid(credential.Token)) throw new LearningDependencyUnavailableException();
+        request.Headers.Add(LearningInternalCredential.Header, credential.Token);
         var agent = http.Request.Headers.UserAgent.ToString();
         if (!string.IsNullOrEmpty(agent)) request.Headers.TryAddWithoutValidation("User-Agent", agent);
         var language = http.Request.Headers.AcceptLanguage.ToString();

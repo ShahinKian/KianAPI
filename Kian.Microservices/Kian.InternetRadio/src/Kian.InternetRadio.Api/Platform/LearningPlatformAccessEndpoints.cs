@@ -1,5 +1,7 @@
 using Kian.InternetRadio.Api.Tenancy;
 using Kian.InternetRadio.DataAccess.Platform;
+using Kian.InternetRadio.DataAccess.Context;
+using Kian.Learning.Business;
 using Microsoft.EntityFrameworkCore;
 
 namespace Kian.InternetRadio.Api.Platform;
@@ -9,10 +11,39 @@ internal static class LearningPlatformAccessEndpoints
 {
     internal static void Map(WebApplication app)
     {
-        var group = app.MapGroup("/api/v1/tenants/{tenant:guid}/learning/internal/centers/{center:guid}")
+        var group = app.MapGroup("/api/v1/tenants/{tenant:guid}/learning/internal")
             .RequireAuthorization().RequireRateLimiting("tenant-api");
-        group.MapGet("/access", AccessAsync);
-        group.MapGet("/content/{content:guid}", ContentAsync);
+        group.AddEndpointFilter(async (context, next) =>
+        {
+            var http = context.HttpContext;
+            http.Response.Headers.CacheControl = "private, no-store";
+            var configuration = http.RequestServices.GetRequiredService<IConfiguration>();
+            var supplied = http.Request.Headers[LearningInternalCredential.Header];
+            if (supplied.Count != 1 || !LearningInternalCredential.Matches(
+                configuration[LearningInternalCredential.ConfigurationKey], supplied.ToString()))
+                return Results.NotFound();
+            return await next(context);
+        });
+        group.MapGet("/access", TenantAsync);
+        group.MapGet("/members/{actor:long}", MemberAsync);
+        var centers = group.MapGroup("/centers/{center:guid}");
+        centers.MapGet("/access", AccessAsync);
+        centers.MapGet("/content/{content:guid}", ContentAsync);
+    }
+
+    private static async Task<IResult> TenantAsync(Guid tenant, HttpContext http, TenantAccess access, CancellationToken ct) =>
+        await access.Companies(http.User).AnyAsync(row => row.PublicId == tenant, ct)
+            ? Results.NoContent() : Results.NotFound();
+
+    // The service credential is mandatory as this decision must not be a public member-enumeration API.
+    private static async Task<IResult> MemberAsync(Guid tenant, long actor, HttpContext http,
+        TenantAccess access, RadioDbContext radio, CancellationToken ct)
+    {
+        if (actor <= 0 || !await access.Companies(http.User).AnyAsync(row => row.PublicId == tenant, ct))
+            return Results.NotFound();
+        return await radio.CompanyUsers.AnyAsync(row => row.UserId == actor &&
+            row.Company.PublicId == tenant && row.Company.IsActive && !row.Company.IsDeleted, ct)
+            ? Results.NoContent() : Results.NotFound();
     }
 
     private static async Task<IResult> AccessAsync(Guid tenant, Guid center, HttpContext http,
