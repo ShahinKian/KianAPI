@@ -95,7 +95,7 @@ public static class ContentMetadataEndpoints
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row = await db.Contents.SingleOrDefaultAsync(x => x.TenantId == tenant && x.Id == content,ct);
         if (row is null) return Results.NotFound();
-        if (row.Status != "Draft" || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
+        if (!string.Equals(row.Status, "Draft", StringComparison.Ordinal) || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
         if (await db.Categories.CountAsync(x => x.TenantId == tenant && categories.Contains(x.Id),ct) != categories.Length ||
             await db.People.CountAsync(x => x.TenantId == tenant && people.Contains(x.Id),ct) != people.Length) return Results.NotFound();
         db.Entry(row).Property(x => x.Title).IsModified = true;

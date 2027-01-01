@@ -64,7 +64,7 @@ internal static class LearningEndpoints
         var row=await Allowed(db,access,user,tenant,course,false,ct);
         if(row is null)return Results.NotFound();
         var owner=await access.Centers(user,tenant,true).AnyAsync(x=>x.PublicId==row.CenterId,ct);
-        if(!owner && row.Status!="Published")return Results.NotFound();
+        if(!owner && !string.Equals(row.Status, "Published", StringComparison.Ordinal))return Results.NotFound();
         var actor=AudienceEntitlement.Actor(user);var now=DateTimeOffset.UtcNow;
         var enrollment=await db.Enrollments.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.CourseId==course && x.UserId==actor && x.RevokedUtc==null && x.StartsUtc<=now && x.EndsUtc>now,ct);
         var enrolled=enrollment is not null;
@@ -119,7 +119,7 @@ internal static class LearningEndpoints
         var parent=await Allowed(db,access,user,tenant,course,true,ct);
         if(parent is null)return Results.NotFound();
         if(!ValidTitle(input.Title) || input.Position is <1 or >1000 || input.Kind is not ("Audio" or "Video" or "Offline") ||
-            (input.Kind=="Offline")!=(input.ContentId is null))return Results.BadRequest();
+            (string.Equals(input.Kind, "Offline", StringComparison.Ordinal))!=(input.ContentId is null))return Results.BadRequest();
         if(input.ContentId is Guid content && !await library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==content && x.MediaKind==input.Kind,ct))return Results.NotFound();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         if(!await db.Courses.AnyAsync(x=>x.TenantId==tenant && x.Id==course && x.Status=="Draft",ct) ||
@@ -136,8 +136,8 @@ internal static class LearningEndpoints
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await db.Courses.SingleAsync(x=>x.TenantId==tenant && x.Id==course,ct);
         if(!Version(row.RowVersion,input.RowVersion))return Results.Conflict();
-        if(!(row.Status=="Draft" && input.Status=="Published" || row.Status=="Published" && input.Status=="Archived"))return Results.Conflict();
-        if(input.Status=="Published" && !await db.Lessons.AnyAsync(x=>x.TenantId==tenant && x.CourseId==course,ct))return Results.Conflict();
+        if(!(string.Equals(row.Status, "Draft", StringComparison.Ordinal) && string.Equals(input.Status, "Published", StringComparison.Ordinal) || string.Equals(row.Status, "Published", StringComparison.Ordinal) && string.Equals(input.Status, "Archived", StringComparison.Ordinal)))return Results.Conflict();
+        if(string.Equals(input.Status, "Published", StringComparison.Ordinal) && !await db.Lessons.AnyAsync(x=>x.TenantId==tenant && x.CourseId==course,ct))return Results.Conflict();
         row.Status=input.Status;try{await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);}catch(DbUpdateException){return Results.Conflict();}
         return Results.Ok(new{row.Status,row.RowVersion});
     }

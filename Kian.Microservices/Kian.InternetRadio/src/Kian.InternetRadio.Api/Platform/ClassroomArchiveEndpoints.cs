@@ -57,7 +57,7 @@ internal static class ClassroomArchiveEndpoints
             await library.PlaybackWatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled,ct) ||
             await assets.WatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled,ct))return Results.NotFound();
         var asset=await assets.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.ContentId==row.ContentId && x.Id==row.AssetId && x.Status=="Ready" && x.ContentType=="video/mp4",ct);
-        if(asset is null || asset.StorageKey!=$"tenants/{tenant:D}/assets/{asset.Id:D}/original" ||
+        if(asset is null || !string.Equals(asset.StorageKey, $"tenants/{tenant:D}/assets/{asset.Id:D}/original", StringComparison.Ordinal) ||
             !await StorageRegionPolicy.AllowsAsync(assets,tenant,asset.StorageLocationCode,ct))return Results.NotFound();
         if(!await PlaybackAdmission.DeliveryAllowedAsync(library,http,config,tenant,DateTimeOffset.UtcNow,ct))return Results.StatusCode(403);
         now=DateTimeOffset.UtcNow;

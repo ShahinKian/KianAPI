@@ -19,7 +19,10 @@ public sealed class HlsRelocationWorker(IServiceScopeFactory scopes,MediaStorage
             {
                 try { await SweepAsync(stoppingToken); }
                 catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { break; }
+                // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
                 catch(Exception ex) { logger.LogWarning("HLS relocation sweep failed: {ErrorType}",ex.GetType().Name); }
+#pragma warning restore S6667
             }
         } while(await timer.WaitForNextTickAsync(stoppingToken));
     }
@@ -57,7 +60,10 @@ public sealed class HlsRelocationWorker(IServiceScopeFactory scopes,MediaStorage
             await db.VariantRelocations.Where(x=>x.Id==move.Id && x.CopyLeaseId==lease && x.Status=="Pending")
                 .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.CopyLeaseId,(Guid?)null)
                     .SetProperty(x=>x.CopyLeaseUntilUtc,(DateTimeOffset?)null).SetProperty(x=>x.CopyError,ex.GetType().Name),ct);
+            // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
             logger.LogWarning("HLS relocation failed: {MoveId} {ErrorType}",move.Id,ex.GetType().Name);
+#pragma warning restore S6667
         }
     }
     private async Task StageAsync(MediaAssetDbContext db,LibraryDbContext library,MediaVariantRelocation move,CancellationToken ct)
@@ -66,7 +72,7 @@ public sealed class HlsRelocationWorker(IServiceScopeFactory scopes,MediaStorage
             x.Id==move.VariantId && x.AssetId==move.AssetId && x.StorageLocationCode==move.SourceCode &&
             x.ObjectPrefix==move.ObjectPrefix && x.SizeBytes==move.SizeBytes,ct);
         if(variant is null || !await MediaVariantRelocationEndpoints.Eligible(db,library,variant,ct) ||
-            move.SourceCode==move.DestinationCode || !await db.StorageLocations.AnyAsync(x=>x.Code==move.DestinationCode && x.Enabled,ct))
+            string.Equals(move.SourceCode, move.DestinationCode, StringComparison.Ordinal) || !await db.StorageLocations.AnyAsync(x=>x.Code==move.DestinationCode && x.Enabled,ct))
             throw new InvalidDataException("Relocation eligibility changed.");
         var copy=await db.VariantReplicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==move.TenantId && x.Id==move.ReplicaId &&
             x.AssetId==move.AssetId && x.VariantId==move.VariantId && x.Status=="Verified" && x.DestinationCode==move.DestinationCode &&
@@ -99,7 +105,7 @@ public sealed class HlsRelocationWorker(IServiceScopeFactory scopes,MediaStorage
                 if(!CryptographicOperations.FixedTimeEquals(hash,existingHash)) throw new InvalidDataException("Destination conflict.");
                 continue;
             }
-            catch(AmazonS3Exception ex) when(ex.StatusCode==System.Net.HttpStatusCode.NotFound) { }
+            catch(AmazonS3Exception ex) when(ex.StatusCode==System.Net.HttpStatusCode.NotFound) { /* Missing object is already deleted; cleanup is idempotent. */ }
             // Same-bucket copy; no full media download or staging disk required.
             await target.Client.CopyObjectAsync(new CopyObjectRequest
                 { SourceBucket=target.Options.Bucket,SourceKey=prefix+item.Key,

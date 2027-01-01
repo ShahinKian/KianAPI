@@ -31,7 +31,7 @@ public static class HlsColdRestoreEndpoints
         if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
         if(!config.GetValue<bool>("MediaMaintenance:HlsColdRestoreEnabled")) return Results.StatusCode(503);
         if(input.Days is <1 or >7 || input.Tier is not ("Standard" or "Bulk") ||
-            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor)) return Results.BadRequest();
+            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var actor)) return Results.BadRequest();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var copy=await db.VariantReplicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==replica &&
             x.Purpose=="Archive" && x.Status=="Verified",ct);

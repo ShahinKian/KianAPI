@@ -32,7 +32,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                         PlatformEvent? message;
                         try { message=JsonSerializer.Deserialize<PlatformEvent>(delivery.Body.Span); }
                         catch (JsonException) { message=null; }
-                        if (message is null || message.Type!="media.uploaded" || message.TenantId==Guid.Empty)
+                        if (message is null || !string.Equals(message.Type, "media.uploaded", StringComparison.Ordinal) || message.TenantId==Guid.Empty)
                         {
                             await channel.BasicPublishAsync("","kian.media.dead",mandatory:true,
                                 basicProperties:new BasicProperties { Persistent=true,ContentType="application/json" },
@@ -52,7 +52,10 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                     }
                     catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
                     {
+                        // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
                         logger.LogError("Media validation failed: {ErrorType}", ex.GetType().Name);
+#pragma warning restore S6667
                         await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
                         await channel.BasicNackAsync(delivery.DeliveryTag, false, requeue: true, cancellationToken: stoppingToken);
                     }
@@ -95,7 +98,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
 
     private async Task<bool> ProcessAsync(PlatformEvent message,CancellationToken ct)
     {
-        if (message.Type!="media.uploaded") return true;
+        if (!string.Equals(message.Type, "media.uploaded", StringComparison.Ordinal)) return true;
         Guid asset;
         try
         {
@@ -104,7 +107,10 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException or FormatException or ArgumentNullException)
         {
+            // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
             logger.LogWarning("Discarded malformed media event {EventId}",message.Id);
+#pragma warning restore S6667
             return true;
         }
         var lease=await leases.AcquireAsync(message.TenantId,asset,ct);
@@ -118,7 +124,10 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
         {
             var error=ex.GetType().Name;
             await leases.FailAsync(message.TenantId,asset,lease.Value,error.Length>100?error[..100]:error,ct);
+            // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
             logger.LogWarning("Media attempt failed for {AssetId}: {ErrorType}",asset,error);
+#pragma warning restore S6667
         }
         finally
         {
@@ -142,10 +151,13 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                 }
             }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { /* Cancellation is expected on this shutdown/timeout path. */ }
         catch (Exception ex)
         {
+            // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
             logger.LogWarning("Media lease renewal failed for {AssetId}: {ErrorType}",asset,ex.GetType().Name);
+#pragma warning restore S6667
             await job.CancelAsync();
         }
     }
@@ -164,7 +176,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
         // Force clearing lease fields even when their tracked values were stale.
         db.Entry(row).Property(x=>x.ProcessingLeaseId).IsModified=true;
         db.Entry(row).Property(x=>x.ProcessingLeaseUntilUtc).IsModified=true;
-        var replacements=db.ChangeTracker.Entries<MediaVariant>().Where(e=>e.State==EntityState.Added && e.Entity.Format=="HLS").ToArray();
+        var replacements=db.ChangeTracker.Entries<MediaVariant>().Where(e=>e.State==EntityState.Added && string.Equals(e.Entity.Format, "HLS", StringComparison.Ordinal)).ToArray();
         if (replacements.Length>0)
         {
             await db.Variants.Where(x=>x.TenantId==row.TenantId && x.AssetId==row.Id && x.Format=="HLS" && x.IsActive)
@@ -179,7 +191,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<MediaAssetDbContext>();
         var row = await db.Assets.SingleOrDefaultAsync(x => x.TenantId == tenant && x.Id == asset && x.ProcessingLeaseId == lease, ct);
-        if (row is null || (row.Status != "Uploaded" && !(row.Status=="Ready" && row.ReprocessRequested))) return;
+        if (row is null || (!string.Equals(row.Status, "Uploaded", StringComparison.Ordinal) && !(string.Equals(row.Status, "Ready", StringComparison.Ordinal) && row.ReprocessRequested))) return;
         var reprocess=row.ReprocessRequested;
         if(reprocess && !config.GetValue<bool>("MediaWorker:HlsEnabled")) throw new InvalidOperationException("HLS processing is disabled.");
         if(!await StorageRegionPolicy.AllowsAsync(db,tenant,row.StorageLocationCode,ct))
@@ -257,7 +269,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                     }
                     if (valid)
                     {
-                        var video = streamRows.FirstOrDefault(x => x.GetProperty("codec_type").GetString() == "video");
+                        var video = streamRows.FirstOrDefault(x => string.Equals(x.GetProperty("codec_type").GetString(), "video", StringComparison.Ordinal));
                         if (video.ValueKind != JsonValueKind.Undefined)
                         {
                             if (video.TryGetProperty("width", out var w)) row.Width = w.GetInt32();
@@ -278,7 +290,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                 if (valid)
                 {
                     budget=await reservations.ReserveAsync(row.TenantId,row.Id,lease,row.DurationMilliseconds??0,
-                        row.Width,row.Height,row.ContentType,ct,tracks.Count(x=>x.Kind=="audio"),tracks.Count(x=>x.Kind=="subtitle"));
+                        row.Width,row.Height,row.ContentType,ct,tracks.Count(x=>string.Equals(x.Kind, "audio", StringComparison.Ordinal)),tracks.Count(x=>string.Equals(x.Kind, "subtitle", StringComparison.Ordinal)));
                     // Reservation updates rowversion in a separate context. Refresh concurrency state only.
                     var persisted=await db.Assets.AsNoTracking().SingleAsync(x=>x.TenantId==tenant && x.Id==asset && x.ProcessingLeaseId==lease,ct);
                     db.Entry(row).Property(x=>x.RowVersion).OriginalValue=persisted.RowVersion;
@@ -293,7 +305,7 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                     var logo=await db.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==logoId &&
                         x.Status=="Ready" && (x.ContentType=="image/png" || x.ContentType=="image/jpeg" || x.ContentType=="image/webp") &&
                         x.SizeBytes<=5*1024*1024 && x.Width>0 && x.Width<=4096 && x.Height>0 && x.Height<=4096,ct);
-                    if(logo is null || logo.StorageKey!=MultipartMediaStore.Key(tenant,logoId)) throw new InvalidDataException("Watermark logo unavailable.");
+                    if(logo is null || !string.Equals(logo.StorageKey, MultipartMediaStore.Key(tenant,logoId), StringComparison.Ordinal)) throw new InvalidDataException("Watermark logo unavailable.");
                     if(!await StorageRegionPolicy.AllowsAsync(db,tenant,logo.StorageLocationCode,ct))throw new InvalidOperationException("Logo storage country not permitted.");
                     var logoTarget=router.Resolve(logo.StorageLocationCode);
                     using var image=await logoTarget.Client.GetObjectAsync(new GetObjectRequest { BucketName=logoTarget.Options.Bucket,Key=logo.StorageKey },ct);
@@ -326,7 +338,10 @@ public sealed class MediaValidationWorker(ConnectionFactory factory, IServiceSco
                         }
                         catch (Exception ex) when (!ct.IsCancellationRequested)
                         {
+                            // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
                             logger.LogWarning("Optional preview failed for asset {AssetId}: {ErrorType}",row.Id,ex.GetType().Name);
+#pragma warning restore S6667
                         }
                     }
                 }

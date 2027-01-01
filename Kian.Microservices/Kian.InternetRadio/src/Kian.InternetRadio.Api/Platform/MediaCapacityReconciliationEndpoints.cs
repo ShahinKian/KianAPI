@@ -28,7 +28,7 @@ public static class MediaCapacityReconciliationEndpoints
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await db.Assets.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==asset,ct);
         if (row is null) return Results.NotFound();
-        if (row.Status!="Rejected" || row.ProcessingLeaseId!=null || !row.RowVersion.SequenceEqual(input.RowVersion) ||
+        if (!string.Equals(row.Status, "Rejected", StringComparison.Ordinal) || row.ProcessingLeaseId!=null || !row.RowVersion.SequenceEqual(input.RowVersion) ||
             row.CreatedUtc>DateTimeOffset.UtcNow.AddDays(-7)) return Results.Conflict("Only old rejected assets are eligible.");
         if (await db.MultipartUploads.AnyAsync(x=>x.TenantId==tenant && x.AssetId==asset,ct) ||
             await db.Covers.AnyAsync(x=>x.TenantId==tenant && x.AssetId==asset,ct) ||

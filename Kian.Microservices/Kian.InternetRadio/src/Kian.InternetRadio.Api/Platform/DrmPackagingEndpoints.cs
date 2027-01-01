@@ -21,7 +21,7 @@ public static class DrmPackagingEndpoints
         g.MapPost("/{job:guid}/advance",Advance);
     }
     public sealed record CreateRequest(Guid RequestId,Guid AssetId,string ProviderCode,string Scheme,bool Widevine,bool PlayReady,bool FairPlay);
-    private static long Actor(ClaimsPrincipal user)=>long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var id)?id:0;
+    private static long Actor(ClaimsPrincipal user)=>long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var id)?id:0;
     private static Task<bool> Allowed(TenantAccess access,ClaimsPrincipal user,Guid tenant,CancellationToken ct)=>
         access.Companies(user,true).AnyAsync(x=>x.PublicId==tenant,ct);
     private static bool Enabled(IConfiguration config,string code)=>DrmProtection.ValidCode(code) &&
@@ -34,7 +34,7 @@ public static class DrmPackagingEndpoints
         var actor=Actor(user);
         if(actor<=0 || input.RequestId==Guid.Empty || input.AssetId==Guid.Empty || !DrmProtection.ValidCode(input.ProviderCode) ||
             input.Scheme is not ("cenc" or "cbcs") || !(input.Widevine || input.PlayReady || input.FairPlay) ||
-            (input.FairPlay && input.Scheme!="cbcs")) return Results.BadRequest();
+            (input.FairPlay && !string.Equals(input.Scheme, "cbcs", StringComparison.Ordinal))) return Results.BadRequest();
         if(!Enabled(config,input.ProviderCode)) return Results.StatusCode(503);
         var asset=await media.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==input.AssetId &&
             x.Status=="Ready" && (x.ContentType.StartsWith("audio/") || x.ContentType.StartsWith("video/")),ct);
@@ -44,7 +44,7 @@ public static class DrmPackagingEndpoints
         var existing=await db.DrmPackagingJobs.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.RequestId==input.RequestId,ct);
         if(existing is not null)
         {
-            if(existing.AssetId!=input.AssetId || existing.ProviderCode!=input.ProviderCode || existing.Scheme!=input.Scheme ||
+            if(existing.AssetId!=input.AssetId || !string.Equals(existing.ProviderCode, input.ProviderCode, StringComparison.Ordinal) || !string.Equals(existing.Scheme, input.Scheme, StringComparison.Ordinal) ||
                 existing.Widevine!=input.Widevine || existing.PlayReady!=input.PlayReady || existing.FairPlay!=input.FairPlay ||
                 !string.Equals(existing.SourceSha256,asset.Sha256,StringComparison.OrdinalIgnoreCase)) return Results.Conflict();
             return Results.Ok(existing);
@@ -110,8 +110,8 @@ public static class DrmPackagingEndpoints
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await db.DrmPackagingJobs.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==job,ct);
         if(row is null) return Results.NotFound();
-        if(input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion) || row.Status!="Failed" ||
-            row.FailureCode!="RetryExhausted" || row.RetryCount>=3 || row.CleanupStatus!=null) return Results.Conflict();
+        if(input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion) || !string.Equals(row.Status, "Failed", StringComparison.Ordinal) ||
+            !string.Equals(row.FailureCode, "RetryExhausted", StringComparison.Ordinal) || row.RetryCount>=3 || row.CleanupStatus!=null) return Results.Conflict();
         if(!Enabled(config,row.ProviderCode)) return Results.StatusCode(503);
         if(!await media.Assets.AnyAsync(x=>x.TenantId==tenant && x.Id==row.AssetId && x.ContentId==row.ContentId &&
             x.Status=="Ready" && x.Sha256==row.SourceSha256,ct)) return Results.Conflict();
@@ -144,7 +144,7 @@ public static class DrmPackagingEndpoints
         if(input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion) ||
             row.PackageId!=null || row.Status is not ("Failed" or "Cancelled") ||
             row.CleanupStatus is not (null or "Attention") ||
-            row.FailureCode=="DuplicatePackage") return Results.Conflict();
+            string.Equals(row.FailureCode, "DuplicatePackage", StringComparison.Ordinal)) return Results.Conflict();
         row.CleanupStatus="Pending"; row.CleanupAttempts=0;
         row.CleanupNextUtc=DateTimeOffset.UtcNow.AddMinutes(2);
         db.DrmPackagingAudits.Add(DrmPackagingAudit.Create(row,"CleanupRequested",actor));

@@ -51,7 +51,7 @@ public static class MediaWorkerHost
             if(string.IsNullOrWhiteSpace(radio) || string.IsNullOrWhiteSpace(secret) ||
                 System.Text.Encoding.UTF8.GetByteCount(secret)<32 ||
                 !Uri.TryCreate(config["Authorization:InternalBaseUrl"],UriKind.Absolute,out var authUri) ||
-                authUri.Scheme!="https" || authUri.AbsolutePath!="/" ||
+                !string.Equals(authUri.Scheme, "https", StringComparison.Ordinal) || !string.Equals(authUri.AbsolutePath, "/", StringComparison.Ordinal) ||
                 !string.IsNullOrEmpty(authUri.UserInfo) || !string.IsNullOrEmpty(authUri.Query) || !string.IsNullOrEmpty(authUri.Fragment))
                 throw new InvalidOperationException("DRM verification requires tenant DB, HTTPS authorization and dedicated credential.");
             builder.Services.AddDbContext<Kian.InternetRadio.DataAccess.Context.RadioDbContext>(options=>options.UseSqlServer(radio));

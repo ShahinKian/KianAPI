@@ -16,7 +16,7 @@ public static class DrmPlaybackEndpoints
         g.MapPost("/sessions/{session:guid}/license",License);
         g.MapPost("/sessions/{session:guid}/manifest",Manifest);
     }
-    private static long Uid(ClaimsPrincipal user)=>long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var id)?id:0;
+    private static long Uid(ClaimsPrincipal user)=>long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var id)?id:0;
     private static bool Supported(string system,DrmProtectionPolicy policy,DrmPackage package)=>system switch
     {
         "Widevine"=>policy.Widevine && package.Widevine,
@@ -29,7 +29,7 @@ public static class DrmPlaybackEndpoints
         MediaAssetDbContext media,TenantAccess access,ClaimsPrincipal user,IConfiguration config,HttpContext http,CancellationToken ct)
     {
         if(!config.GetValue<bool>("MediaProtection:Drm:SessionLicenseEnabled")) return Results.StatusCode(503);
-        var uid=Uid(user); var now=DateTimeOffset.UtcNow;
+        var uid=Uid(user);
         if(uid<=0 || !await access.Centers(user,tenant).AnyAsync(x=>x.PublicId==center,ct)) return Results.NotFound();
         try
         {
@@ -49,14 +49,14 @@ public static class DrmPlaybackEndpoints
             if(!config.GetValue<bool>($"MediaProtection:Drm:Providers:{package.ProviderCode}:Enabled")) return Results.StatusCode(503);
             var item=await db.Contents.AsNoTracking().SingleAsync(x=>x.TenantId==tenant && x.Id==content,ct);
             if(item.MediaKind is not ("Audio" or "Video")) return Results.Conflict();
-            var mime=item.MediaKind=="Video"?"video/":"audio/";
+            var mime=string.Equals(item.MediaKind, "Video", StringComparison.Ordinal)?"video/":"audio/";
             var asset=await media.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==package.AssetId &&
                 x.ContentId==content && x.Status=="Ready" && x.ContentType.StartsWith(mime) && x.DurationMilliseconds>0 &&
                 x.DurationMilliseconds<=86400000 && x.Sha256==package.SourceSha256,ct);
             if(asset is null || package.SourceSha256 is null || package.PackageSha256 is null) return Results.Conflict();
             if(await media.StorageRegions.AnyAsync(x=>x.TenantId==tenant,ct))return Results.Conflict("DRM package residency is not verified.");
             // No downgrade of existing watermark requirements: DRM packaging has not yet implemented them.
-            if(item.MediaKind=="Video" && (await db.PlaybackWatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled,ct) ||
+            if(string.Equals(item.MediaKind, "Video", StringComparison.Ordinal) && (await db.PlaybackWatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled,ct) ||
                 await media.WatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled,ct))) return Results.Conflict("DRM watermark integration unavailable.");
             if(await PlaybackAdmission.CountAsync(db,tenant,uid,now,ct)>=PlaybackAdmission.UserLimit)
                 return Results.Conflict("Concurrent session limit reached.");
@@ -86,7 +86,7 @@ public static class DrmPlaybackEndpoints
             !await media.Assets.AnyAsync(x=>x.TenantId==row.TenantId && x.Id==row.AssetId && x.ContentId==row.ContentId &&
                 x.Status=="Ready" && x.Sha256==package.SourceSha256,ct)) return null;
         if(await media.StorageRegions.AnyAsync(x=>x.TenantId==row.TenantId,ct))return null;
-        if(row.MediaKind=="Video" && (await db.PlaybackWatermarkPolicies.AnyAsync(x=>x.TenantId==row.TenantId && x.Enabled,ct) ||
+        if(string.Equals(row.MediaKind, "Video", StringComparison.Ordinal) && (await db.PlaybackWatermarkPolicies.AnyAsync(x=>x.TenantId==row.TenantId && x.Enabled,ct) ||
             await media.WatermarkPolicies.AnyAsync(x=>x.TenantId==row.TenantId && x.Enabled,ct))) return null;
         return package;
     }
@@ -131,7 +131,7 @@ public static class DrmPlaybackEndpoints
         if(!await PlaybackAdmission.DeliveryAllowedAsync(db,http,config,tenant,DateTimeOffset.UtcNow,ct))return Results.StatusCode(403);
         var package=await AuthorizedPackageAsync(db,media,row,config,ct);
         if(package is null) return Results.StatusCode(410);
-        if(http.Request.ContentType!="application/octet-stream" || http.Request.ContentLength is >65536 or 0) return Results.BadRequest();
+        if(!string.Equals(http.Request.ContentType, "application/octet-stream", StringComparison.Ordinal) || http.Request.ContentLength is >65536 or 0) return Results.BadRequest();
         using var buffer=new MemoryStream();
         var chunk=new byte[8192];
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);

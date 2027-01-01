@@ -43,12 +43,12 @@ internal static class LiveRecordingConversion
             // The recording ID is a deterministic asset ID, so a retry never creates a second asset.
             var existing=await assets.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==recording,ct);
             if(existing is not null)
-                return existing.TenantId==tenant && existing.ContentId==content && existing.Status!="Pending"
+                return existing.TenantId==tenant && existing.ContentId==content && !string.Equals(existing.Status, "Pending", StringComparison.Ordinal)
                     ?Results.Ok(new{existing.Id,existing.Status,publicationAvailable=false}):Results.Conflict("Conversion requires reconciliation.");
             var path=LiveRenditionSnapshot.DirectoryFor(config["LiveStreaming:Recording:Root"],tenant,channel,row.PublisherLeaseId!.Value,row.GenerationId!.Value);
             if(path is null || !LiveRenditionSnapshot.SafeDirectory(path))return Results.NotFound();
             using var temp=LiveRenditionOutput.Create(recording);
-            var video=policy.MediaKind=="Video";
+            var video=string.Equals(policy.MediaKind, "Video", StringComparison.Ordinal);
             var entries=new DirectoryInfo(path).EnumerateFileSystemInfos().Take(41).ToArray();
             if(entries.Length>40 || entries.Any(x=>x is not FileInfo || !LiveRenditionSnapshot.ValidResource(x.Name)))return Results.BadRequest();
             foreach(var entry in entries)

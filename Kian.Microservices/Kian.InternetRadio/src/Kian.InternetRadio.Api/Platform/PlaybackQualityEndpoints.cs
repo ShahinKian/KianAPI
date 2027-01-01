@@ -25,8 +25,8 @@ internal static class PlaybackQualityEndpoints
         "Error"=>x.DurationMilliseconds is null && x.BitrateKbps is null && x.Height is null && x.ErrorCode is "Network" or "Decode" or "Manifest" or "License" or "Timeout" or "Unknown",
         _=>false
     });
-    private static bool Same(PlaybackQualityEvent row,Sample x)=>row.Kind==x.Kind && row.DurationMilliseconds==x.DurationMilliseconds &&
-        row.BitrateKbps==x.BitrateKbps && row.Height==x.Height && row.ErrorCode==x.ErrorCode;
+    private static bool Same(PlaybackQualityEvent row,Sample x)=>string.Equals(row.Kind, x.Kind, StringComparison.Ordinal) && row.DurationMilliseconds==x.DurationMilliseconds &&
+        row.BitrateKbps==x.BitrateKbps && row.Height==x.Height && string.Equals(row.ErrorCode, x.ErrorCode, StringComparison.Ordinal);
     private static async Task<IResult> Ingest(Guid tenant,Guid session,Batch input,LibraryDbContext db,TenantAccess access,
         ClaimsPrincipal user,HttpContext http,CancellationToken ct)
     {
@@ -52,7 +52,7 @@ internal static class PlaybackQualityEndpoints
             if(fresh.Length>0)
             {
                 if(await own.CountAsync(ct)+fresh.Length>500)return Results.Conflict("Session quality event limit reached.");
-                if(fresh.Count(x=>x.Kind=="Startup")>1 || (fresh.Any(x=>x.Kind=="Startup") && await own.AnyAsync(x=>x.Kind=="Startup",ct)))
+                if(fresh.Count(x=>string.Equals(x.Kind, "Startup", StringComparison.Ordinal))>1 || (fresh.Any(x=>string.Equals(x.Kind, "Startup", StringComparison.Ordinal)) && await own.AnyAsync(x=>x.Kind=="Startup",ct)))
                     return Results.Conflict("Startup already recorded.");
                 await db.PlaybackQualityEvents.AddRangeAsync(fresh.Select(x=>new PlaybackQualityEvent
                 {TenantId=tenant,SessionId=session,EventId=x.EventId,Kind=x.Kind,DurationMilliseconds=x.DurationMilliseconds,

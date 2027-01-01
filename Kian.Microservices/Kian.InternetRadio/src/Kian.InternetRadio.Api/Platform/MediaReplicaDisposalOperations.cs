@@ -14,9 +14,9 @@ public static partial class MediaReplicaDisposalEndpoints
     private static async Task<bool> PrimaryExistsAsync(MediaAssetDbContext db,MediaStorageRouter router,MediaReplicaDisposal hold,CancellationToken ct)
     {
         var asset=await db.Assets.AsNoTracking().SingleAsync(x=>x.TenantId==hold.TenantId && x.Id==hold.AssetId,ct);
-        if(hold.Kind=="Original")
+        if(string.Equals(hold.Kind, "Original", StringComparison.Ordinal))
         {
-            if(asset.StorageKey!=MultipartMediaStore.Key(asset.TenantId,asset.Id) || asset.Sha256 is not {Length:64}) return false;
+            if(!string.Equals(asset.StorageKey, MultipartMediaStore.Key(asset.TenantId,asset.Id), StringComparison.Ordinal) || asset.Sha256 is not {Length:64}) return false;
             var target=router.Resolve(asset.StorageLocationCode);
             using var response=await target.Client.GetObjectAsync(new GetObjectRequest{BucketName=target.Options.Bucket,Key=asset.StorageKey},ct);
             return response.ContentLength==asset.SizeBytes &&
@@ -24,7 +24,7 @@ public static partial class MediaReplicaDisposalEndpoints
         }
         var copy=await db.VariantReplicas.AsNoTracking().SingleAsync(x=>x.TenantId==hold.TenantId && x.Id==hold.ReplicaId,ct);
         var variant=await db.Variants.AsNoTracking().SingleAsync(x=>x.TenantId==hold.TenantId && x.Id==copy.VariantId,ct);
-        if(variant.ObjectPrefix!=$"tenants/{hold.TenantId:D}/assets/{hold.AssetId:D}/hls/{variant.Id:D}/" ||
+        if(!string.Equals(variant.ObjectPrefix, $"tenants/{hold.TenantId:D}/assets/{hold.AssetId:D}/hls/{variant.Id:D}/", StringComparison.Ordinal) ||
             variant.ManifestName is not ("master.m3u8" or "index.m3u8")) return false;
         var source=router.Resolve(variant.StorageLocationCode);
         // Verify the exact primary manifest and aggregate object size. This is not
@@ -44,12 +44,12 @@ public static partial class MediaReplicaDisposalEndpoints
                 if(total>variant.SizeBytes || count>250000) return false;
             }
             if(page.IsTruncated!=true) return count>0 && total==variant.SizeBytes;
-            if(string.IsNullOrEmpty(page.NextContinuationToken) || page.NextContinuationToken==request.ContinuationToken) return false;
+            if(string.IsNullOrEmpty(page.NextContinuationToken) || string.Equals(page.NextContinuationToken, request.ContinuationToken, StringComparison.Ordinal)) return false;
             request.ContinuationToken=page.NextContinuationToken;
         }
     }
     private static bool AllowedHlsName(string name)=>System.Text.RegularExpressions.Regex.IsMatch(name,
-        @"^(master\.m3u8|((v[0-9]{1,4}|[as][0-7])/)?(index\.m3u8|seg[0-9]{6}\.(ts|vtt)))$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1));
+        @"^(master\.m3u8|((v[0-9]{1,4}|[as][0-7])/)?(index\.m3u8|seg[0-9]{6}\.(ts|vtt)))$", System.Text.RegularExpressions.RegexOptions.ExplicitCapture, TimeSpan.FromSeconds(1));
 
     private static async Task<IResult> DeleteObjects(Guid tenant,Guid id,Request input,MediaAssetDbContext db,LibraryDbContext library,
         MediaStorageRouter router,TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
@@ -65,7 +65,7 @@ public static partial class MediaReplicaDisposalEndpoints
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var hold=await db.ReplicaDisposals.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
         if(hold is null) return Results.NotFound();
-        if(hold.Status!="Held" || (workerOnly && !hold.DeletionStarted) || hold.EligibleUtc>DateTimeOffset.UtcNow || input.RowVersion is null ||
+        if(!string.Equals(hold.Status, "Held", StringComparison.Ordinal) || (workerOnly && !hold.DeletionStarted) || hold.EligibleUtc>DateTimeOffset.UtcNow || input.RowVersion is null ||
             !hold.RowVersion.SequenceEqual(input.RowVersion) || !await EligibleAsync(db,library,hold,ct)) return Results.Conflict();
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromMinutes(10));
@@ -82,7 +82,7 @@ public static partial class MediaReplicaDisposalEndpoints
         foreach(var item in objects)
         {
             if(!item.Key.StartsWith(hold.ObjectPrefix,StringComparison.Ordinal) ||
-                (hold.Kind=="Original" ? item.Key!=hold.ObjectPrefix : !AllowedHlsName(item.Key[hold.ObjectPrefix.Length..])))
+                (string.Equals(hold.Kind, "Original", StringComparison.Ordinal) ? !string.Equals(item.Key, hold.ObjectPrefix, StringComparison.Ordinal) : !AllowedHlsName(item.Key[hold.ObjectPrefix.Length..])))
                 return Results.Conflict("Unexpected object; manual review required.");
         }
         if(!hold.DeletionStarted) { hold.DeletionStarted=true; await db.SaveChangesAsync(ct); }
@@ -99,7 +99,7 @@ public static partial class MediaReplicaDisposalEndpoints
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var hold=await db.ReplicaDisposals.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
         if(hold is null) return Results.NotFound();
-        if(hold.Status!="Held" || hold.EligibleUtc>DateTimeOffset.UtcNow || input.RowVersion is null ||
+        if(!string.Equals(hold.Status, "Held", StringComparison.Ordinal) || hold.EligibleUtc>DateTimeOffset.UtcNow || input.RowVersion is null ||
             !hold.RowVersion.SequenceEqual(input.RowVersion) || !await EligibleAsync(db,library,hold,ct)) return Results.Conflict();
         var target=router.Resolve(hold.LocationCode);
         if(!await StorageDeletionGuard.IsSafeAsync(target,hold.ObjectPrefix,ct)) return Results.Conflict("Versioned storage or incomplete multipart upload.");
@@ -112,7 +112,7 @@ public static partial class MediaReplicaDisposalEndpoints
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromMinutes(10));
         if(!await PrimaryExistsAsync(db,router,hold,deadline.Token)) return Results.Conflict("Primary verification failed.");
-        if(hold.Kind=="Original")
+        if(string.Equals(hold.Kind, "Original", StringComparison.Ordinal))
             db.Replicas.Remove(await db.Replicas.SingleAsync(x=>x.TenantId==tenant && x.Id==hold.ReplicaId,ct));
         else
             db.VariantReplicas.Remove(await db.VariantReplicas.SingleAsync(x=>x.TenantId==tenant && x.Id==hold.ReplicaId,ct));

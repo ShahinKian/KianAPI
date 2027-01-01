@@ -44,7 +44,7 @@ public static class PlaybackWatermarkEndpoints
     {
         if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
         if(input.Code is not {Length:32} || !input.Code.All(char.IsAsciiHexDigit) ||
-            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor) || actor<=0) return Results.BadRequest();
+            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var actor) || actor<=0) return Results.BadRequest();
         var code=input.Code.ToUpperInvariant();
         var session=await db.PlaybackSessions.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.WatermarkCode==code,ct);
         if(session is null) return Results.NotFound();

@@ -44,7 +44,7 @@ internal static class LiveReplayRights
         if(row is null)return Results.NotFound();
         if(row.ReplayRevision!=input.Revision)return Results.Conflict();
         if(input.Approved && (!AudienceReplayPolicy.Eligible(policy.Enabled,policy.RecordingEnabled,policy.CatchupEnabled,policy.ClassroomOnly,policy.DvrSeconds) ||
-            row.Status!="Archived" || row.GenerationId==null || row.PublisherLeaseId==null ||
+            !string.Equals(row.Status, "Archived", StringComparison.Ordinal) || row.GenerationId==null || row.PublisherLeaseId==null ||
             !AudienceReplayPolicy.WithinWindow(row.StartedUtc,row.EndedUtc,row.RetainUntilUtc,now,policy.DvrSeconds) ||
             !ReplayReviewPolicy.ValidDeadline(input.UntilUtc,row.RetainUntilUtc,row.StartedUtc,now,policy.DvrSeconds)))return Results.BadRequest();
         var changed=await rows.Where(x=>x.ReplayRevision==input.Revision).ExecuteUpdateAsync(s=>s

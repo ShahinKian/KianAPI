@@ -25,11 +25,11 @@ internal static class MediaMtxAuthEndpoints
         tenant=channel=source=Guid.Empty;
         if(path is null || path.Length!=103)return false;
         var parts=path.Split('/');
-        return parts.Length==4 && parts[0]=="live" &&
+        return parts.Length==4 && string.Equals(parts[0], "live", StringComparison.Ordinal) &&
             Guid.TryParseExact(parts[1],"N",out tenant) && tenant!=Guid.Empty &&
             Guid.TryParseExact(parts[2],"N",out channel) && channel!=Guid.Empty &&
             Guid.TryParseExact(parts[3],"N",out source) && source!=Guid.Empty &&
-            path==$"live/{tenant:N}/{channel:N}/{source:N}";
+            string.Equals(path, $"live/{tenant:N}/{channel:N}/{source:N}", StringComparison.Ordinal);
     }
     private static bool AuthenticateCallback(HttpContext http,IConfiguration config)
     {
@@ -73,9 +73,9 @@ internal static class MediaMtxAuthEndpoints
     {
         http.Response.Headers.CacheControl="private, no-store";
         if(!config.GetValue<bool>("LiveStreaming:MediaMtx:Enabled") || !AuthenticateCallback(http,config))return Results.NotFound();
-        if(input.Action=="read")
+        if(string.Equals(input.Action, "read", StringComparison.Ordinal))
         {
-            if(input.Protocol=="rtmp" && input.User?.StartsWith("kian-transcoder-",StringComparison.Ordinal)==true)
+            if(string.Equals(input.Protocol, "rtmp", StringComparison.Ordinal) && input.User?.StartsWith("kian-transcoder-",StringComparison.Ordinal)==true)
             {
                 var secret=config["LiveStreaming:Transcoding:RelaySecret"];
                 var parts=input.User.Split('-');
@@ -90,7 +90,7 @@ internal static class MediaMtxAuthEndpoints
                 return Results.Ok(new {expireAt=deadline.Value<cap?deadline.Value:cap});
             }
             var readSecret=config["LiveStreaming:Hls:OriginSecret"];
-            if(!config.GetValue<bool>("LiveStreaming:Hls:Enabled") || input.Protocol!="hls" || input.User!="kian-reader" ||
+            if(!config.GetValue<bool>("LiveStreaming:Hls:Enabled") || !string.Equals(input.Protocol, "hls", StringComparison.Ordinal) || !string.Equals(input.User, "kian-reader", StringComparison.Ordinal) ||
                 readSecret is not {Length:64} || !readSecret.All(char.IsAsciiHexDigit) || input.Password is not {Length:64} ||
                 !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(readSecret),Encoding.UTF8.GetBytes(input.Password)) ||
                 !ParsePath(input.Path,out var readTenant,out var readChannel,out var readSource))return Results.StatusCode(403);
@@ -99,10 +99,10 @@ internal static class MediaMtxAuthEndpoints
             return ready?Results.Ok():Results.StatusCode(403);
         }
         var engine=config.GetValue<long>("LiveStreaming:MediaMtx:ActorId");
-        if(engine<=0 || input.Action!="publish" || input.Protocol is not ("rtmp" or "srt") ||
-            !ParsePath(input.Path,out var tenant,out var channel,out var source) || input.User!="publisher" ||
+        if(engine<=0 || !string.Equals(input.Action, "publish", StringComparison.Ordinal) || input.Protocol is not ("rtmp" or "srt") ||
+            !ParsePath(input.Path,out var tenant,out var channel,out var source) || !string.Equals(input.User, "publisher", StringComparison.Ordinal) ||
             input.Password is not {Length:64} || !Guid.TryParse(input.Id,out var connectionId) || connectionId==Guid.Empty)return Results.StatusCode(403);
-        var protocol=input.Protocol=="rtmp"?"RTMP":"SRT";
+        var protocol=string.Equals(input.Protocol, "rtmp", StringComparison.Ordinal)?"RTMP":"SRT";
         if(!await db.LiveSourceRows.AnyAsync(x=>x.Id==source && x.ChannelId==channel && x.Protocol==protocol && x.Enabled,ct))
             return Results.StatusCode(403);
         try

@@ -80,7 +80,7 @@ public static class HlsKeyServiceHost
 
     private static IResult Derive(DeriveRequest input,IHlsMasterKeySource keys,IConfiguration config)
     {
-        if(!HlsSessionEncryption.ValidVersion(input.Version) || input.Algorithm!="HKDF-SHA256" ||
+        if(!HlsSessionEncryption.ValidVersion(input.Version) || !string.Equals(input.Algorithm, "HKDF-SHA256", StringComparison.Ordinal) ||
             input.Length!=16 || string.IsNullOrEmpty(input.Info) || input.Info.Length>2732)
             return Results.BadRequest();
         // Explicit allowlist is separate from the API lifecycle registry.
@@ -109,27 +109,27 @@ public static class HlsKeyServiceHost
 
     internal static bool ValidContext(string version,string context)
     {
-        if(context=="kian:hls:validation:v1") return true;
+        if(string.Equals(context, "kian:hls:validation:v1", StringComparison.Ordinal)) return true;
         var p=context.Split(':');
-        return p.Length==12 && p[0]=="kian" && p[1]=="hls" && p[2]=="aes128" && p[3]=="v1" &&
-            p[4]==version && Guid.TryParseExact(p[5],"D",out var tenant) && tenant!=Guid.Empty &&
+        return p.Length==12 && string.Equals(p[0], "kian", StringComparison.Ordinal) && string.Equals(p[1], "hls", StringComparison.Ordinal) && string.Equals(p[2], "aes128", StringComparison.Ordinal) && string.Equals(p[3], "v1", StringComparison.Ordinal) &&
+            string.Equals(p[4], version, StringComparison.Ordinal) && Guid.TryParseExact(p[5],"D",out var tenant) && tenant!=Guid.Empty &&
             long.TryParse(p[6],System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out var uid) && uid>0 &&
             Guid.TryParseExact(p[7],"D",out var session) && session!=Guid.Empty &&
             Guid.TryParseExact(p[8],"D",out var asset) && asset!=Guid.Empty &&
             Guid.TryParseExact(p[9],"D",out var variant) && variant!=Guid.Empty &&
-            System.Text.RegularExpressions.Regex.IsMatch(p[10],@"^(root|[vas][0-9]{1,4})$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)) &&
-            int.TryParse(p[11],out var group) && group is >=0 and <=99999;
+            System.Text.RegularExpressions.Regex.IsMatch(p[10],@"^(root|[vas][0-9]{1,4})$", System.Text.RegularExpressions.RegexOptions.ExplicitCapture, TimeSpan.FromSeconds(1)) &&
+            int.TryParse(p[11], System.Globalization.CultureInfo.InvariantCulture,out var group) && group is >=0 and <=99999;
     }
 
     private sealed class KeyResponse(byte[] key) : IResult
     {
-        public async Task ExecuteAsync(HttpContext context)
+        public async Task ExecuteAsync(HttpContext httpContext)
         {
             try
             {
-                context.Response.ContentType="application/octet-stream";
-                context.Response.ContentLength=key.Length;
-                await context.Response.Body.WriteAsync(key.AsMemory(),context.RequestAborted);
+                httpContext.Response.ContentType="application/octet-stream";
+                httpContext.Response.ContentLength=key.Length;
+                await httpContext.Response.Body.WriteAsync(key.AsMemory(),httpContext.RequestAborted);
             }
             finally { CryptographicOperations.ZeroMemory(key); }
         }

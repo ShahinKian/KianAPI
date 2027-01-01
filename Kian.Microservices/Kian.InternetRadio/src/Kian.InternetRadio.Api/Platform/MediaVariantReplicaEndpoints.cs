@@ -26,22 +26,22 @@ public static class MediaVariantReplicaEndpoints
         if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
         if(string.IsNullOrWhiteSpace(input.DestinationCode) || !router.Contains(input.DestinationCode)) return Results.BadRequest();
         if(input.Purpose is not ("Replica" or "Archive" or "Restore") ||
-            (input.Purpose=="Restore")!=input.ArchiveSourceReplicaId.HasValue) return Results.BadRequest();
+            (string.Equals(input.Purpose, "Restore", StringComparison.Ordinal))!=input.ArchiveSourceReplicaId.HasValue) return Results.BadRequest();
         var limit=await quota.LimitAsync(tenant,ct);
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await db.Variants.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==variant && x.Format=="HLS" && (x.IsActive || input.Purpose!="Replica"),ct);
         if(row is null) return Results.NotFound();
-        if(row.SizeBytes<=0 || row.StorageLocationCode==input.DestinationCode ||
-            row.ObjectPrefix!=$"tenants/{tenant:D}/assets/{row.AssetId:D}/hls/{row.Id:D}/" ||
+        if(row.SizeBytes<=0 || string.Equals(row.StorageLocationCode, input.DestinationCode, StringComparison.Ordinal) ||
+            !string.Equals(row.ObjectPrefix, $"tenants/{tenant:D}/assets/{row.AssetId:D}/hls/{row.Id:D}/", StringComparison.Ordinal) ||
             !await db.Assets.AnyAsync(x=>x.TenantId==tenant && x.Id==row.AssetId && x.Status=="Ready",ct))
             return Results.Conflict();
         if(await db.VariantDisposals.AnyAsync(x=>x.TenantId==tenant && x.VariantId==variant && x.Status=="Held",ct))
             return Results.Conflict("Variant is held for disposal.");
         if(await db.VariantRelocations.AnyAsync(x=>x.TenantId==tenant && x.VariantId==variant && x.Status!="Released",ct)) return Results.Conflict("Relocation pending.");
         var target=await db.StorageLocations.AsNoTracking().SingleOrDefaultAsync(x=>x.Code==input.DestinationCode && x.Enabled,ct);
-        if(target is null || target.IsArchive!=(input.Purpose=="Archive")) return Results.Conflict("Invalid destination storage class.");
+        if(target is null || target.IsArchive!=(string.Equals(input.Purpose, "Archive", StringComparison.Ordinal))) return Results.Conflict("Invalid destination storage class.");
         var sourceCode=row.StorageLocationCode;
-        if(input.Purpose=="Archive")
+        if(string.Equals(input.Purpose, "Archive", StringComparison.Ordinal))
         {
             var asset=await db.Assets.AsNoTracking().SingleAsync(x=>x.TenantId==tenant && x.Id==row.AssetId,ct);
             var days=await db.RetentionPolicies.Where(x=>x.TenantId==tenant).Select(x=>(int?)x.ArchiveCandidateDays).SingleOrDefaultAsync(ct)??365;
@@ -50,7 +50,7 @@ public static class MediaVariantReplicaEndpoints
                 await library.PlaybackSessions.AnyAsync(x=>x.TenantId==tenant && x.AssetId==asset.Id && x.EndedUtc==null && x.ExpiresUtc>DateTimeOffset.UtcNow,ct))
                 return Results.Conflict("Archive eligibility failed.");
         }
-        if(input.Purpose=="Restore")
+        if(string.Equals(input.Purpose, "Restore", StringComparison.Ordinal))
         {
             var archive=await db.VariantReplicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==input.ArchiveSourceReplicaId &&
                 x.AssetId==row.AssetId && x.VariantId==variant && x.Purpose=="Archive" && x.Status=="Verified" && x.SizeBytes==row.SizeBytes,ct);
@@ -66,9 +66,9 @@ public static class MediaVariantReplicaEndpoints
             sourceCode=archive.DestinationCode;
         }
         if(!await StorageRegionPolicy.AllowsAsync(db,tenant,sourceCode,ct))return Results.Conflict("Storage country not permitted.");
-        if(sourceCode==input.DestinationCode) return Results.Conflict();
+        if(string.Equals(sourceCode, input.DestinationCode, StringComparison.Ordinal)) return Results.Conflict();
         var existing=await db.VariantReplicas.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.VariantId==variant && x.DestinationCode==input.DestinationCode,ct);
-        if(existing is not null) return existing.Purpose==input.Purpose && existing.ArchiveSourceReplicaId==input.ArchiveSourceReplicaId ? Results.Ok(existing) : Results.Conflict("Destination already reserved.");
+        if(existing is not null) return string.Equals(existing.Purpose, input.Purpose, StringComparison.Ordinal) && existing.ArchiveSourceReplicaId==input.ArchiveSourceReplicaId ? Results.Ok(existing) : Results.Conflict("Destination already reserved.");
         if(!await quota.CanReserveAsync(db,tenant,row.SizeBytes,limit,ct) ||
             !await StorageRegionPolicy.AllowsAsync(db,tenant,input.DestinationCode,ct) ||
             !await StorageAdmission.FitsAsync(db,input.DestinationCode,row.SizeBytes,ct)) return Results.Conflict("Insufficient capacity.");
@@ -101,8 +101,8 @@ public static class MediaVariantReplicaEndpoints
         if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
         var row=await db.VariantReplicas.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
         if(row is null) return Results.NotFound();
-        if(row.Status!="Failed" || row.LeaseId!=null || await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==tenant && x.Kind=="HLS" && x.ReplicaId==id && x.Status=="Held",ct) || input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
-        if(row.Purpose=="Restore" && !await db.VariantReplicas.AnyAsync(x=>x.TenantId==tenant &&
+        if(!string.Equals(row.Status, "Failed", StringComparison.Ordinal) || row.LeaseId!=null || await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==tenant && x.Kind=="HLS" && x.ReplicaId==id && x.Status=="Held",ct) || input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
+        if(string.Equals(row.Purpose, "Restore", StringComparison.Ordinal) && !await db.VariantReplicas.AnyAsync(x=>x.TenantId==tenant &&
             x.Id==row.ArchiveSourceReplicaId && x.Purpose=="Archive" && x.Status=="Verified" &&
             !db.ReplicaDisposals.Any(d=>d.TenantId==tenant && d.Kind=="HLS" && d.ReplicaId==x.Id && d.Status=="Held"),ct))
             return Results.Conflict("Archive is unavailable.");

@@ -13,7 +13,7 @@ public static class PlaybackPreferenceEndpoints
         group.MapGet("/me/playback",Read);
         group.MapPut("/me/playback",Save);
     }
-    private static long Actor(ClaimsPrincipal user)=>long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var id)?id:0;
+    private static long Actor(ClaimsPrincipal user)=>long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var id)?id:0;
     private static IQueryable<PlaybackPreference> Own(TenantProfileDbContext db,Guid tenant,long actor)=>
         db.PlaybackPreferences.Where(x=>x.TenantId==tenant && x.UserId==actor);
     private static async Task<IResult> Read(Guid tenant,TenantProfileDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct)

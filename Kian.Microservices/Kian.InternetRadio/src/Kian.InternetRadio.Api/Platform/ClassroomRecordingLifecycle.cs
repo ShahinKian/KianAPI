@@ -52,13 +52,13 @@ internal static class ClassroomRecordingLifecycle
         // Never disclose provider ID, upload ID, storage paths, digest or credentials.
         return Results.Ok(new{asOfUtc=now,mediaAvailable=media!=null,
             items=rows.Select(x=>new{x.Id,x.Status,x.RetainUntilUtc,x.WithdrawnUtc,x.ArchivedUtc,
-                accessClosed=x.Status=="Cancelled" || x.WithdrawnUtc!=null || x.RetainUntilUtc<=now,
+                accessClosed=string.Equals(x.Status, "Cancelled", StringComparison.Ordinal) || x.WithdrawnUtc!=null || x.RetainUntilUtc<=now,
                 archivePending=x.WithdrawnUtc!=null && x.ArchivedUtc==null}),
             capture=capture is null?null:new{capture.Id,capture.State,capture.TerminalStatus,capture.ImportRecordingId,
-                requiresProviderReconciliation=capture.TerminalEvidenceUtc==null && (capture.ProviderId==null || capture.AutomaticStopAttempts>=12 || capture.State=="StopAccepted"),
+                requiresProviderReconciliation=capture.TerminalEvidenceUtc==null && (capture.ProviderId==null || capture.AutomaticStopAttempts>=12 || string.Equals(capture.State, "StopAccepted", StringComparison.Ordinal)),
                 assetStatus=asset?.Status,transferExpired=journal!=null && journal.ExpiresUtc<=now,
                 recoveryAttempts=journal?.RecoveryAttempts,nextRecoveryUtc=journal?.NextRecoveryUtc,
-                requiresTransferReconciliation=asset?.Status=="Pending" && (journal is null || journal.ExpiresUtc<=now || journal.RecoveryAttempts>=8)},
+                requiresTransferReconciliation=string.Equals(asset?.Status, "Pending", StringComparison.Ordinal) && (journal is null || journal.ExpiresUtc<=now || journal.RecoveryAttempts>=8)},
             physicalDeletionVerified=false});
     }
     internal static async Task Sweep(LearningDbContext db,LibraryDbContext library,DateTimeOffset now,CancellationToken ct)
@@ -101,7 +101,10 @@ internal sealed class ClassroomRecordingRetentionWorker(IServiceScopeFactory sco
                 ClassroomOperationsMetrics.Record("retention-sweep","completed");
             }
             catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
+            // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
             catch(Exception ex){logger.LogWarning("Classroom retention reconciliation failed ({ErrorType}).",ex.GetType().Name);}
+#pragma warning restore S6667
         }
     }
 }

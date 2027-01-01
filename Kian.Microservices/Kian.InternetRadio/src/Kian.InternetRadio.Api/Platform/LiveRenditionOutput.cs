@@ -11,7 +11,7 @@ internal sealed partial class LiveRenditionOutput : IDisposable
 
     internal static LiveRenditionOutput Create(Guid lease)
     {
-        if(lease==Guid.Empty)throw new ArgumentException("Invalid output lease.");
+        if(lease==Guid.Empty)throw new ArgumentException("Invalid output lease.", nameof(lease));
         var directory=Path.Combine(Path.GetTempPath(),"kian-live-"+lease.ToString("N")+"-"+Guid.NewGuid().ToString("N"));
         if(OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
             Directory.CreateDirectory(directory,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
@@ -38,9 +38,13 @@ internal sealed partial class LiveRenditionOutput : IDisposable
 
     internal static IReadOnlyList<string> Arguments(Guid tenant,Guid channel,Guid source,Guid lease,Guid worker,string secret,bool rolling=false,bool capture=false)
     {
-        if(tenant==Guid.Empty || channel==Guid.Empty || source==Guid.Empty || lease==Guid.Empty || worker==Guid.Empty ||
-            secret is not {Length:64} || !secret.All(char.IsAsciiHexDigit))
-            throw new ArgumentException("Invalid encoder scope.");
+        if(tenant==Guid.Empty)throw new ArgumentException("Invalid encoder scope.", nameof(tenant));
+        if(channel==Guid.Empty)throw new ArgumentException("Invalid encoder scope.", nameof(channel));
+        if(source==Guid.Empty)throw new ArgumentException("Invalid encoder scope.", nameof(source));
+        if(lease==Guid.Empty)throw new ArgumentException("Invalid encoder scope.", nameof(lease));
+        if(worker==Guid.Empty)throw new ArgumentException("Invalid encoder scope.", nameof(worker));
+        if(secret is not {Length:64} || !secret.All(char.IsAsciiHexDigit))
+            throw new ArgumentException("Invalid encoder scope.", nameof(secret));
         var args=new List<string>{"-nostdin","-v","error","-protocol_whitelist","rtmp,tcp","-rw_timeout","5000000",
             "-i",$"rtmp://127.0.0.1:1935/live/{tenant:N}/{channel:N}/{source:N}?user=kian-transcoder-{lease:N}-{worker:N}&pass={secret}",
             "-map_metadata","-1","-map_chapters","-1","-vn","-map","0:a:0","-map","0:a:0",
@@ -48,7 +52,7 @@ internal sealed partial class LiveRenditionOutput : IDisposable
             "-f","hls","-hls_time","1","-hls_list_size","6","-hls_flags","temp_file+independent_segments",
             "-master_pl_name","master.m3u8","-var_stream_map","a:0 a:1",
             "-hls_segment_filename","a%v_seg%06d.ts","a%v_index.m3u8"};
-        if(capture && rolling)throw new ArgumentException("Capture cannot use rolling deletion.");
+        if(capture && rolling)throw new ArgumentException("Capture cannot use rolling deletion.", nameof(rolling));
         if(capture)
         {
             args[args.IndexOf("-t")+1]="12";
@@ -69,7 +73,7 @@ internal sealed partial class LiveRenditionOutput : IDisposable
         long total=0;var count=0;
         foreach(var entry in new DirectoryInfo(DirectoryPath).EnumerateFileSystemInfos())
         {
-            if(entry is not FileInfo file || (entry.Attributes&FileAttributes.ReparsePoint)!=0)return false;
+            if(entry is not FileInfo file || entry.Attributes.HasFlag(FileAttributes.ReparsePoint))return false;
             if(++count>40 || file.Length>2*1024*1024)return false;
             total+=file.Length;
             if(total>8*1024*1024)return false;
@@ -82,7 +86,7 @@ internal sealed partial class LiveRenditionOutput : IDisposable
         if(video && rolling)return false;
         if(!WithinBudget())return false;
         var files=new DirectoryInfo(DirectoryPath).GetFiles();
-        if(files.Any(x=>x.Name!="master.m3u8" && !Resource().IsMatch(x.Name)))return false;
+        if(files.Any(x=>!string.Equals(x.Name, "master.m3u8", StringComparison.Ordinal) && !Resource().IsMatch(x.Name)))return false;
         var master=Path.Combine(DirectoryPath,"master.m3u8");
         if(!File.Exists(master) || new FileInfo(master).Length>32768)return false;
         var masterText=File.ReadAllText(master);

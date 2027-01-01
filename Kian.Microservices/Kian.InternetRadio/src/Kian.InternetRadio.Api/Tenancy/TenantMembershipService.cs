@@ -38,7 +38,7 @@ public sealed class TenantMembershipService(RadioDbContext db)
             else
             {
                 if (member is null) return MembershipOutcome.NotFound;
-                if (member.TenantRole == "Owner" && role != "Owner" &&
+                if (string.Equals(member.TenantRole, "Owner", StringComparison.Ordinal) && !string.Equals(role, "Owner", StringComparison.Ordinal) &&
                     !await db.CompanyUsers.AnyAsync(x => x.CompanyId == company.Id && x.UserId != null &&
                         x.UserId != userId && x.TenantRole == "Owner", ct))
                     return MembershipOutcome.LastOwner;

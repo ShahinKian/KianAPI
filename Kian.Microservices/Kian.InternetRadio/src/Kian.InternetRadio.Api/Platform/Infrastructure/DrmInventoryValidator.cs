@@ -33,7 +33,7 @@ public static class DrmInventoryValidator
             total+=entry.Length;
             if(total>8L*1024*1024*1024) throw new InvalidDataException("Inventory byte budget exceeded.");
         }
-        if(!inventory.Artifacts.Any(x=>x.Kind=="init") || !inventory.Artifacts.Any(x=>x.Kind=="fragment") ||
+        if(!inventory.Artifacts.Any(x=>string.Equals(x.Kind, "init", StringComparison.Ordinal)) || !inventory.Artifacts.Any(x=>string.Equals(x.Kind, "fragment", StringComparison.Ordinal)) ||
             !inventory.Artifacts.Any(x=>x.Kind is "dash" or "hls")) throw new InvalidDataException("Incomplete inventory.");
         var sb=new StringBuilder("kian-drm-inventory-v1\n");
         sb.Append(inventory.TenantId.ToString("D")).Append('\n').Append(inventory.AssetId.ToString("D")).Append('\n')
@@ -45,8 +45,8 @@ public static class DrmInventoryValidator
     }
     public static void Check(DrmArtifactInventory inventory,Guid tenant,Guid asset,string packageRef,string scheme,string digest)
     {
-        if(inventory.TenantId!=tenant || inventory.AssetId!=asset || inventory.PackageRef!=packageRef ||
-            inventory.Scheme!=scheme || !Hash(digest) ||
+        if(inventory.TenantId!=tenant || inventory.AssetId!=asset || !string.Equals(inventory.PackageRef, packageRef, StringComparison.Ordinal) ||
+            !string.Equals(inventory.Scheme, scheme, StringComparison.Ordinal) || !Hash(digest) ||
             !CryptographicOperations.FixedTimeEquals(Convert.FromHexString(Digest(inventory)),Convert.FromHexString(digest)))
             throw new InvalidDataException("Inventory commitment mismatch.");
     }
@@ -58,7 +58,7 @@ public static class DrmInventoryValidator
     }
     private static void Reference(Dictionary<string,DrmArtifactEntry> entries,string? id,string kind,HashSet<string> used)
     {
-        if(!Id(id) || !entries.TryGetValue(id!,out var entry) || entry.Kind!=kind)
+        if(!Id(id) || !entries.TryGetValue(id!,out var entry) || !string.Equals(entry.Kind, kind, StringComparison.Ordinal))
             throw new InvalidDataException("Unknown or incompatible manifest artifact.");
         used.Add(id!);
     }
@@ -76,9 +76,9 @@ public static class DrmInventoryValidator
             MaxCharactersInDocument=524288});
         var root=XDocument.Load(second).Root??throw new InvalidDataException("Empty MPD.");
         XNamespace ns="urn:mpeg:dash:schema:mpd:2011";
-        if(root.Name!=ns+"MPD" || (string?)root.Attribute("type")!="static")
+        if(root.Name!=ns+"MPD" || !string.Equals((string?)root.Attribute("type"), "static", StringComparison.Ordinal))
             throw new InvalidDataException("Unsupported MPD.");
-        var allowed=new HashSet<string>{"MPD","Period","AdaptationSet","Representation","ContentProtection","SegmentList","Initialization","SegmentURL"};
+        var allowed=new HashSet<string>(StringComparer.Ordinal){"MPD","Period","AdaptationSet","Representation","ContentProtection","SegmentList","Initialization","SegmentURL"};
         foreach(var element in root.DescendantsAndSelf())
         {
             if(element.Name.Namespace!=ns || !allowed.Contains(element.Name.LocalName) ||
@@ -97,8 +97,8 @@ public static class DrmInventoryValidator
             {
                 var protection=set.Elements(ns+"ContentProtection").ToArray();
                 if(protection.Length!=1 || protection[0].HasElements ||
-                    (string?)protection[0].Attribute("schemeIdUri")!="urn:mpeg:dash:mp4protection:2011" ||
-                    (string?)protection[0].Attribute("value")!=inventory.Scheme)
+                    !string.Equals((string?)protection[0].Attribute("schemeIdUri"), "urn:mpeg:dash:mp4protection:2011", StringComparison.Ordinal) ||
+                    !string.Equals((string?)protection[0].Attribute("value"), inventory.Scheme, StringComparison.Ordinal))
                     throw new InvalidDataException("Missing protection signaling.");
                 var reps=set.Elements(ns+"Representation").ToArray();
                 if(reps.Length==0 || set.Elements().Count()!=reps.Length+1) throw new InvalidDataException("Missing representation.");
@@ -122,10 +122,10 @@ public static class DrmInventoryValidator
     }
     public static HashSet<string> ValidateHls(byte[] bytes,DrmArtifactInventory inventory,List<ManifestBinding>? bindings=null)
     {
-        if(bytes.Length is <1 or >524288 || inventory.Scheme!="cbcs") throw new InvalidDataException("Unsupported HLS.");
+        if(bytes.Length is <1 or >524288 || !string.Equals(inventory.Scheme, "cbcs", StringComparison.Ordinal)) throw new InvalidDataException("Unsupported HLS.");
         var entries=inventory.Artifacts.ToDictionary(x=>x.Id,StringComparer.Ordinal);
         var lines=new UTF8Encoding(false,true).GetString(bytes).Replace("\r\n","\n").Split('\n');
-        if(lines.Length>10000 || lines[0]!="#EXTM3U") throw new InvalidDataException("Invalid playlist.");
+        if(lines.Length>10000 || !string.Equals(lines[0], "#EXTM3U", StringComparison.Ordinal)) throw new InvalidDataException("Invalid playlist.");
         var used=new HashSet<string>(StringComparer.Ordinal);
         bool key=false,map=false,pending=false,ended=false; int segments=0;
         string? keyId=null,initId=null;
@@ -156,7 +156,7 @@ public static class DrmInventoryValidator
                     throw new InvalidDataException("Invalid segment duration.");
                 pending=true;
             }
-            else if(line=="#EXT-X-ENDLIST")
+            else if(string.Equals(line, "#EXT-X-ENDLIST", StringComparison.Ordinal))
             {
                 if(pending || segments==0) throw new InvalidDataException("Incomplete playlist.");
                 ended=true;
@@ -167,7 +167,7 @@ public static class DrmInventoryValidator
             {
                 if(pending || !uint.TryParse(line[(line.IndexOf(':')+1)..],out _)) throw new InvalidDataException("Invalid playlist metadata.");
             }
-            else if(line=="#EXT-X-PLAYLIST-TYPE:VOD" || line=="#EXT-X-INDEPENDENT-SEGMENTS")
+            else if(string.Equals(line, "#EXT-X-PLAYLIST-TYPE:VOD", StringComparison.Ordinal) || string.Equals(line, "#EXT-X-INDEPENDENT-SEGMENTS", StringComparison.Ordinal))
             { if(pending) throw new InvalidDataException("Invalid playlist metadata."); }
             else
             {

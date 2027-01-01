@@ -26,10 +26,10 @@ public static class CouponEndpoints
         var now=DateTimeOffset.UtcNow;
         if(!ValidCode(input.Code)||input.MaxUses is <1 or >1000000||input.EndsUtc<=input.StartsUtc||
             input.EndsUtc<=now||input.StartsUtc<now.AddDays(-1)||input.EndsUtc>now.AddYears(5)||
-            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor)||actor<=0) return Results.BadRequest();
+            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var actor)||actor<=0) return Results.BadRequest();
         var rule=await db.ChargeRules.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==input.RuleId,ct);
         if(rule is null)return Results.NotFound();
-        if(rule.DiscountKind=="None"||rule.DiscountValue<=0||input.StartsUtc<rule.StartsUtc||
+        if(string.Equals(rule.DiscountKind, "None", StringComparison.Ordinal)||rule.DiscountValue<=0||input.StartsUtc<rule.StartsUtc||
             (rule.EndsUtc is not null && input.EndsUtc>rule.EndsUtc))return Results.BadRequest();
         var row=new PromotionCoupon{TenantId=tenant,RuleId=rule.Id,Code=input.Code.ToUpperInvariant(),MaxUses=input.MaxUses,
             StartsUtc=input.StartsUtc.ToUniversalTime(),EndsUtc=input.EndsUtc.ToUniversalTime(),RecordedUtc=now,ActorId=actor};

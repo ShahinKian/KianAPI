@@ -54,7 +54,10 @@ internal sealed class ClassroomCaptureRecoveryWorker(IServiceScopeFactory scopes
                         $"kian-{row.TenantId:N}-{row.CourseId:N}-{row.SessionId:N}",row.ProviderId,ct)!=null,stoppingToken);
             }
             catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
+            // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
             catch(Exception ex){logger.LogWarning("Classroom capture stop reconciliation failed ({ErrorType}).",ex.GetType().Name);}
+#pragma warning restore S6667
         }
     }
 }

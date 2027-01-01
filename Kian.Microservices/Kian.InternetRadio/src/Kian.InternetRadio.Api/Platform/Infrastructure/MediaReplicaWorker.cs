@@ -19,7 +19,10 @@ public sealed class MediaReplicaWorker(IServiceScopeFactory scopes,MediaStorageR
         {
             try { await SweepAsync(stoppingToken); }
             catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { break; }
+            // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
             catch(Exception ex) { logger.LogWarning("Replica sweep failed: {ErrorType}",ex.GetType().Name); }
+#pragma warning restore S6667
         } while(await timer.WaitForNextTickAsync(stoppingToken));
     }
     private async Task SweepAsync(CancellationToken ct)
@@ -59,19 +62,22 @@ public sealed class MediaReplicaWorker(IServiceScopeFactory scopes,MediaStorageR
                 .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,x=>x.Attempts>=3?"Failed":"Queued")
                     .SetProperty(x=>x.Error,error).SetProperty(x=>x.LeaseId,(Guid?)null)
                     .SetProperty(x=>x.LeaseUntilUtc,(DateTimeOffset?)null),ct);
+            // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
             logger.LogWarning("Replica copy failed: {ReplicaId} {ErrorType}",row.Id,error);
+#pragma warning restore S6667
         }
     }
 
     private async Task CopyAsync(MediaAssetDbContext db,MediaReplica row,CancellationToken ct)
     {
         var asset=await db.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==row.AssetId && x.TenantId==row.TenantId,ct);
-        if(asset is null || asset.Status!="Ready" || (row.ColdRestoreId==null && asset.StorageLocationCode!=row.SourceCode) ||
-            asset.SizeBytes!=row.SizeBytes || asset.Sha256!=row.Sha256 || row.SizeBytes<=0 ||
-            row.SizeBytes>MediaReplicaEndpoints.MaxCopyBytes || row.SourceCode==row.DestinationCode)
+        if(asset is null || !string.Equals(asset.Status, "Ready", StringComparison.Ordinal) || (row.ColdRestoreId==null && !string.Equals(asset.StorageLocationCode, row.SourceCode, StringComparison.Ordinal)) ||
+            asset.SizeBytes!=row.SizeBytes || !string.Equals(asset.Sha256, row.Sha256, StringComparison.Ordinal) || row.SizeBytes<=0 ||
+            row.SizeBytes>MediaReplicaEndpoints.MaxCopyBytes || string.Equals(row.SourceCode, row.DestinationCode, StringComparison.Ordinal))
             throw new InvalidDataException("Replica source changed.");
         var key=MultipartMediaStore.Key(row.TenantId,row.AssetId);
-        if(asset.StorageKey!=key) throw new InvalidDataException("Invalid source key.");
+        if(!string.Equals(asset.StorageKey, key, StringComparison.Ordinal)) throw new InvalidDataException("Invalid source key.");
         if(row.ColdRestoreId is Guid restoreId)
         {
             if(!config.GetValue<bool>("MediaMaintenance:ColdRestoreEnabled") || !config.GetValue<bool>("MediaMaintenance:ColdRestoreCopyEnabled"))
@@ -84,7 +90,7 @@ public sealed class MediaReplicaWorker(IServiceScopeFactory scopes,MediaStorageR
             var archived=await db.Replicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==row.TenantId &&
                 x.Id==job.ReplicaId && x.AssetId==row.AssetId && x.Status=="Verified" && x.DestinationCode==row.SourceCode &&
                 x.Sha256==row.Sha256 && x.SizeBytes==row.SizeBytes,ct);
-            if(archived is null || job.ObjectKey!=Key(archived) ||
+            if(archived is null || !string.Equals(job.ObjectKey, Key(archived), StringComparison.Ordinal) ||
                 await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==row.TenantId && x.Kind=="Original" &&
                     x.ReplicaId==archived.Id && x.Status=="Held",ct) ||
                 !await db.StorageLocations.AnyAsync(x=>x.Code==row.DestinationCode && x.Enabled && !x.IsArchive,ct))

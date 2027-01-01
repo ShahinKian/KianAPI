@@ -73,7 +73,7 @@ internal static class LearningCommerceEndpoints
         if(order==Guid.Empty || input.ExpectedAmount<0 || !MoneyPolicy.Valid(input.Currency,input.ExpectedAmount) || input.ExpectedAccessDays is <1 or >366)return Results.BadRequest();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var existing=await db.Orders.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==order,ct);
-        if(existing is not null)return existing.UserId==actor && existing.CourseId==course && existing.Currency==input.Currency &&
+        if(existing is not null)return existing.UserId==actor && existing.CourseId==course && string.Equals(existing.Currency, input.Currency, StringComparison.Ordinal) &&
             existing.Amount==input.ExpectedAmount && existing.AccessDays==input.ExpectedAccessDays?Results.Ok(View(existing)):Results.Conflict();
         if(!await Eligible(db,tenant,course,actor,ct))return Results.Conflict("Prerequisite completion required.");
         var offer=await db.Offers.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.CourseId==course && x.Currency==input.Currency && x.Enabled,ct);
@@ -101,8 +101,8 @@ internal static class LearningCommerceEndpoints
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await db.Orders.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==order,ct);
         if(row is null || issuer==row.UserId)return Results.NotFound();
-        if(row.Status=="Fulfilled")return row.Amount==input.Amount && row.Currency==input.Currency && row.PaymentReference==reference?Results.Ok(View(row)):Results.Conflict();
-        if(row.Status!="Pending" || row.ExpiresUtc<=DateTimeOffset.UtcNow || row.Amount!=input.Amount || row.Currency!=input.Currency)return Results.Conflict();
+        if(string.Equals(row.Status, "Fulfilled", StringComparison.Ordinal))return row.Amount==input.Amount && string.Equals(row.Currency, input.Currency, StringComparison.Ordinal) && string.Equals(row.PaymentReference, reference, StringComparison.Ordinal)?Results.Ok(View(row)):Results.Conflict();
+        if(!string.Equals(row.Status, "Pending", StringComparison.Ordinal) || row.ExpiresUtc<=DateTimeOffset.UtcNow || row.Amount!=input.Amount || !string.Equals(row.Currency, input.Currency, StringComparison.Ordinal))return Results.Conflict();
         if(!await radio.CompanyUsers.AnyAsync(x=>x.UserId==row.UserId && x.Company.PublicId==tenant && x.Company.IsActive && !x.Company.IsDeleted,ct))return Results.NotFound();
         if(await db.Orders.AnyAsync(x=>x.PaymentReference==reference,ct))return Results.Conflict();
         if(!await Fulfill(db,row,DateTimeOffset.UtcNow,ct))return Results.Conflict("Enrollment unavailable; reconcile payment separately.");

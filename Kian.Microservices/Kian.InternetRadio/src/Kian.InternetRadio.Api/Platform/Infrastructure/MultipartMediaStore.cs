@@ -26,7 +26,7 @@ public sealed class MultipartMediaStore(IAmazonS3 client, PrivateMediaOptions op
     // Retry a part only inside the same upload; final integrity is verified by full readback.
     internal async Task UploadServerAsync(Guid tenant,Guid asset,string type,Stream source,long length,CancellationToken ct)
     {
-        if(!source.CanSeek || source.Length!=length || length<=0 || length>2L*1024*1024*1024)throw new ArgumentException("Invalid capture stream.");
+        if(!source.CanSeek || source.Length!=length || length<=0 || length>2L*1024*1024*1024)throw new ArgumentException("Invalid capture stream.", nameof(source));
         source.Position=0;
         var id=await StartAsync(tenant,asset,type,ct);
         var parts=new List<UploadedMediaPart>();
@@ -37,7 +37,7 @@ public sealed class MultipartMediaStore(IAmazonS3 client, PrivateMediaOptions op
             {
                 var count=(int)ExpectedPart(length,number);
                 await source.ReadExactlyAsync(buffer.AsMemory(0,count),ct);
-                for(int attempt=0;;attempt++)
+                for(int attempt=0;attempt<3;attempt++)
                 {
                     using var part=new MemoryStream(buffer,0,count,false);
                     try
@@ -66,7 +66,7 @@ public sealed class MultipartMediaStore(IAmazonS3 client, PrivateMediaOptions op
     // Persisted upload ID is server-owned. S3 is authoritative for completed parts.
     internal async Task ResumeServerAsync(Guid tenant,Guid asset,string id,Stream source,long length,CancellationToken ct)
     {
-        if(!source.CanSeek || source.Length!=length || length<=0 || length>2L*1024*1024*1024)throw new ArgumentException("Invalid capture stream.");
+        if(!source.CanSeek || source.Length!=length || length<=0 || length>2L*1024*1024*1024)throw new ArgumentException("Invalid capture stream.", nameof(source));
         var parts=await PartsAsync(tenant,asset,id,ct);
         if(!ValidServerParts(parts,length))throw new InvalidDataException("Invalid persisted multipart parts.");
         var completed=parts.ToDictionary(x=>x.Number);
@@ -77,7 +77,7 @@ public sealed class MultipartMediaStore(IAmazonS3 client, PrivateMediaOptions op
             var count=(int)ExpectedPart(length,number);
             source.Position=(number-1L)*ServerPartSize;
             await source.ReadExactlyAsync(buffer.AsMemory(0,count),ct);
-            for(int attempt=0;;attempt++)
+            for(int attempt=0;attempt<3;attempt++)
             {
                 using var part=new MemoryStream(buffer,0,count,false);
                 try

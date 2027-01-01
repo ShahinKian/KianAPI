@@ -85,12 +85,12 @@ internal sealed class LiveTranscodingAdmission(StreamingDbContext db)
     internal async Task<bool> ReleaseAsync(Guid tenant,Guid lease,Guid worker,CancellationToken ct,string reason="Released")
     {
         if(reason is not ("Released" or "Completed" or "Failed" or "Cancelled" or "LeaseLost"))
-            throw new ArgumentException("Invalid encoder termination reason.");
+            throw new ArgumentException("Invalid encoder termination reason.", nameof(reason));
         await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
         if(!await LockAsync(ct))return false;
         var now=DateTimeOffset.UtcNow;
         var rows=db.LiveTranscodingLeases.Where(x=>x.TenantId==tenant && x.Id==lease && x.WorkerId==worker && x.EndedUtc==null);
-        if(reason=="Completed")
+        if(string.Equals(reason, "Completed", StringComparison.Ordinal))
         {
             var ready=LiveRuntimeEndpoints.ReadyLeases(db,tenant,now);
             if(!await rows.AnyAsync(x=>x.ExpiresUtc>now && ready.Any(p=>p.Id==x.PublisherLeaseId && p.ChannelId==x.ChannelId),ct))

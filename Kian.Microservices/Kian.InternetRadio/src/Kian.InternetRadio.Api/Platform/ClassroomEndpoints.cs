@@ -30,7 +30,7 @@ internal static class ClassroomEndpoints
         var culture=LocalePolicy.CanonicalCulture(input.Culture);var now=DateTimeOffset.UtcNow;
         if(!LearningEndpoints.ValidTitle(input.Title) || culture is null || culture.Length>32 ||
             input.Mode is not ("Online" or "Physical" or "Hybrid") ||
-            (input.Mode=="Online"?input.Venue is not null:string.IsNullOrWhiteSpace(input.Venue)||input.Venue.Length>500) ||
+            (string.Equals(input.Mode, "Online", StringComparison.Ordinal)?input.Venue is not null:string.IsNullOrWhiteSpace(input.Venue)||input.Venue.Length>500) ||
             input.Capacity is <1 or >1000 || input.StartsUtc<=now || input.StartsUtc>now.AddYears(1) ||
             input.EndsUtc<=input.StartsUtc || input.EndsUtc-input.StartsUtc>TimeSpan.FromHours(12))return Results.BadRequest();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
@@ -62,7 +62,7 @@ internal static class ClassroomEndpoints
         if(actor<=0 || await LearningEndpoints.Allowed(db,access,user,tenant,course,false,ct) is not {Status:"Published"})return Results.NotFound();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await Sessions(db,tenant,course).SingleOrDefaultAsync(x=>x.Id==session,ct);var now=DateTimeOffset.UtcNow;
-        if(row is null || row.Status!="Scheduled" || row.StartsUtc<=now || !await Enrolled(db,tenant,course,actor,now,row.EndsUtc,ct) ||
+        if(row is null || !string.Equals(row.Status, "Scheduled", StringComparison.Ordinal) || row.StartsUtc<=now || !await Enrolled(db,tenant,course,actor,now,row.EndsUtc,ct) ||
             !await db.Courses.AnyAsync(x=>x.TenantId==tenant && x.Id==course && x.Status=="Published",ct))return Results.NotFound();
         var seats=Seats(db,tenant,course,session);
         if(await seats.AnyAsync(x=>x.UserId==actor,ct))return Results.NoContent();
@@ -86,8 +86,8 @@ internal static class ClassroomEndpoints
         if(await LearningEndpoints.Allowed(db,access,user,tenant,course,true,ct) is null)return Results.NotFound();
         var row=await Sessions(db,tenant,course).SingleOrDefaultAsync(x=>x.Id==session,ct);
         if(row is null)return Results.NotFound();
-        if(row.Status!="Scheduled" || !LearningEndpoints.Version(row.RowVersion,input.RowVersion) ||
-            !(input.Status=="Cancelled" && row.StartsUtc>DateTimeOffset.UtcNow || input.Status=="Completed" && row.EndsUtc<=DateTimeOffset.UtcNow))return Results.Conflict();
+        if(!string.Equals(row.Status, "Scheduled", StringComparison.Ordinal) || !LearningEndpoints.Version(row.RowVersion,input.RowVersion) ||
+            !(string.Equals(input.Status, "Cancelled", StringComparison.Ordinal) && row.StartsUtc>DateTimeOffset.UtcNow || string.Equals(input.Status, "Completed", StringComparison.Ordinal) && row.EndsUtc<=DateTimeOffset.UtcNow))return Results.Conflict();
         row.Status=input.Status;
         try{await db.SaveChangesAsync(ct);}catch(DbUpdateException){return Results.Conflict();}
         return Results.Ok(new{row.Status,row.RowVersion});

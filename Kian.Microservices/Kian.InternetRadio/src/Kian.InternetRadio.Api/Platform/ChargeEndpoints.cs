@@ -25,7 +25,7 @@ public static class ChargeEndpoints
         if(!ChargePolicy.ValidRule(input.Currency,input.DiscountKind,input.DiscountValue,input.TaxPercent) ||
             (input.Country is not null && (input.Country.Length!=2 || input.Country.Any(c=>c<'A'||c>'Z'))) ||
             input.EndsUtc<=input.StartsUtc || input.StartsUtc<DateTimeOffset.UtcNow.AddDays(-1) ||
-            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor) || actor<=0) return Results.BadRequest();
+            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var actor) || actor<=0) return Results.BadRequest();
         if(!await db.Plans.AnyAsync(x=>x.Id==input.PlanId && x.Active,ct)) return Results.NotFound();
         var row=new ChargeRule{TenantId=tenant,PlanId=input.PlanId,Country=input.Country,Currency=input.Currency,
             DiscountKind=input.DiscountKind,DiscountValue=input.DiscountValue,TaxPercent=input.TaxPercent,

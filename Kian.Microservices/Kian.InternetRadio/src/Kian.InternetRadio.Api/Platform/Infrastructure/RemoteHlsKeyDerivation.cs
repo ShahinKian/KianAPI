@@ -14,7 +14,7 @@ public sealed class RemoteHlsKeyDerivation(IHttpClientFactory clients,IConfigura
         if(!HlsSessionEncryption.ValidVersion(version) || context.Length is <1 or >2048)
             throw new InvalidDataException("Invalid remote key context.");
         var endpoint=config["MediaProtection:HlsKeys:RemoteEndpoint"];
-        if(!Uri.TryCreate(endpoint,UriKind.Absolute,out var uri) || uri.Scheme!="https" ||
+        if(!Uri.TryCreate(endpoint,UriKind.Absolute,out var uri) || !string.Equals(uri.Scheme, "https", StringComparison.Ordinal) ||
             !string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment))
             throw new InvalidOperationException("HTTPS key service endpoint required.");
         var allowed=config["MediaProtection:HlsKeys:RemoteAllowedHost"];
@@ -30,7 +30,7 @@ public sealed class RemoteHlsKeyDerivation(IHttpClientFactory clients,IConfigura
         using var client=clients.CreateClient("hls-key-service");
         using var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
         if(!response.IsSuccessStatusCode || response.Content.Headers.ContentLength is >16 ||
-            response.Content.Headers.ContentType?.MediaType!="application/octet-stream")
+            !string.Equals(response.Content.Headers.ContentType?.MediaType, "application/octet-stream", StringComparison.Ordinal))
             throw new InvalidOperationException("Remote key service rejected request.");
         await using var stream=await response.Content.ReadAsStreamAsync(timeout.Token);
         var key=new byte[16];

@@ -36,7 +36,7 @@ public static class RegionalCdnEndpoints
         if(!await access.Companies(user).AnyAsync(x=>x.PublicId==tenant,ct))return Results.NotFound();
         if(!RegionalPriceEndpoints.ValidCountry(country)||!ValidCode(edge)||input.Priority is <0 or >1000 ||
             (input.Enabled && !Configured(config,edge)) || (input.RowVersion is not null && input.RowVersion.Length!=8) ||
-            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor)||actor<=0)return Results.BadRequest();
+            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var actor)||actor<=0)return Results.BadRequest();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await db.CdnRoutes.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Country==country && x.EdgeCode==edge,ct);
         if(row is null)

@@ -15,7 +15,10 @@ public sealed class MediaRelocationWorker(IServiceScopeFactory scopes,MediaStora
         {
             try { await SweepAsync(stoppingToken); }
             catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { break; }
+            // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
             catch(Exception ex) { logger.LogWarning("Relocation sweep failed: {ErrorType}",ex.GetType().Name); }
+#pragma warning restore S6667
         } while(await timer.WaitForNextTickAsync(stoppingToken));
     }
     private async Task SweepAsync(CancellationToken ct)
@@ -51,7 +54,10 @@ public sealed class MediaRelocationWorker(IServiceScopeFactory scopes,MediaStora
             await db.Relocations.Where(x=>x.Id==move.Id && x.CopyLeaseId==lease && x.Status=="PendingVerification")
                 .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.CopyLeaseId,(Guid?)null)
                     .SetProperty(x=>x.CopyLeaseUntilUtc,(DateTimeOffset?)null).SetProperty(x=>x.CopyError,ex.GetType().Name),ct);
+            // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
             logger.LogWarning("Relocation failed: {MoveId} {ErrorType}",move.Id,ex.GetType().Name);
+#pragma warning restore S6667
         }
     }
     private async Task CopyAsync(MediaAssetDbContext db,MediaRelocation move,CancellationToken ct)
@@ -60,7 +66,7 @@ public sealed class MediaRelocationWorker(IServiceScopeFactory scopes,MediaStora
         var asset=await db.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==move.TenantId && x.Id==move.AssetId &&
             x.Status=="Ready" && x.StorageLocationCode==move.SourceCode && x.Sha256==move.Sha256 && x.SizeBytes==move.SizeBytes &&
             !x.ReprocessRequested && x.ProcessingLeaseId==null,ct);
-        if(asset is null || asset.StorageKey!=key || move.SourceCode==move.DestinationCode || move.SizeBytes<=0 ||
+        if(asset is null || !string.Equals(asset.StorageKey, key, StringComparison.Ordinal) || string.Equals(move.SourceCode, move.DestinationCode, StringComparison.Ordinal) || move.SizeBytes<=0 ||
             move.SizeBytes>20L*1024*1024*1024) throw new InvalidDataException("Relocation source changed.");
         if(!await StorageRegionPolicy.AllowsAsync(db,move.TenantId,move.SourceCode,ct) || !await StorageRegionPolicy.AllowsAsync(db,move.TenantId,move.DestinationCode,ct))
             throw new InvalidOperationException("Storage country not permitted.");
@@ -87,7 +93,7 @@ public sealed class MediaRelocationWorker(IServiceScopeFactory scopes,MediaStora
                 throw new InvalidDataException("Destination conflict.");
             return;
         }
-        catch(AmazonS3Exception ex) when(ex.StatusCode==System.Net.HttpStatusCode.NotFound) { }
+        catch(AmazonS3Exception ex) when(ex.StatusCode==System.Net.HttpStatusCode.NotFound) { /* Missing object is already deleted; cleanup is idempotent. */ }
         using var original=await source.Client.GetObjectAsync(new GetObjectRequest{BucketName=source.Options.Bucket,Key=sourceKey},ct);
         if(original.ContentLength!=move.SizeBytes) throw new InvalidDataException("Source size mismatch.");
         var upload=await target.Client.InitiateMultipartUploadAsync(new InitiateMultipartUploadRequest
@@ -124,7 +130,10 @@ public sealed class MediaRelocationWorker(IServiceScopeFactory scopes,MediaStora
             using var cleanup=new CancellationTokenSource(TimeSpan.FromSeconds(15));
             try { await target.Client.AbortMultipartUploadAsync(new AbortMultipartUploadRequest
                 { BucketName=target.Options.Bucket,Key=key,UploadId=upload.UploadId },cleanup.Token); }
+            // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
             catch(Exception ex) { logger.LogWarning("Relocation multipart cleanup failed: {ErrorType}",ex.GetType().Name); }
+#pragma warning restore S6667
             throw;
         }
         using var verified=await target.Client.GetObjectAsync(new GetObjectRequest{BucketName=target.Options.Bucket,Key=key},ct);

@@ -13,7 +13,7 @@ public sealed class HttpDrmLicenseProvider(IHttpClientFactory clients,IConfigura
         if(!DrmProtection.ValidCode(package.ProviderCode)) throw new InvalidDataException("Invalid provider code.");
         var section=config.GetSection($"MediaProtection:Drm:Providers:{package.ProviderCode}");
         if(!section.GetValue<bool>("Enabled")) throw new InvalidOperationException("DRM provider disabled.");
-        if(!Uri.TryCreate(section[operation+"Endpoint"],UriKind.Absolute,out var uri) || uri.Scheme!="https" ||
+        if(!Uri.TryCreate(section[operation+"Endpoint"],UriKind.Absolute,out var uri) || !string.Equals(uri.Scheme, "https", StringComparison.Ordinal) ||
             !string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment) ||
             !string.Equals(uri.IdnHost,section["AllowedHost"],StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Invalid DRM provider endpoint.");
@@ -27,7 +27,7 @@ public sealed class HttpDrmLicenseProvider(IHttpClientFactory clients,IConfigura
         using var client=clients.CreateClient("drm-provider");
         using var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
         if(!response.IsSuccessStatusCode || response.Content.Headers.ContentLength>limit ||
-            response.Content.Headers.ContentType?.MediaType!=mediaType) throw new InvalidDataException("DRM provider response rejected.");
+            !string.Equals(response.Content.Headers.ContentType?.MediaType, mediaType, StringComparison.Ordinal)) throw new InvalidDataException("DRM provider response rejected.");
         await using var stream=await response.Content.ReadAsStreamAsync(timeout.Token);
         using var buffer=new MemoryStream();
         var chunk=new byte[8192];
@@ -91,12 +91,12 @@ public sealed class HttpDrmLicenseProvider(IHttpClientFactory clients,IConfigura
         var receipt=JsonSerializer.Deserialize<DrmPackagingReceipt>(bytes,new JsonSerializerOptions(JsonSerializerDefaults.Web))
             ??throw new InvalidDataException("Missing packaging receipt.");
         if(receipt.TenantId!=job.TenantId || receipt.AssetId!=job.AssetId || receipt.JobId!=job.Id ||
-            !string.Equals(receipt.SourceSha256,job.SourceSha256,StringComparison.OrdinalIgnoreCase) || receipt.Scheme!=job.Scheme ||
+            !string.Equals(receipt.SourceSha256,job.SourceSha256,StringComparison.OrdinalIgnoreCase) || !string.Equals(receipt.Scheme, job.Scheme, StringComparison.Ordinal) ||
             receipt.Widevine!=job.Widevine || receipt.PlayReady!=job.PlayReady || receipt.FairPlay!=job.FairPlay ||
             receipt.Status is not ("Processing" or "Completed" or "Failed") ||
-            (receipt.Status=="Completed" && (receipt.PackageRef is not {Length:>0 and <=200} ||
+            (string.Equals(receipt.Status, "Completed", StringComparison.Ordinal) && (receipt.PackageRef is not {Length:>0 and <=200} ||
                 !receipt.PackageRef.All(c=>char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.'))) ||
-            (receipt.Status!="Completed" && receipt.PackageRef is not null))
+            (!string.Equals(receipt.Status, "Completed", StringComparison.Ordinal) && receipt.PackageRef is not null))
             throw new InvalidDataException("Invalid packaging receipt.");
         return receipt;
     }
@@ -109,7 +109,7 @@ public sealed class HttpDrmLicenseProvider(IHttpClientFactory clients,IConfigura
     }
     public async Task<DrmManifestGrant> ManifestAsync(DrmPackage package,DrmLicenseContext context,CancellationToken ct)
     {
-        if(package.Status!="Verified" || package.TenantId!=context.TenantId || package.AssetId!=context.AssetId ||
+        if(!string.Equals(package.Status, "Verified", StringComparison.Ordinal) || package.TenantId!=context.TenantId || package.AssetId!=context.AssetId ||
             context.SessionId==Guid.Empty || context.LifetimeSeconds is <1 or >60 || string.IsNullOrEmpty(package.PackageSha256) ||
             !(context.System switch {"Widevine"=>package.Widevine,"PlayReady"=>package.PlayReady,"FairPlay"=>package.FairPlay,_=>false}))
             throw new InvalidDataException("Invalid DRM manifest context.");
@@ -120,10 +120,10 @@ public sealed class HttpDrmLicenseProvider(IHttpClientFactory clients,IConfigura
             ??throw new InvalidDataException("Missing manifest grant.");
         var host=config[$"MediaProtection:Drm:Providers:{package.ProviderCode}:ManifestAllowedHost"];
         if(grant.TenantId!=context.TenantId || grant.AssetId!=context.AssetId || grant.SessionId!=context.SessionId ||
-            grant.System!=context.System || !string.Equals(grant.PackageSha256,package.PackageSha256,StringComparison.OrdinalIgnoreCase) ||
-            grant.Format!=(context.System=="FairPlay"?"hls":"dash") || grant.ExpiresUtc<=DateTimeOffset.UtcNow || grant.ExpiresUtc>deadline ||
+            !string.Equals(grant.System, context.System, StringComparison.Ordinal) || !string.Equals(grant.PackageSha256,package.PackageSha256,StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(grant.Format, (string.Equals(context.System, "FairPlay", StringComparison.Ordinal)?"hls":"dash"), StringComparison.Ordinal) || grant.ExpiresUtc<=DateTimeOffset.UtcNow || grant.ExpiresUtc>deadline ||
             string.IsNullOrWhiteSpace(host) || grant.Url is not {Length:>0 and <=4096} ||
-            !Uri.TryCreate(grant.Url,UriKind.Absolute,out var uri) || uri.Scheme!="https" || !uri.IsDefaultPort ||
+            !Uri.TryCreate(grant.Url,UriKind.Absolute,out var uri) || !string.Equals(uri.Scheme, "https", StringComparison.Ordinal) || !uri.IsDefaultPort ||
             !string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Fragment) || string.IsNullOrEmpty(uri.Query) ||
             !string.Equals(uri.IdnHost,host,StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Invalid manifest grant.");
@@ -131,7 +131,7 @@ public sealed class HttpDrmLicenseProvider(IHttpClientFactory clients,IConfigura
     }
     public Task<byte[]> IssueAsync(DrmPackage package,DrmLicenseContext context,byte[] challenge,CancellationToken ct)
     {
-        if(package.Status!="Verified" || package.TenantId!=context.TenantId || package.AssetId!=context.AssetId ||
+        if(!string.Equals(package.Status, "Verified", StringComparison.Ordinal) || package.TenantId!=context.TenantId || package.AssetId!=context.AssetId ||
             context.SessionId==Guid.Empty || context.LifetimeSeconds is <1 or >120 ||
             challenge.Length is <1 or >65536 ||
             !(context.System switch {"Widevine"=>package.Widevine,"PlayReady"=>package.PlayReady,"FairPlay"=>package.FairPlay,_=>false}))

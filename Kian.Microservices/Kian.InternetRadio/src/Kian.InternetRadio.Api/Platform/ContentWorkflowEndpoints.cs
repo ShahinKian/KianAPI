@@ -16,7 +16,7 @@ public static class ContentWorkflowEndpoints
     }
 
     private static long Actor(ClaimsPrincipal user) =>
-        long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var id) ? id : 0;
+        long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture, out var id) ? id : 0;
 
     private static Task<bool> Allowed(TenantPermissionService permissions, ClaimsPrincipal user, Guid tenant,
         string permission, CancellationToken ct) => permissions.AllowsAsync(user, tenant, permission, null, ct);
@@ -44,7 +44,7 @@ public static class ContentWorkflowEndpoints
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row = await db.Contents.SingleOrDefaultAsync(x => x.TenantId == tenant && x.Id == content,ct);
         if (row is null) return Results.NotFound();
-        if (row.Status != "Draft" || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
+        if (!string.Equals(row.Status, "Draft", StringComparison.Ordinal) || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
         await ContentWorkflowService.RecordAsync(db,row,Actor(user),"BeforeEdit","",ct);
         row.Title = input.Title.Trim(); row.Description = input.Description;
         try { await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); }
@@ -67,9 +67,9 @@ public static class ContentWorkflowEndpoints
         if (row.ClassroomPrivate && input.Target is not ("Draft" or "Archived"))return Results.Conflict("Private classroom content cannot enter general publication.");
         if (!row.RowVersion.SequenceEqual(input.RowVersion) ||
             !ContentWorkflowService.CanTransition(row.Status,input.Target)) return Results.Conflict();
-        var requiresReview = row.Status is "InReview" or "Approved" or "Published" || input.Target == "Archived";
+        var requiresReview = row.Status is "InReview" or "Approved" or "Published" || string.Equals(input.Target, "Archived", StringComparison.Ordinal);
         if (requiresReview ? !review : !edit) return Results.NotFound();
-        if (input.Target == "Archived")
+        if (string.Equals(input.Target, "Archived", StringComparison.Ordinal))
             await db.Publications.Where(x => x.TenantId == tenant && x.ContentId == content)
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.Enabled,false),ct);
         row.Status = input.Target;

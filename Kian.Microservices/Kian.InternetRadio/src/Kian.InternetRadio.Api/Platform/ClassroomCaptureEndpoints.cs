@@ -26,8 +26,8 @@ internal static class ClassroomCaptureEndpoints
         var key=config["Learning:Interactive:ApiKey"];var secret=config["Learning:Interactive:ApiSecret"];
         var factory=services.GetService<IHttpClientFactory>();
         if(factory is null || string.IsNullOrWhiteSpace(key) || key.Length>128 || string.IsNullOrEmpty(secret) || Encoding.UTF8.GetByteCount(secret)<32 ||
-            !Uri.TryCreate(config["Learning:Interactive:AdminUrl"],UriKind.Absolute,out var endpoint) || endpoint.Scheme!="https" ||
-            endpoint.AbsolutePath!="/" || endpoint.UserInfo.Length!=0 || endpoint.Query.Length!=0 || endpoint.Fragment.Length!=0)return null;
+            !Uri.TryCreate(config["Learning:Interactive:AdminUrl"],UriKind.Absolute,out var endpoint) || !string.Equals(endpoint.Scheme, "https", StringComparison.Ordinal) ||
+            !string.Equals(endpoint.AbsolutePath, "/", StringComparison.Ordinal) || endpoint.UserInfo.Length!=0 || endpoint.Query.Length!=0 || endpoint.Fragment.Length!=0)return null;
         return new(endpoint,key,secret,factory);
     }
     private static string B64(byte[] b)=>Convert.ToBase64String(b).TrimEnd('=').Replace('+','-').Replace('/','_');
@@ -52,13 +52,14 @@ internal static class ClassroomCaptureEndpoints
             if(!response.IsSuccessStatusCode || response.Content.Headers.ContentLength>65536)return null;
             await using var stream=await response.Content.ReadAsStreamAsync(timeout.Token);
             using var buffer=new MemoryStream();var bytes=new byte[4096];int n;
-            while((n=await stream.ReadAsync(bytes.AsMemory(),timeout.Token))!=0){if(buffer.Length+n>65536)return null;await buffer.WriteAsync(bytes.AsMemory(0,n),timeout.Token);}
+            while((n=await stream.ReadAsync(bytes.AsMemory(),timeout.Token))!=0){if(buffer.Length+n>65536)return null;
+                await buffer.WriteAsync(bytes.AsMemory(0,n),timeout.Token);}
             using var json=JsonDocument.Parse(buffer.ToArray());var r=json.RootElement;
             if(r.ValueKind!=JsonValueKind.Object)return null;
             static string? Field(JsonElement r,string a,string b)=> (r.TryGetProperty(a,out var v)||r.TryGetProperty(b,out v))&&v.ValueKind==JsonValueKind.String?v.GetString():null;
             var id=Field(r,"egress_id","egressId");
             if(id is not {Length:>0 and <=100} || !id.All(ch=>char.IsAsciiLetterOrDigit(ch)||ch=='_'||ch=='-') ||
-                Field(r,"room_name","roomName")!=room || (expectedId!=null && id!=expectedId))return null;
+                !string.Equals(Field(r,"room_name","roomName"), room, StringComparison.Ordinal) || (expectedId!=null && !string.Equals(id, expectedId, StringComparison.Ordinal)))return null;
             return id;
         }
         catch(HttpRequestException){return null;}
@@ -105,7 +106,7 @@ internal static class ClassroomCaptureEndpoints
         var row=await query.AsNoTracking().SingleOrDefaultAsync(ct);
         if(row?.ProviderId is null)return Results.NotFound();
         if(row.TerminalEvidenceUtc!=null)return Results.NoContent();
-        if(row.State=="StopAccepted")return Results.NoContent();
+        if(string.Equals(row.State, "StopAccepted", StringComparison.Ordinal))return Results.NoContent();
         var stamp=DateTimeOffset.UtcNow;
         if(await query.Where(x=>x.Id==row.Id && x.UpdatedUtc==row.UpdatedUtc && x.TerminalEvidenceUtc==null && (x.State=="Accepted" || x.State=="StopUncertain")).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.State,"Stopping").SetProperty(x=>x.UpdatedUtc,stamp),ct)!=1)return Results.Conflict();
         var id=await Call(p,"StopEgress",new{egress_id=row.ProviderId},$"kian-{tenant:N}-{course:N}-{session:N}",row.ProviderId,ct);
@@ -117,6 +118,6 @@ internal static class ClassroomCaptureEndpoints
         http.Response.Headers.CacheControl="private, no-store";
         if(await LearningEndpoints.Allowed(db,access,user,tenant,course,true,ct) is null)return Results.NotFound();
         var row=await Rows(db,tenant,course,session).AsNoTracking().SingleOrDefaultAsync(ct);
-        return row is null?Results.NotFound():Results.Ok(new{row.Id,row.State,row.RequestedUtc,row.UpdatedUtc,row.TerminalEvidenceUtc,row.TerminalStatus,row.ReportedBytes,row.ImportRecordingId,row.ImportReservedUtc,row.AutomaticStopAttempts,row.NextStopCheckUtc,automaticStopExhausted=row.AutomaticStopAttempts>=12,requiresStartReconciliation=row.ProviderId==null && (row.State=="Starting" || row.State=="Uncertain"),providerCompletionReported=row.TerminalStatus==3,captureVerified=false,importReady=false});
+        return row is null?Results.NotFound():Results.Ok(new{row.Id,row.State,row.RequestedUtc,row.UpdatedUtc,row.TerminalEvidenceUtc,row.TerminalStatus,row.ReportedBytes,row.ImportRecordingId,row.ImportReservedUtc,row.AutomaticStopAttempts,row.NextStopCheckUtc,automaticStopExhausted=row.AutomaticStopAttempts>=12,requiresStartReconciliation=row.ProviderId==null && (string.Equals(row.State, "Starting", StringComparison.Ordinal) || string.Equals(row.State, "Uncertain", StringComparison.Ordinal)),providerCompletionReported=row.TerminalStatus==3,captureVerified=false,importReady=false});
     }
 }

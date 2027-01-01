@@ -59,7 +59,7 @@ internal static class ClassroomRecordingEndpoints
         var row=await Rows(db,tenant,course,session).SingleOrDefaultAsync(x=>x.Id==recording,ct);
         var now=DateTimeOffset.UtcNow;
         if(row is null || row.RequestedBy==actor || row.WithdrawnUtc!=null || row.RetainUntilUtc<=now)return Results.NotFound();
-        if(row.Status!="Requested" || !LearningEndpoints.Version(row.RowVersion,input.RowVersion))return Results.Conflict();
+        if(!string.Equals(row.Status, "Requested", StringComparison.Ordinal) || !LearningEndpoints.Version(row.RowVersion,input.RowVersion))return Results.Conflict();
         if(!await PrivateDraft(library,tenant,row.ContentId,ct) ||
             !await media.Assets.AnyAsync(x=>x.TenantId==tenant && x.ContentId==row.ContentId && x.Id==input.AssetId && x.Status=="Ready" && x.ContentType=="video/mp4",ct))return Results.NotFound();
         var reserved=await db.ClassroomCaptures.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.CourseId==course && x.SessionId==session && x.ImportRecordingId==recording,ct);

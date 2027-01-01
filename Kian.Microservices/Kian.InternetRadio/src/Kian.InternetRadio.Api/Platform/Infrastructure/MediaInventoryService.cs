@@ -32,9 +32,9 @@ public sealed class MediaInventoryService(MediaStorageRouter router)
             if (id.HasValue)
             {
                 if (!assets.TryGetValue(id.Value,out var asset)) classification="UnreferencedAsset";
-                else if (asset.StorageLocationCode==location && item.Key==MultipartMediaStore.Key(tenant,asset.Id))
+                else if (string.Equals(asset.StorageLocationCode, location, StringComparison.Ordinal) && string.Equals(item.Key, MultipartMediaStore.Key(tenant,asset.Id), StringComparison.Ordinal))
                     classification=asset.SizeBytes==item.Size.GetValueOrDefault()?"Original":"SizeMismatch";
-                else if (variants.Any(v=>v.AssetId==asset.Id && v.StorageLocationCode==location && item.Key.StartsWith(v.ObjectPrefix,StringComparison.Ordinal)))
+                else if (variants.Any(v=>v.AssetId==asset.Id && string.Equals(v.StorageLocationCode, location, StringComparison.Ordinal) && item.Key.StartsWith(v.ObjectPrefix,StringComparison.Ordinal)))
                     classification="RegisteredVariant";
                 else if (asset.Status is "Pending" or "Uploaded" || asset.ProcessingLeaseId!=null)
                     classification="InFlight";

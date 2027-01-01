@@ -16,7 +16,7 @@ public static class PersonalPlaylistEndpoints
         g.MapPut("/{id:guid}",Save);
         g.MapDelete("/{id:guid}",Remove);
     }
-    private static long Actor(ClaimsPrincipal user)=>long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var id)?id:0;
+    private static long Actor(ClaimsPrincipal user)=>long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var id)?id:0;
     private static Task<bool> Allowed(TenantAccess access,ClaimsPrincipal user,Guid tenant,Guid center,CancellationToken ct)=>
         access.Centers(user,tenant).AnyAsync(x=>x.PublicId==center,ct);
     private static IQueryable<PersonalPlaylist> Own(LibraryDbContext db,Guid tenant,Guid center,long actor)=>

@@ -15,13 +15,13 @@ public sealed class HlsMasterKeySource(IConfiguration config) : IHlsMasterKeySou
         if(!HlsSessionEncryption.ValidVersion(version)) throw new InvalidOperationException("Invalid key version.");
         var mode=config["MediaProtection:HlsKeys:Source"]??"Configuration";
         byte[] material;
-        if(mode=="Configuration")
+        if(string.Equals(mode, "Configuration", StringComparison.Ordinal))
         {
             var encoded=config[$"MediaProtection:HlsKeys:Versions:{version}"]
                 ??throw new InvalidOperationException("HLS key unavailable.");
             material=Convert.FromBase64String(encoded);
         }
-        else if(mode=="MountedSecret")
+        else if(string.Equals(mode, "MountedSecret", StringComparison.Ordinal))
         {
             // Fixed administrator-controlled directory; no user-controlled path components.
             var directory=config["MediaProtection:HlsKeys:SecretDirectory"];
@@ -38,7 +38,7 @@ public sealed class HlsMasterKeySource(IConfiguration config) : IHlsMasterKeySou
             }
             catch { CryptographicOperations.ZeroMemory(material); throw; }
         }
-        else if(mode=="WrappedSecret") return new WrappedHlsMasterKeySource(config).Read(version);
+        else if(string.Equals(mode, "WrappedSecret", StringComparison.Ordinal)) return new WrappedHlsMasterKeySource(config).Read(version);
         else throw new InvalidOperationException("Unsupported HLS key source.");
         if(material.Length==32) return material;
         CryptographicOperations.ZeroMemory(material);

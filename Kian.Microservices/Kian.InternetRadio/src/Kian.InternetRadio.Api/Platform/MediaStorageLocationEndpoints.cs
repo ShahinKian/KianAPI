@@ -28,7 +28,7 @@ public static class MediaStorageLocationEndpoints
         if(row is null ? input.RowVersion is not null : input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion))
             return Results.Conflict();
         if(row is null) { row=new MediaStorageLocation { Code=code }; db.StorageLocations.Add(row); }
-        if(input.IsArchive && code=="primary") return Results.BadRequest("Primary cannot be an archive location.");
+        if(input.IsArchive && string.Equals(code, "primary", StringComparison.Ordinal)) return Results.BadRequest("Primary cannot be an archive location.");
         if(input.IsArchive && await db.StoragePlacements.AnyAsync(x=>x.LocationCode==code,ct)) return Results.Conflict("Location has tenant upload placements.");
         if(row.IsArchive!=input.IsArchive && (await db.Assets.AnyAsync(x=>x.StorageLocationCode==code,ct) ||
             await db.Variants.AnyAsync(x=>x.StorageLocationCode==code,ct) ||
@@ -37,7 +37,7 @@ public static class MediaStorageLocationEndpoints
             await db.VariantRelocations.AnyAsync(x=>x.Status!="Released" && (x.SourceCode==code || x.DestinationCode==code),ct) ||
             await db.Relocations.AnyAsync(x=>x.Status!="Released" && (x.SourceCode==code || x.DestinationCode==code),ct)))
             return Results.Conflict("Cannot change storage class while media or moves exist.");
-        if(row.Country!=input.Country && (await db.Quarantine.AnyAsync(x=>x.StorageLocationCode==code && x.Status=="Held",ct) || await db.Assets.AnyAsync(x=>x.StorageLocationCode==code,ct) ||
+        if(!string.Equals(row.Country, input.Country, StringComparison.Ordinal) && (await db.Quarantine.AnyAsync(x=>x.StorageLocationCode==code && x.Status=="Held",ct) || await db.Assets.AnyAsync(x=>x.StorageLocationCode==code,ct) ||
             await db.Variants.AnyAsync(x=>x.StorageLocationCode==code,ct) ||
             await db.Replicas.AnyAsync(x=>x.SourceCode==code || x.DestinationCode==code,ct) ||
             await db.VariantReplicas.AnyAsync(x=>x.SourceCode==code || x.DestinationCode==code,ct) ||
@@ -87,13 +87,13 @@ public static class MediaStorageLocationEndpoints
             .GroupBy(x=>x.Status=="Promoted"?x.SourceCode:x.DestinationCode)
             .Select(g=>new { Code=g.Key,Bytes=g.Sum(x=>x.SizeBytes) }).ToListAsync(ct);
         return Results.Ok(locations.Select(x=>new { x.Code,x.Name,x.Enabled,x.IsArchive,x.Country,x.CapacityBytes,x.RowVersion,
-            originalBytes=original.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0,
-            reservedBytes=original.FirstOrDefault(a=>a.Code==x.Code)?.Reserved??0,
-            replicaBytes=copies.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0,
-            variantReplicaBytes=variantCopies.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0,
-            archiveVariantReplicaBytes=variantCopies.FirstOrDefault(a=>a.Code==x.Code)?.ArchiveBytes??0,
-            variantRelocationReservedBytes=variantMoves.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0,
-            relocationReservedBytes=moves.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0,
-            variantBytes=derived.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0 }));
+            originalBytes=original.FirstOrDefault(a=>string.Equals(a.Code, x.Code, StringComparison.Ordinal))?.Bytes??0,
+            reservedBytes=original.FirstOrDefault(a=>string.Equals(a.Code, x.Code, StringComparison.Ordinal))?.Reserved??0,
+            replicaBytes=copies.FirstOrDefault(a=>string.Equals(a.Code, x.Code, StringComparison.Ordinal))?.Bytes??0,
+            variantReplicaBytes=variantCopies.FirstOrDefault(a=>string.Equals(a.Code, x.Code, StringComparison.Ordinal))?.Bytes??0,
+            archiveVariantReplicaBytes=variantCopies.FirstOrDefault(a=>string.Equals(a.Code, x.Code, StringComparison.Ordinal))?.ArchiveBytes??0,
+            variantRelocationReservedBytes=variantMoves.FirstOrDefault(a=>string.Equals(a.Code, x.Code, StringComparison.Ordinal))?.Bytes??0,
+            relocationReservedBytes=moves.FirstOrDefault(a=>string.Equals(a.Code, x.Code, StringComparison.Ordinal))?.Bytes??0,
+            variantBytes=derived.FirstOrDefault(a=>string.Equals(a.Code, x.Code, StringComparison.Ordinal))?.Bytes??0 }));
     }
 }

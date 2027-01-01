@@ -33,19 +33,19 @@ public static class MediaColdRestoreEndpoints
         if(!config.GetValue<bool>("MediaMaintenance:ColdRestoreEnabled") ||
             !config.GetValue<bool>("MediaMaintenance:ColdRestoreCopyEnabled")) return Results.StatusCode(503);
         if(string.IsNullOrWhiteSpace(input.DestinationCode) || !router.Contains(input.DestinationCode) ||
-            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor)) return Results.BadRequest();
+            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var actor)) return Results.BadRequest();
         var limit=await quota.LimitAsync(tenant,ct);
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var job=await db.ColdRestores.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
         if(job is null) return Results.NotFound();
-        if(job.Status!="Available" || job.VerifiedUtc==null || job.AvailableUntilUtc<=DateTimeOffset.UtcNow.AddHours(5) ||
+        if(!string.Equals(job.Status, "Available", StringComparison.Ordinal) || job.VerifiedUtc==null || job.AvailableUntilUtc<=DateTimeOffset.UtcNow.AddHours(5) ||
             job.AvailableUntilUtc==null || !router.Contains(job.LocationCode) ||
-            job.LocationCode==input.DestinationCode || job.SizeBytes<=0 || job.SizeBytes>MediaReplicaEndpoints.MaxCopyBytes)
+            string.Equals(job.LocationCode, input.DestinationCode, StringComparison.Ordinal) || job.SizeBytes<=0 || job.SizeBytes>MediaReplicaEndpoints.MaxCopyBytes)
             return Results.Conflict("Verified restore with sufficient remaining access required.");
         var copy=await db.Replicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==job.ReplicaId &&
             x.AssetId==job.AssetId && x.Status=="Verified" && x.DestinationCode==job.LocationCode &&
             x.SizeBytes==job.SizeBytes && x.Sha256==job.Sha256,ct);
-        if(copy is null || job.ObjectKey!=MediaReplicaWorker.Key(copy) ||
+        if(copy is null || !string.Equals(job.ObjectKey, MediaReplicaWorker.Key(copy), StringComparison.Ordinal) ||
             await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==tenant && x.Kind=="Original" && x.ReplicaId==copy.Id && x.Status=="Held",ct) ||
             !await db.Assets.AnyAsync(x=>x.TenantId==tenant && x.Id==job.AssetId && x.Status=="Ready" &&
                 x.SizeBytes==job.SizeBytes && x.Sha256==job.Sha256 && !x.ReprocessRequested && x.ProcessingLeaseId==null,ct) ||
@@ -71,7 +71,7 @@ public static class MediaColdRestoreEndpoints
         if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
         if(!config.GetValue<bool>("MediaMaintenance:ColdRestoreEnabled")) return Results.StatusCode(503);
         if(input.Days is <1 or >7 || input.Tier is not ("Standard" or "Bulk") ||
-            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor)) return Results.BadRequest();
+            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var actor)) return Results.BadRequest();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var copy=await db.Replicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==replica && x.Status=="Verified",ct);
         if(copy is null) return Results.NotFound();

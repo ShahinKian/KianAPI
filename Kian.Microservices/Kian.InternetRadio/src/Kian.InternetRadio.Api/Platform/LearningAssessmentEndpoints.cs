@@ -84,7 +84,7 @@ internal static class LearningAssessmentEndpoints
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await Rows(db,tenant,course).SingleOrDefaultAsync(x=>x.Id==assessment,ct);
         if(row is null)return Results.NotFound();
-        if(!await db.Courses.AnyAsync(x=>x.TenantId==tenant&&x.Id==course&&x.Status=="Published",ct)||row.Status!="Draft"||!LearningEndpoints.Version(row.RowVersion,input.RowVersion)||!await Questions(db,tenant,course,assessment).AnyAsync(ct))return Results.Conflict();
+        if(!await db.Courses.AnyAsync(x=>x.TenantId==tenant&&x.Id==course&&x.Status=="Published",ct)||!string.Equals(row.Status, "Draft", StringComparison.Ordinal)||!LearningEndpoints.Version(row.RowVersion,input.RowVersion)||!await Questions(db,tenant,course,assessment).AnyAsync(ct))return Results.Conflict();
         row.Status="Published";try{await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);}catch(DbUpdateException){return Results.Conflict();}
         return Results.Ok(new{row.Id,row.Status,row.RowVersion});
     }
@@ -93,7 +93,7 @@ internal static class LearningAssessmentEndpoints
         http.Response.Headers.CacheControl="private, no-store";
         var parent=await LearningEndpoints.Allowed(db,access,user,tenant,course,false,ct);if(parent is null)return Results.NotFound();
         var owner=await access.Centers(user,tenant,true).AnyAsync(x=>x.PublicId==parent.CenterId,ct);
-        if(!owner&&(parent.Status!="Published"||!await Enrolled(db,tenant,course,AudienceEntitlement.Actor(user),DateTimeOffset.UtcNow,ct)))return Results.NotFound();
+        if(!owner&&(!string.Equals(parent.Status, "Published", StringComparison.Ordinal)||!await Enrolled(db,tenant,course,AudienceEntitlement.Actor(user),DateTimeOffset.UtcNow,ct)))return Results.NotFound();
         return Results.Ok(new{items=await Rows(db,tenant,course).AsNoTracking().Where(x=>owner||x.Status=="Published").OrderBy(x=>x.Title).ThenBy(x=>x.Id).Take(50).Select(x=>new{x.Id,x.Title,x.Status,x.PassPercent,x.DurationMinutes,x.RowVersion}).ToListAsync(ct)});
     }
     private static async Task<IResult> Read(Guid tenant,Guid course,Guid assessment,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct)
@@ -102,7 +102,7 @@ internal static class LearningAssessmentEndpoints
         var parent=await LearningEndpoints.Allowed(db,access,user,tenant,course,false,ct);if(parent is null)return Results.NotFound();
         var owner=await access.Centers(user,tenant,true).AnyAsync(x=>x.PublicId==parent.CenterId,ct);
         var actor=AudienceEntitlement.Actor(user);
-        if(!owner&&(parent.Status!="Published"||!await Enrolled(db,tenant,course,actor,DateTimeOffset.UtcNow,ct)))return Results.NotFound();
+        if(!owner&&(!string.Equals(parent.Status, "Published", StringComparison.Ordinal)||!await Enrolled(db,tenant,course,actor,DateTimeOffset.UtcNow,ct)))return Results.NotFound();
         var row=await Rows(db,tenant,course).AsNoTracking().SingleOrDefaultAsync(x=>x.Id==assessment && (owner||x.Status=="Published"),ct);
         if(row is null)return Results.NotFound();
         var start=await db.AssessmentStarts.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant&&x.CourseId==course&&x.AssessmentId==assessment&&x.UserId==actor,ct);

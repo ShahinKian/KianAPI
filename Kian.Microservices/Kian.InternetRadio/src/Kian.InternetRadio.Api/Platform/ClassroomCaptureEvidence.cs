@@ -14,8 +14,8 @@ internal static class ClassroomCaptureEvidence
     {
         if(!Field(root,"egressInfo","egress_info",out var info)||info.ValueKind!=JsonValueKind.Object)return Results.BadRequest();
         var room=Text(info,"roomName","room_name");var parts=room?.Split('-');
-        if(parts is not {Length:4} || parts[0]!="kian" || !Guid.TryParseExact(parts[1],"N",out var tenant) ||
-            !Guid.TryParseExact(parts[2],"N",out var course) || !Guid.TryParseExact(parts[3],"N",out var session) || room!=$"kian-{tenant:N}-{course:N}-{session:N}")return Results.NoContent();
+        if(parts is not {Length:4} || !string.Equals(parts[0], "kian", StringComparison.Ordinal) || !Guid.TryParseExact(parts[1],"N",out var tenant) ||
+            !Guid.TryParseExact(parts[2],"N",out var course) || !Guid.TryParseExact(parts[3],"N",out var session) || !string.Equals(room, $"kian-{tenant:N}-{course:N}-{session:N}", StringComparison.Ordinal))return Results.NoContent();
         var id=Text(info,"egressId","egress_id");
         if(id is not {Length:>0 and <=100} || !id.All(ch=>char.IsAsciiLetterOrDigit(ch)||ch=='_'||ch=='-'))return Results.BadRequest();
         if(!info.TryGetProperty("status",out var state))return Results.BadRequest();
@@ -35,7 +35,7 @@ internal static class ClassroomCaptureEvidence
         {
             if(!Field(info,"fileResults","file_results",out var files)||files.ValueKind!=JsonValueKind.Array||files.GetArrayLength()!=1)return Results.BadRequest();
             var file=files[0];
-            if(Text(file,"filename","filename")!=ClassroomCaptureEndpoints.OutputPath(tenant,course,session,row.Id) ||
+            if(!string.Equals(Text(file,"filename","filename"), ClassroomCaptureEndpoints.OutputPath(tenant,course,session,row.Id), StringComparison.Ordinal) ||
                 !Field(file,"size","size",out var bytes) || (size=Number(bytes)) is null or <=0)return Results.BadRequest();
         }
         if(row.TerminalEvidenceUtc!=null)return row.TerminalStatus==status && row.ReportedBytes==size?Results.NoContent():Results.Conflict();

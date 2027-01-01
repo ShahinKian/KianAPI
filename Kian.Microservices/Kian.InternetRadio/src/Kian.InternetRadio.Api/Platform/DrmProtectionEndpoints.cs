@@ -23,7 +23,7 @@ public static class DrmProtectionEndpoints
     }
     private static Task<bool> Allowed(TenantAccess access,ClaimsPrincipal user,Guid tenant,CancellationToken ct)=>
         access.Companies(user,true).AnyAsync(x=>x.PublicId==tenant,ct);
-    private static long Actor(ClaimsPrincipal user)=>long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var id)?id:0;
+    private static long Actor(ClaimsPrincipal user)=>long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var id)?id:0;
     private static async Task<IResult> Read(Guid tenant,LibraryDbContext db,TenantAccess access,ClaimsPrincipal user,CancellationToken ct)
     {
         if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
@@ -67,7 +67,7 @@ public static class DrmProtectionEndpoints
         if(actor<=0 || !DrmProtection.ValidCode(input.ProviderCode) || input.ProviderPackageRef is not {Length:>0 and <=200} ||
             !input.ProviderPackageRef.All(c=>char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.') ||
             input.Scheme is not ("cenc" or "cbcs") || !(input.Widevine || input.PlayReady || input.FairPlay) ||
-            (input.FairPlay && input.Scheme!="cbcs")) return Results.BadRequest();
+            (input.FairPlay && !string.Equals(input.Scheme, "cbcs", StringComparison.Ordinal))) return Results.BadRequest();
         var media=http.RequestServices.GetService<MediaAssetDbContext>();
         if(media is null) return Results.StatusCode(503);
         var asset=await media.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==input.AssetId && x.Status=="Ready" &&
@@ -91,7 +91,7 @@ public static class DrmProtectionEndpoints
         if(actor<=0) return Results.Unauthorized();
         var row=await db.DrmPackages.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==package,ct);
         if(row is null) return Results.NotFound();
-        if(row.Status!="Pending" || input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
+        if(!string.Equals(row.Status, "Pending", StringComparison.Ordinal) || input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
         var media=http.RequestServices.GetService<MediaAssetDbContext>();
         if(media is null) return Results.StatusCode(503);
         var source=await media.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==row.AssetId &&
@@ -101,7 +101,7 @@ public static class DrmProtectionEndpoints
         try { attestation=await provider.VerifyAsync(row,source.Sha256!,ct); }
         catch(Exception) when(!ct.IsCancellationRequested) { return Results.StatusCode(502); }
         if(!attestation.Encrypted || attestation.TenantId!=tenant || attestation.AssetId!=row.AssetId ||
-            attestation.PackageRef!=row.ProviderPackageRef || attestation.Scheme!=row.Scheme ||
+            !string.Equals(attestation.PackageRef, row.ProviderPackageRef, StringComparison.Ordinal) || !string.Equals(attestation.Scheme, row.Scheme, StringComparison.Ordinal) ||
             attestation.Widevine!=row.Widevine || attestation.PlayReady!=row.PlayReady || attestation.FairPlay!=row.FairPlay ||
             !string.Equals(attestation.SourceSha256,source.Sha256,StringComparison.OrdinalIgnoreCase) || !ValidHash(attestation.PackageSha256))
             return Results.Conflict("Provider attestation mismatch.");
@@ -133,7 +133,7 @@ public static class DrmProtectionEndpoints
         if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
         var row=await db.DrmPackages.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==package,ct);
         if(row is null) return Results.NotFound();
-        if(row.Status=="Revoked" || input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
+        if(string.Equals(row.Status, "Revoked", StringComparison.Ordinal) || input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         row.Status="Revoked";
         await db.PlaybackSessions.Where(x=>x.TenantId==tenant && x.DrmPackageId==package && x.EndedUtc==null)
@@ -149,7 +149,7 @@ public static class DrmProtectionEndpoints
         if(actor<=0 || !await Allowed(access,user,tenant,ct)) return Results.NotFound();
         var row=await db.DrmPackages.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==package,ct);
         if(row is null) return Results.NotFound();
-        if(row.Status!="Verified" || input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion) ||
+        if(!string.Equals(row.Status, "Verified", StringComparison.Ordinal) || input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion) ||
             !ValidHash(row.PackageSha256) || !ValidHash(row.SourceSha256)) return Results.Conflict();
         var media=http.RequestServices.GetService<MediaAssetDbContext>();
         if(media is null) return Results.StatusCode(503);

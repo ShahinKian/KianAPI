@@ -21,7 +21,7 @@ public static class MediaVariantDisposalEndpoints
     }
     private static Task<bool> Allowed(TenantAccess access,ClaimsPrincipal user,Guid tenant,CancellationToken ct)=>
         access.Companies(user).AnyAsync(x=>x.PublicId==tenant,ct);
-    private static long Actor(ClaimsPrincipal user)=>long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var id)?id:0;
+    private static long Actor(ClaimsPrincipal user)=>long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var id)?id:0;
     private static async Task<IResult> List(Guid tenant,MediaAssetDbContext db,TenantAccess access,ClaimsPrincipal user,
         CancellationToken ct,int page=1,int size=25)
     {
@@ -35,8 +35,8 @@ public static class MediaVariantDisposalEndpoints
         var now=DateTimeOffset.UtcNow;
         var days=await db.RetentionPolicies.Where(x=>x.TenantId==row.TenantId).Select(x=>(int?)x.RetiredVariantDays).SingleOrDefaultAsync(ct)??30;
         if(row.IsActive || row.RetiredUtc is null || row.RetiredUtc>now.AddDays(-days) ||
-            row.Format!="HLS" || row.SizeBytes<=0 ||
-            row.ObjectPrefix!=$"tenants/{row.TenantId:D}/assets/{row.AssetId:D}/hls/{row.Id:D}/") return false;
+            !string.Equals(row.Format, "HLS", StringComparison.Ordinal) || row.SizeBytes<=0 ||
+            !string.Equals(row.ObjectPrefix, $"tenants/{row.TenantId:D}/assets/{row.AssetId:D}/hls/{row.Id:D}/", StringComparison.Ordinal)) return false;
         if(!await db.Variants.AnyAsync(x=>x.TenantId==row.TenantId && x.AssetId==row.AssetId && x.Format=="HLS" && x.IsActive,ct) ||
             await db.VariantRelocations.AnyAsync(x=>x.TenantId==row.TenantId && x.VariantId==row.Id && x.Status!="Released",ct) ||
             await db.VariantReplicas.AnyAsync(x=>x.TenantId==row.TenantId && x.VariantId==row.Id,ct) ||
@@ -68,7 +68,7 @@ public static class MediaVariantDisposalEndpoints
         if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
         var hold=await db.VariantDisposals.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
         if(hold is null) return Results.NotFound();
-        if(hold.Status!="Held" || hold.DeletionStarted || input.RowVersion is null || !hold.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
+        if(!string.Equals(hold.Status, "Held", StringComparison.Ordinal) || hold.DeletionStarted || input.RowVersion is null || !hold.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
         hold.Status="Released"; hold.ResolvedUtc=DateTimeOffset.UtcNow; hold.ResolvedBy=Actor(user);
         try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { return Results.Conflict(); }
         return Results.NoContent();
@@ -87,10 +87,10 @@ public static class MediaVariantDisposalEndpoints
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var hold=await db.VariantDisposals.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
         if(hold is null) return Results.NotFound();
-        if(hold.Status!="Held" || (workerOnly && !hold.DeletionStarted) || hold.EligibleUtc>DateTimeOffset.UtcNow || input.RowVersion is null ||
+        if(!string.Equals(hold.Status, "Held", StringComparison.Ordinal) || (workerOnly && !hold.DeletionStarted) || hold.EligibleUtc>DateTimeOffset.UtcNow || input.RowVersion is null ||
             !hold.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
         var row=await db.Variants.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==hold.VariantId && x.AssetId==hold.AssetId,ct);
-        if(row is null || row.ObjectPrefix!=hold.ObjectPrefix || row.StorageLocationCode!=hold.LocationCode ||
+        if(row is null || !string.Equals(row.ObjectPrefix, hold.ObjectPrefix, StringComparison.Ordinal) || !string.Equals(row.StorageLocationCode, hold.LocationCode, StringComparison.Ordinal) ||
             row.SizeBytes!=hold.SizeBytes || !await Eligible(db,library,row,ct)) return Results.Conflict();
         var target=router.Resolve(hold.LocationCode);
         if(!await StorageDeletionGuard.IsSafeAsync(target,hold.ObjectPrefix,ct)) return Results.Conflict("Versioned storage or incomplete multipart upload.");
@@ -103,7 +103,7 @@ public static class MediaVariantDisposalEndpoints
         {
             if(!item.Key.StartsWith(hold.ObjectPrefix,StringComparison.Ordinal) ||
                 !System.Text.RegularExpressions.Regex.IsMatch(item.Key[hold.ObjectPrefix.Length..],
-                    @"^(master\.m3u8|((v[0-9]{1,4}|[as][0-7])/)?(index\.m3u8|seg[0-9]{6}\.(ts|vtt)))$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)))
+                    @"^(master\.m3u8|((v[0-9]{1,4}|[as][0-7])/)?(index\.m3u8|seg[0-9]{6}\.(ts|vtt)))$", System.Text.RegularExpressions.RegexOptions.ExplicitCapture, TimeSpan.FromSeconds(1)))
                 return Results.Conflict("Unexpected object; manual review required.");
         }
         // Persist irreversible intent before issuing any destructive storage call.
@@ -126,10 +126,10 @@ public static class MediaVariantDisposalEndpoints
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var hold=await db.VariantDisposals.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
         if(hold is null) return Results.NotFound();
-        if(hold.Status!="Held" || hold.EligibleUtc>DateTimeOffset.UtcNow || input.RowVersion is null ||
+        if(!string.Equals(hold.Status, "Held", StringComparison.Ordinal) || hold.EligibleUtc>DateTimeOffset.UtcNow || input.RowVersion is null ||
             !hold.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
         var row=await db.Variants.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==hold.VariantId && x.AssetId==hold.AssetId,ct);
-        if(row is null || row.ObjectPrefix!=hold.ObjectPrefix || row.StorageLocationCode!=hold.LocationCode ||
+        if(row is null || !string.Equals(row.ObjectPrefix, hold.ObjectPrefix, StringComparison.Ordinal) || !string.Equals(row.StorageLocationCode, hold.LocationCode, StringComparison.Ordinal) ||
             row.SizeBytes!=hold.SizeBytes || !await Eligible(db,library,row,ct)) return Results.Conflict();
         var target=router.Resolve(hold.LocationCode);
         if(!await StorageDeletionGuard.IsSafeAsync(target,hold.ObjectPrefix,ct)) return Results.Conflict("Versioned storage or incomplete multipart upload.");

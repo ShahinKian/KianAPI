@@ -54,14 +54,14 @@ public static class ContentStructureEndpoints
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row = await db.Contents.SingleOrDefaultAsync(x => x.TenantId == tenant && x.Id == parent,ct);
         if (row is null) return Results.NotFound();
-        if (row.Status != "Draft" || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
+        if (!string.Equals(row.Status, "Draft", StringComparison.Ordinal) || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
         if (row.Structure is not ("Series" or "Season" or "Collection")) return Results.BadRequest();
         var ids = input.Items.Select(x => x.ContentId).ToArray();
         var children = await db.Contents.AsNoTracking().Where(x => x.TenantId == tenant && ids.Contains(x.Id)).ToListAsync(ct);
         if (children.Count != ids.Length) return Results.NotFound();
-        if (children.Any(x => x.Status == "Archived" || !ValidRelationship(row.Structure,x.Structure))) return Results.BadRequest();
+        if (children.Any(x => string.Equals(x.Status, "Archived", StringComparison.Ordinal) || !ValidRelationship(row.Structure,x.Structure))) return Results.BadRequest();
         // Series and season are structural parents; collections are non-owning references.
-        if (row.Structure != "Collection" && await (from relation in db.Relations
+        if (!string.Equals(row.Structure, "Collection", StringComparison.Ordinal) && await (from relation in db.Relations
             join other in db.Contents on new { relation.TenantId, Id = relation.ParentId } equals new { other.TenantId, other.Id }
             where relation.TenantId == tenant && relation.ParentId != parent && ids.Contains(relation.ChildId) &&
                 other.Structure != "Collection" select relation).AnyAsync(ct))

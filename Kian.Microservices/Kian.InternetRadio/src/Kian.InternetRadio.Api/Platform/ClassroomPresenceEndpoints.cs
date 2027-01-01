@@ -20,9 +20,9 @@ internal static class ClassroomPresenceEndpoints
     {
         tenant=course=session=Guid.Empty;
         var parts=value?.Split('-');
-        return parts is {Length:4} && parts[0]=="kian" && Guid.TryParseExact(parts[1],"N",out tenant) &&
+        return parts is {Length:4} && string.Equals(parts[0], "kian", StringComparison.Ordinal) && Guid.TryParseExact(parts[1],"N",out tenant) &&
             Guid.TryParseExact(parts[2],"N",out course) && Guid.TryParseExact(parts[3],"N",out session) &&
-            value==$"kian-{tenant:N}-{course:N}-{session:N}";
+            string.Equals(value, $"kian-{tenant:N}-{course:N}-{session:N}", StringComparison.Ordinal);
     }
     private static async Task<bool> Authenticate(string token,byte[] body,string key,string secret)
     {
@@ -72,7 +72,7 @@ internal static class ClassroomPresenceEndpoints
             var root=json.RootElement;
             if(root.ValueKind!=JsonValueKind.Object)return Results.BadRequest();
             var type=ReadString(root,"event");
-            if(type=="egress_ended" && config.GetValue<bool>("Learning:Interactive:CaptureEvidenceEnabled"))return await ClassroomCaptureEvidence.Receive(root,db,ct,config.GetValue<bool>("Learning:Interactive:CaptureUnknownRecoveryEnabled"));
+            if(string.Equals(type, "egress_ended", StringComparison.Ordinal) && config.GetValue<bool>("Learning:Interactive:CaptureEvidenceEnabled"))return await ClassroomCaptureEvidence.Receive(root,db,ct,config.GetValue<bool>("Learning:Interactive:CaptureUnknownRecoveryEnabled"));
             if(type is not ("participant_joined" or "participant_left"))return Results.NoContent();
             var id=ReadString(root,"id");
             if(!Identifier(id) || !root.TryGetProperty("room",out var r) || r.ValueKind!=JsonValueKind.Object ||
@@ -81,15 +81,15 @@ internal static class ClassroomPresenceEndpoints
                 !long.TryParse(ReadString(p,"identity"),System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out var actor) || actor<=0 ||
                 !Identifier(ReadString(p,"sid")) || !root.TryGetProperty("createdAt",out var time))return Results.BadRequest();
             long seconds;
-            if(time.ValueKind==JsonValueKind.String){if(!long.TryParse(time.GetString(),out seconds))return Results.BadRequest();}
+            if(time.ValueKind==JsonValueKind.String){if(!long.TryParse(time.GetString(), System.Globalization.CultureInfo.InvariantCulture,out seconds))return Results.BadRequest();}
             else if(time.ValueKind!=JsonValueKind.Number || !time.TryGetInt64(out seconds))return Results.BadRequest();
             if(seconds<0 || seconds>253402300799L)return Results.BadRequest();
             var occurred=DateTimeOffset.FromUnixTimeSeconds(seconds);var now=DateTimeOffset.UtcNow;
             if(occurred>now.AddSeconds(15)||occurred<now.AddDays(-1))return Results.BadRequest();
-            var kind=type=="participant_joined"?"Joined":"Left";var sid=ReadString(p,"sid")!;
+            var kind=string.Equals(type, "participant_joined", StringComparison.Ordinal)?"Joined":"Left";var sid=ReadString(p,"sid")!;
             await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
             var existing=await db.ClassroomPresenceEvents.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.CourseId==course && x.SessionId==session && x.EventId==id,ct);
-            if(existing is not null)return existing.UserId==actor && existing.ParticipantSid==sid && existing.Kind==kind && existing.OccurredUtc==occurred?Results.NoContent():Results.Conflict();
+            if(existing is not null)return existing.UserId==actor && string.Equals(existing.ParticipantSid, sid, StringComparison.Ordinal) && string.Equals(existing.Kind, kind, StringComparison.Ordinal) && existing.OccurredUtc==occurred?Results.NoContent():Results.Conflict();
             var participation=await db.ClassroomParticipations.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.CourseId==course && x.SessionId==session && x.UserId==actor,ct);
             var scheduled=await db.ClassroomSessions.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.CourseId==course && x.Id==session,ct);
             if(participation is null || scheduled is null || occurred<participation.FirstGrantUtc.AddSeconds(-1) ||
@@ -108,12 +108,13 @@ internal static class ClassroomPresenceEndpoints
         foreach(var group in events.GroupBy(x=>x.ParticipantSid,StringComparer.Ordinal))
         {
             DateTimeOffset? joined=null;
-            foreach(var e in group.OrderBy(x=>x.OccurredUtc).ThenBy(x=>x.Kind=="Joined"?0:1))
+            foreach(var e in group.OrderBy(x=>x.OccurredUtc).ThenBy(x=>string.Equals(x.Kind, "Joined", StringComparison.Ordinal)?0:1))
             {
-                if(e.Kind=="Joined"){joined??=e.OccurredUtc;continue;}
+                if(string.Equals(e.Kind, "Joined", StringComparison.Ordinal)){joined??=e.OccurredUtc;continue;}
                 if(joined is not DateTimeOffset j)continue;
                 var a=j>start?j:start;var b=e.OccurredUtc<end?e.OccurredUtc:end;
-                if(b>a)ranges.Add((a,b));joined=null;
+                if(b>a)ranges.Add((a,b));
+                joined=null;
             }
         }
         long ticks=0;DateTimeOffset? left=null;DateTimeOffset right=default;

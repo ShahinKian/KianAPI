@@ -18,7 +18,10 @@ public sealed class ColdTransitionObserver(IServiceScopeFactory scopes,MediaStor
             {
                 try { await SweepAsync(stoppingToken); }
                 catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { break; }
+                // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
                 catch(Exception ex) { logger.LogWarning("Cold observation sweep failed: {ErrorType}",ex.GetType().Name); }
+#pragma warning restore S6667
             }
         } while(await timer.WaitForNextTickAsync(stoppingToken));
     }
@@ -45,11 +48,12 @@ public sealed class ColdTransitionObserver(IServiceScopeFactory scopes,MediaStor
             var observed=DateTimeOffset.UtcNow;
             var overdueDays=Math.Clamp(config.GetValue("MediaMaintenance:ColdTransitionOverdueDays",90),1,3650);
             var status=result.Status;
-            if((status=="Pending" || status=="Partial") && job.TaggedUtc<observed.AddDays(-overdueDays)) status="Overdue";
-            var next=observed.AddHours(status=="Confirmed"?24:6);
+            if((string.Equals(status, "Pending", StringComparison.Ordinal) || string.Equals(status, "Partial", StringComparison.Ordinal)) && job.TaggedUtc<observed.AddDays(-overdueDays)) status="Overdue";
+            var next=observed.AddHours(string.Equals(status, "Confirmed", StringComparison.Ordinal)?24:6);
+            var confirmedUtc=string.Equals(status, "Confirmed", StringComparison.Ordinal)?(job.ColdConfirmedUtc??observed):(DateTimeOffset?)null;
             await Owned(db,job).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.ObservationStatus,status)
                 .SetProperty(x=>x.ColdObjects,result.Count).SetProperty(x=>x.LastObservedUtc,(DateTimeOffset?)observed)
-                .SetProperty(x=>x.ColdConfirmedUtc,status=="Confirmed"?(job.ColdConfirmedUtc??observed):(DateTimeOffset?)null)
+                .SetProperty(x=>x.ColdConfirmedUtc,confirmedUtc)
                 .SetProperty(x=>x.NextObservationUtc,(DateTimeOffset?)next).SetProperty(x=>x.ObservationError,result.Error)
                 .SetProperty(x=>x.LeaseId,(Guid?)null).SetProperty(x=>x.LeaseUntilUtc,(DateTimeOffset?)null),ct);
         }
@@ -61,7 +65,10 @@ public sealed class ColdTransitionObserver(IServiceScopeFactory scopes,MediaStor
                 .SetProperty(x=>x.ColdConfirmedUtc,(DateTimeOffset?)null)
                 .SetProperty(x=>x.NextObservationUtc,(DateTimeOffset?)DateTimeOffset.UtcNow.AddHours(1))
                 .SetProperty(x=>x.LeaseId,(Guid?)null).SetProperty(x=>x.LeaseUntilUtc,(DateTimeOffset?)null),ct);
+            // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
             logger.LogWarning("Cold observation failed: {JobId} {ErrorType}",job.Id,ex.GetType().Name);
+#pragma warning restore S6667
         }
     }
     private static IQueryable<MediaColdTransition> Owned(MediaAssetDbContext db,MediaColdTransition job)=>
@@ -78,7 +85,7 @@ public sealed class ColdTransitionObserver(IServiceScopeFactory scopes,MediaStor
             x.ReplicaId==job.ReplicaId && x.Status=="Held",ct)) return new("Pending",0,"DisposalHeld");
         var target=router.Resolve(job.LocationCode);
         Dictionary<string,long>? objects;
-        if(job.Kind=="Original")
+        if(string.Equals(job.Kind, "Original", StringComparison.Ordinal))
         {
             var copy=await db.Replicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==job.TenantId &&
                 x.AssetId==job.AssetId && x.Id==job.ReplicaId && x.Status=="Verified" && x.DestinationCode==job.LocationCode,ct);
@@ -86,7 +93,7 @@ public sealed class ColdTransitionObserver(IServiceScopeFactory scopes,MediaStor
             if(job.ObjectCount!=1 || copy.SizeBytes<=0) return new("Mismatch",0,"ReplicaIdentityChanged");
             objects=new(StringComparer.Ordinal){{MediaReplicaWorker.Key(copy),copy.SizeBytes}};
         }
-        else if(job.Kind=="HLS")
+        else if(string.Equals(job.Kind, "HLS", StringComparison.Ordinal))
         {
             var copy=await db.VariantReplicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==job.TenantId &&
                 x.AssetId==job.AssetId && x.Id==job.ReplicaId && x.Status=="Verified" && x.Purpose=="Archive" &&
@@ -111,7 +118,7 @@ public sealed class ColdTransitionObserver(IServiceScopeFactory scopes,MediaStor
                     { BucketName=target.Options.Bucket,Key=item.Key },ct);
                 if(metadata.ContentLength!=item.Value) return new("Mismatch",count,"ObjectSizeMismatch");
                 var storageClass=metadata.StorageClass?.Value;
-                if(storageClass==job.StorageClass) count++;
+                if(string.Equals(storageClass, job.StorageClass, StringComparison.Ordinal)) count++;
                 else if(storageClass is "GLACIER" or "DEEP_ARCHIVE") return new("Mismatch",count,"UnexpectedColdClass");
             }
             catch(AmazonS3Exception ex) when(ex.StatusCode==System.Net.HttpStatusCode.NotFound)

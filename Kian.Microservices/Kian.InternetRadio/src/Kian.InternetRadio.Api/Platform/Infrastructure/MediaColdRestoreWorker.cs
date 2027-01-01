@@ -18,7 +18,10 @@ public sealed class MediaColdRestoreWorker(IServiceScopeFactory scopes,MediaStor
             {
                 try { await SweepAsync(stoppingToken); }
                 catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { break; }
+                // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
                 catch(Exception ex) { logger.LogWarning("Cold restore sweep failed: {ErrorType}",ex.GetType().Name); }
+#pragma warning restore S6667
             }
         } while(await timer.WaitForNextTickAsync(stoppingToken));
     }
@@ -49,7 +52,10 @@ public sealed class MediaColdRestoreWorker(IServiceScopeFactory scopes,MediaStor
                 .SetProperty(x=>x.Status,x=>x.Attempts>=4?"Failed":x.Status)
                 .SetProperty(x=>x.Error,ex.GetType().Name).SetProperty(x=>x.NextCheckUtc,DateTimeOffset.UtcNow.AddMinutes(15))
                 .SetProperty(x=>x.LeaseId,(Guid?)null).SetProperty(x=>x.LeaseUntilUtc,(DateTimeOffset?)null),ct);
+            // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
             logger.LogWarning("Cold restore failed: {JobId} {ErrorType}",job.Id,ex.GetType().Name);
+#pragma warning restore S6667
         }
     }
     private static IQueryable<MediaColdRestore> Owned(MediaAssetDbContext db,MediaColdRestore job)=>
@@ -60,7 +66,7 @@ public sealed class MediaColdRestoreWorker(IServiceScopeFactory scopes,MediaStor
         var copy=await db.Replicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==job.TenantId &&
             x.AssetId==job.AssetId && x.Id==job.ReplicaId && x.Status=="Verified" && x.DestinationCode==job.LocationCode &&
             x.Sha256==job.Sha256 && x.SizeBytes==job.SizeBytes,ct);
-        if(copy is null || job.ObjectKey!=MediaReplicaWorker.Key(copy) ||
+        if(copy is null || !string.Equals(job.ObjectKey, MediaReplicaWorker.Key(copy), StringComparison.Ordinal) ||
             !config.GetValue<bool>($"Storage:Locations:{job.LocationCode}:ColdRestoreEnabled") ||
             !await db.StorageLocations.AnyAsync(x=>x.Code==job.LocationCode && x.IsArchive && x.Enabled,ct) ||
             await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==job.TenantId && x.Kind=="Original" && x.ReplicaId==job.ReplicaId && x.Status=="Held",ct) ||
@@ -100,9 +106,9 @@ public sealed class MediaColdRestoreWorker(IServiceScopeFactory scopes,MediaStor
         {
             await target.Client.RestoreObjectAsync(new RestoreObjectRequest
             { BucketName=target.Options.Bucket,Key=job.ObjectKey,Days=job.Days,
-                Tier=job.Tier=="Bulk"?GlacierJobTier.Bulk:GlacierJobTier.Standard },ct);
+                Tier=string.Equals(job.Tier, "Bulk", StringComparison.Ordinal)?GlacierJobTier.Bulk:GlacierJobTier.Standard },ct);
         }
-        catch(AmazonS3Exception ex) when(ex.ErrorCode=="RestoreAlreadyInProgress") { }
+        catch(AmazonS3Exception ex) when(string.Equals(ex.ErrorCode, "RestoreAlreadyInProgress", StringComparison.Ordinal)) { /* An existing restore is sufficient; continue observing the object. */ }
         await PendingAsync(db,job,ct);
     }
     private static async Task PendingAsync(MediaAssetDbContext db,MediaColdRestore job,CancellationToken ct)

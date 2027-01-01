@@ -52,7 +52,7 @@ public static class StorageRegionEndpoints
     {
         if(!await access.Companies(user).AnyAsync(x=>x.PublicId==tenant,ct))return Results.NotFound();
         if(!RegionalPriceEndpoints.ValidCountry(input.Country) || (input.RowVersion is not null && input.RowVersion.Length!=8) ||
-            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor)||actor<=0)return Results.BadRequest();
+            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var actor)||actor<=0)return Results.BadRequest();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await db.StorageRegions.SingleOrDefaultAsync(x=>x.TenantId==tenant,ct);
         if(row is null?input.RowVersion is not null:input.RowVersion is null||!row.RowVersion.SequenceEqual(input.RowVersion))return Results.Conflict();

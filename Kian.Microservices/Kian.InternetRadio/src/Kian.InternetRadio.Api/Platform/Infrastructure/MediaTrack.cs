@@ -37,13 +37,13 @@ public sealed record MediaTrack(int Index,string Kind,string Language,bool Defau
                 index.ValueKind!=JsonValueKind.Number || !index.TryGetInt32(out var number) || number<0) continue;
             var kind=Text(stream,"codec_type");
             if(kind is not ("audio" or "subtitle")) continue;
-            if(kind=="subtitle" && Text(stream,"codec_name") is not ("subrip" or "mov_text" or "webvtt" or "ass" or "ssa")) continue;
+            if(string.Equals(kind, "subtitle", StringComparison.Ordinal) && Text(stream,"codec_name") is not ("subrip" or "mov_text" or "webvtt" or "ass" or "ssa")) continue;
             if(!seen.Add(number)) throw new InvalidDataException("Duplicate media stream index.");
             stream.TryGetProperty("tags",out var tags);
             stream.TryGetProperty("disposition",out var disposition);
             tracks.Add(new MediaTrack(number,kind,NormalizeLanguage(Text(tags,"language")),Flag(disposition,"default"),
-                Flag(disposition,"original"),Flag(disposition,"dub"),kind=="audio" && Flag(disposition,"visual_impaired"),
-                kind=="subtitle" && Flag(disposition,"hearing_impaired"),kind=="subtitle" && Flag(disposition,"forced")));
+                Flag(disposition,"original"),Flag(disposition,"dub"),string.Equals(kind, "audio", StringComparison.Ordinal) && Flag(disposition,"visual_impaired"),
+                string.Equals(kind, "subtitle", StringComparison.Ordinal) && Flag(disposition,"hearing_impaired"),string.Equals(kind, "subtitle", StringComparison.Ordinal) && Flag(disposition,"forced")));
         }
         return tracks.OrderByDescending(x=>x.Default).ThenBy(x=>x.Index).ToArray();
     }

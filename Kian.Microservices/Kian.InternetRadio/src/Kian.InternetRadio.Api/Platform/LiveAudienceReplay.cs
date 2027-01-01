@@ -67,13 +67,13 @@ internal static class LiveAudienceReplay
             timeout.CancelAfter(TimeSpan.FromSeconds(3));
             var bytes=await LiveRenditionSnapshot.ReadAsync(path,resource,timeout.Token);
             var final=await Allowed(tenant,channel,db,access,user,http,config,ct);
-            if(bytes is null || final is null || final.MediaKind!=policy.MediaKind ||
+            if(bytes is null || final is null || !string.Equals(final.MediaKind, policy.MediaKind, StringComparison.Ordinal) ||
                 !await Eligible(db,tenant,channel,final.DvrSeconds,DateTimeOffset.UtcNow,Approved(config)).AnyAsync(x=>x.Id==recording && x.GenerationId==row.GenerationId && x.PublisherLeaseId==row.PublisherLeaseId,ct))
                 return new BudgetResult(Results.NotFound(),budget);
             if(resource.EndsWith(".m3u8",StringComparison.Ordinal))
             {
                 var text=LiveHlsEndpoints.Rewrite(new UTF8Encoding(false,true).GetString(bytes));
-                if(text is null || (resource!="master.m3u8" && !text.Contains("#EXT-X-ENDLIST",StringComparison.Ordinal)))
+                if(text is null || (!string.Equals(resource, "master.m3u8", StringComparison.Ordinal) && !text.Contains("#EXT-X-ENDLIST",StringComparison.Ordinal)))
                     return new BudgetResult(Results.StatusCode(502),budget);
                 return new BudgetResult(Results.Text(text,"application/vnd.apple.mpegurl"),budget);
             }
@@ -85,7 +85,7 @@ internal static class LiveAudienceReplay
     }
     private sealed class BudgetResult(IResult inner,LiveHlsBudget budget):IResult
     {
-        public async Task ExecuteAsync(HttpContext context)
-        {try{await inner.ExecuteAsync(context);}finally{budget.Exit();}}
+        public async Task ExecuteAsync(HttpContext httpContext)
+        {try{await inner.ExecuteAsync(httpContext);}finally{budget.Exit();}}
     }
 }

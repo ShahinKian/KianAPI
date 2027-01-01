@@ -21,7 +21,7 @@ public static class AccessControlEndpoints
     }
 
     private static long Uid(ClaimsPrincipal user) =>
-        long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var uid) ? uid : 0;
+        long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture, out var uid) ? uid : 0;
 
     private static Task<bool> Own(TenantAccess access, ClaimsPrincipal user, Guid tenant, CancellationToken ct) =>
         access.Companies(user, true).AnyAsync(x => x.PublicId == tenant, ct);

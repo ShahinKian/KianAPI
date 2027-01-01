@@ -18,7 +18,7 @@ public static class MediaTrackEndpoints
     private static async Task<IResult> Read(Guid tenant,Guid asset,Guid sessionId,MediaAssetDbContext db,LibraryDbContext library,
         TenantAccess access,ClaimsPrincipal user,IConfiguration config,HttpContext http,CancellationToken ct)
     {
-        if(!long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor) || actor<=0) return Results.NotFound();
+        if(!long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var actor) || actor<=0) return Results.NotFound();
         var now=DateTimeOffset.UtcNow;
         var session=await library.PlaybackSessions.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant &&
             x.Id==sessionId && x.UserId==actor && x.AssetId==asset && x.EndedUtc==null && x.ExpiresUtc>now,ct);
@@ -38,14 +38,14 @@ public static class MediaTrackEndpoints
         var profile=http.RequestServices.GetService<TenantProfileDbContext>();
         var pref=profile is null?null:await profile.PlaybackPreferences.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.UserId==actor,ct);
         var ui=http.Items["Kian.ResolvedCulture"] as string;
-        var audio=rows.Where(x=>x.Kind=="audio").ToArray();
+        var audio=rows.Where(x=>string.Equals(x.Kind, "audio", StringComparison.Ordinal)).ToArray();
         var preferredAudio=audio.Where(x=>x.AudioDescription==(pref?.AudioDescription??false)).ToArray();
         if(preferredAudio.Length==0) preferredAudio=audio;
         var language=LocalePolicy.Match(pref?.AudioCulture??ui,preferredAudio.Select(x=>x.Language).ToArray());
         var chosen=preferredAudio.FirstOrDefault(x=>language is not null && string.Equals(x.Language,language,StringComparison.OrdinalIgnoreCase))
             ??preferredAudio.FirstOrDefault(x=>x.IsDefault)??preferredAudio.FirstOrDefault();
         var mode=pref?.SubtitleMode??"Auto";
-        var subs=rows.Where(x=>x.Kind=="subtitle" && (mode switch
+        var subs=rows.Where(x=>string.Equals(x.Kind, "subtitle", StringComparison.Ordinal) && (mode switch
         {
             "Auto" or "Subtitles"=>!x.HearingImpaired && !x.Forced,
             "Captions"=>x.HearingImpaired,

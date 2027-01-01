@@ -32,7 +32,7 @@ public sealed class HlsTranscoder(MediaStorageRouter router, IConfiguration conf
         var uploaded = new List<string>();
         try
         {
-            var audioTracks=(tracks??[]).Where(x=>x.Kind=="audio").Take(8).ToArray();
+            var audioTracks=(tracks??[]).Where(x=>string.Equals(x.Kind, "audio", StringComparison.Ordinal)).Take(8).ToArray();
             var separateAudio=config.GetValue<bool>("MediaWorker:MultipleAudioEnabled") && audioTracks.Length>1;
             if (asset.ContentType.StartsWith("video/", StringComparison.Ordinal))
             {
@@ -51,10 +51,10 @@ public sealed class HlsTranscoder(MediaStorageRouter router, IConfiguration conf
                         await UploadPlaylistAsync(output,folder+"/",variant,uploaded,ct,byteBudget);
                         Directory.Delete(output,true);
                         Record(variant,track,folder,i==0);
-                    master.Append($"#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"Audio {i+1} ({track.Language})\",LANGUAGE=\"{track.Language}\",DEFAULT={(i==0?"YES":"NO")},AUTOSELECT=YES{track.HlsCharacteristics},URI=\"{folder}/index.m3u8\"\n");
+                    master.Append(System.Globalization.CultureInfo.InvariantCulture, $"#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"Audio {i+1} ({track.Language})\",LANGUAGE=\"{track.Language}\",DEFAULT={(i==0?"YES":"NO")},AUTOSELECT=YES{track.HlsCharacteristics},URI=\"{folder}/index.m3u8\"\n");
                     }
                 }
-                var subtitles=config.GetValue<bool>("MediaWorker:SubtitlesEnabled")?(tracks??[]).Where(x=>x.Kind=="subtitle").Take(8).ToArray():[];
+                var subtitles=config.GetValue<bool>("MediaWorker:SubtitlesEnabled")?(tracks??[]).Where(x=>string.Equals(x.Kind, "subtitle", StringComparison.Ordinal)).Take(8).ToArray():[];
                 for(var i=0;i<subtitles.Length;i++)
                 {
                     var track=subtitles[i];
@@ -65,7 +65,7 @@ public sealed class HlsTranscoder(MediaStorageRouter router, IConfiguration conf
                     await UploadPlaylistAsync(output,folder+"/",variant,uploaded,ct,byteBudget);
                     Directory.Delete(output,true);
                     Record(variant,track,folder,false);
-                    master.Append($"#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"Subtitle {i+1} ({track.Language})\",LANGUAGE=\"{track.Language}\",DEFAULT=NO,AUTOSELECT=YES,FORCED={(track.Forced?"YES":"NO")}{track.HlsCharacteristics},URI=\"{folder}/index.m3u8\"\n");
+                    master.Append(System.Globalization.CultureInfo.InvariantCulture, $"#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"Subtitle {i+1} ({track.Language})\",LANGUAGE=\"{track.Language}\",DEFAULT=NO,AUTOSELECT=YES,FORCED={(track.Forced?"YES":"NO")}{track.HlsCharacteristics},URI=\"{folder}/index.m3u8\"\n");
                 }
                 foreach (var profile in profiles)
                 {
@@ -101,7 +101,7 @@ public sealed class HlsTranscoder(MediaStorageRouter router, IConfiguration conf
                     await UploadPlaylistAsync(output,folder+"/",variant,uploaded,ct,byteBudget);
                     Directory.Delete(output,true);
                     Record(variant,track,folder,i==0);
-                    master.Append($"#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"Audio {i+1} ({track.Language})\",LANGUAGE=\"{track.Language}\",DEFAULT={(i==0?"YES":"NO")},AUTOSELECT=YES{track.HlsCharacteristics},URI=\"{folder}/index.m3u8\"\n");
+                    master.Append(System.Globalization.CultureInfo.InvariantCulture, $"#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"Audio {i+1} ({track.Language})\",LANGUAGE=\"{track.Language}\",DEFAULT={(i==0?"YES":"NO")},AUTOSELECT=YES{track.HlsCharacteristics},URI=\"{folder}/index.m3u8\"\n");
                 }
                 master.Append("#EXT-X-STREAM-INF:BANDWIDTH=160000,CODECS=\"mp4a.40.2\",AUDIO=\"audio\"\na0/index.m3u8\n");
                 variant.ManifestName="master.m3u8";
@@ -177,7 +177,7 @@ public sealed class HlsTranscoder(MediaStorageRouter router, IConfiguration conf
         foreach (var file in files)
         {
             var name = Path.GetFileName(file);
-            if (name != "index.m3u8" && !Regex.IsMatch(name,@"^seg[0-9]{6}\.(ts|vtt)$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)))
+            if (!string.Equals(name, "index.m3u8", StringComparison.Ordinal) && !Regex.IsMatch(name,@"^seg[0-9]{6}\.(ts|vtt)$", System.Text.RegularExpressions.RegexOptions.ExplicitCapture, TimeSpan.FromSeconds(1)))
                 throw new InvalidDataException("Unexpected HLS file.");
             await UploadFileAsync(file,relative+name,variant,uploaded,ct,byteBudget);
         }

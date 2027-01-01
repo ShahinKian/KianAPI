@@ -53,8 +53,8 @@ public static class StorageAdmission
             .GroupBy(x=>x.Status=="Promoted"?x.SourceCode:x.DestinationCode)
             .Select(g=>new { Code=g.Key,Bytes=g.Sum(x=>x.SizeBytes) }).ToListAsync(ct);
         var ranked=candidates.Where(x=>router.Contains(x.Code)).Select(x=>new {
-            x.Code, Free=(decimal)x.CapacityBytes-(originals.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0)
-                -(reservations.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0)-(variants.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0)-(copies.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0)-(variantCopies.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0)-(moves.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0)-(variantMoves.FirstOrDefault(a=>a.Code==x.Code)?.Bytes??0)
+            x.Code, Free=(decimal)x.CapacityBytes-(originals.FirstOrDefault(a=>string.Equals(a.Code, x.Code, StringComparison.Ordinal))?.Bytes??0)
+                -(reservations.FirstOrDefault(a=>string.Equals(a.Code, x.Code, StringComparison.Ordinal))?.Bytes??0)-(variants.FirstOrDefault(a=>string.Equals(a.Code, x.Code, StringComparison.Ordinal))?.Bytes??0)-(copies.FirstOrDefault(a=>string.Equals(a.Code, x.Code, StringComparison.Ordinal))?.Bytes??0)-(variantCopies.FirstOrDefault(a=>string.Equals(a.Code, x.Code, StringComparison.Ordinal))?.Bytes??0)-(moves.FirstOrDefault(a=>string.Equals(a.Code, x.Code, StringComparison.Ordinal))?.Bytes??0)-(variantMoves.FirstOrDefault(a=>string.Equals(a.Code, x.Code, StringComparison.Ordinal))?.Bytes??0)
         }).Where(x=>x.Free>=bytes).OrderByDescending(x=>x.Free).ThenBy(x=>x.Code,StringComparer.Ordinal);
         foreach(var candidate in ranked)
             if(await StorageRegionPolicy.AllowsAsync(db,tenant,candidate.Code,ct) && await FitsAsync(db,candidate.Code,bytes,ct)) return candidate.Code;

@@ -16,7 +16,7 @@ public static class PersonalLibraryEndpoints
         g.MapDelete("/{kind}/{content:guid}",Remove);
     }
     private static long Actor(ClaimsPrincipal user)=>
-        long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var id)?id:0;
+        long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var id)?id:0;
     private static bool Valid(string kind)=>kind is "favorites" or "watchlist";
     private static IQueryable<PersonalLibraryItem> Own(LibraryDbContext db,Guid tenant,Guid center,long actor,string kind)=>
         db.PersonalLibraryItems.Where(x=>x.TenantId==tenant && x.CenterId==center && x.UserId==actor && x.Kind==kind);

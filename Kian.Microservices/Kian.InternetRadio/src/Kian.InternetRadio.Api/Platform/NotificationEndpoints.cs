@@ -12,7 +12,7 @@ internal static class NotificationEndpoints
         g.MapGet("/",List);g.MapPut("/{notification:guid}/read",MarkRead);
         g.MapPut("/dispatch/{notification:guid}",Dispatch).RequireAuthorization("PlatformAdmin");
     }
-    private static long Actor(ClaimsPrincipal user)=>long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var id)?id:0;
+    private static long Actor(ClaimsPrincipal user)=>long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var id)?id:0;
     private static Task<bool> Member(Guid tenant,TenantAccess access,ClaimsPrincipal user,CancellationToken ct)=>
         access.MemberCompanies(user).AnyAsync(x=>x.PublicId==tenant,ct);
     private static async Task<IResult> List(Guid tenant,NotificationDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct,int page=1,int size=25,bool unreadOnly=false)
@@ -46,7 +46,7 @@ internal static class NotificationEndpoints
         if(!await access.MemberCompanies(user).AnyAsync(x=>x.PublicId==tenant&&x.CompanyUsers.Any(y=>y.UserId==input.RecipientId),ct))return Results.NotFound();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var old=await db.Inbox.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant&&x.Id==notification,ct);
-        if(old is not null)return old.SenderId==actor&&old.RecipientId==input.RecipientId&&old.Title==input.Title&&old.Body==input.Body?Results.NoContent():Results.Conflict();
+        if(old is not null)return old.SenderId==actor&&old.RecipientId==input.RecipientId&&string.Equals(old.Title, input.Title, StringComparison.Ordinal)&&string.Equals(old.Body, input.Body, StringComparison.Ordinal)?Results.NoContent():Results.Conflict();
         var now=DateTimeOffset.UtcNow;
         if(await db.Inbox.CountAsync(x=>x.TenantId==tenant&&x.RecipientId==input.RecipientId,ct)>=10000)return Results.Conflict("Inbox capacity reached.");
         var since=now.AddHours(-1);

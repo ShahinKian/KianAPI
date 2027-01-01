@@ -61,8 +61,8 @@ internal static class LiveChannelManagement
         if(!row.RowVersion.SequenceEqual(input.RowVersion))return Results.Conflict("Channel configuration changed.");
         // Media kind is immutable; future ingest/output provisioning depends on it.
         if(input.ClassroomOnly!=row.ClassroomOnly)return Results.Conflict("Channel audience policy is immutable.");
-        if(input.MediaKind!=row.MediaKind)return Results.Conflict("Channel media kind is immutable.");
-        if(row.Status!="Offline")return Results.Conflict("Stop channel before changing configuration.");
+        if(!string.Equals(input.MediaKind, row.MediaKind, StringComparison.Ordinal))return Results.Conflict("Channel media kind is immutable.");
+        if(!string.Equals(row.Status, "Offline", StringComparison.Ordinal))return Results.Conflict("Stop channel before changing configuration.");
         Apply(row,input);
         try{await db.SaveChangesAsync(ct);}catch(DbUpdateConcurrencyException){return Results.Conflict();}
         return Results.Ok(new {row.Id,row.RowVersion});

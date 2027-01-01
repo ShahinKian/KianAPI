@@ -18,14 +18,16 @@ internal static class LiveTranscodingProfiles
     {
         if(maximumHeight is <144 or >1080 || maximumRenditions is <1 or >4)
             throw new ArgumentOutOfRangeException(nameof(maximumRenditions));
-        if(kind=="Audio")
+        if(string.Equals(kind, "Audio", StringComparison.Ordinal))
         {
-            if(width is not null || height is not null)throw new ArgumentException("Audio has no video dimensions.");
+            if(width is not null)throw new ArgumentException("Audio has no video dimensions.", nameof(width));
+            if(height is not null)throw new ArgumentException("Audio has no video dimensions.", nameof(height));
             return new[]{new Profile("a64",null,null,null,0,64),new Profile("a128",null,null,null,0,128),
                 new Profile("a192",null,null,null,0,192)}.Take(maximumRenditions).ToArray();
         }
-        if(kind!="Video" || width is null or <2 or >7680 || height is null or <2 or >4320)
-            throw new ArgumentException("Invalid source dimensions or media kind.");
+        if(!string.Equals(kind, "Video", StringComparison.Ordinal))throw new ArgumentException("Invalid source dimensions or media kind.", nameof(kind));
+        if(width is null or <2 or >7680)throw new ArgumentException("Invalid source dimensions or media kind.", nameof(width));
+        if(height is null or <2 or >4320)throw new ArgumentException("Invalid source dimensions or media kind.", nameof(height));
         // Fit into a bounded box, preserving aspect ratio and never upscaling either dimension.
         var ceiling=Math.Min(height.Value,maximumHeight);
         var ladder=new[]{(Height:360,Rate:600),(Height:480,Rate:1000),(Height:720,Rate:2200),(Height:1080,Rate:4000)};

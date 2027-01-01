@@ -21,7 +21,7 @@ internal static class ClassroomCaptureImport
     {
         if(expected is <=0 or >Limit || !LiveRenditionSnapshot.SafeDirectory(Path.GetDirectoryName(path)!))return null;
         var file=new FileInfo(path);
-        if(!file.Exists||(file.Attributes&FileAttributes.ReparsePoint)!=0||file.Length!=expected)return null;
+        if(!file.Exists||file.Attributes.HasFlag(FileAttributes.ReparsePoint)||file.Length!=expected)return null;
         await using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,65536,true);
         if(stream.Length!=expected)return null;
         var bytes=new byte[(int)expected];await stream.ReadExactlyAsync(bytes,ct);
@@ -35,7 +35,7 @@ internal static class ClassroomCaptureImport
     {
         if(expected is <12 or >StreamingLimit || !LiveRenditionSnapshot.SafeDirectory(Path.GetDirectoryName(path)!))return null;
         var file=new FileInfo(path);
-        if(!file.Exists||(file.Attributes&FileAttributes.ReparsePoint)!=0||file.Length!=expected)return null;
+        if(!file.Exists||file.Attributes.HasFlag(FileAttributes.ReparsePoint)||file.Length!=expected)return null;
         var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,65536,true);
         try
         {
@@ -76,7 +76,7 @@ internal static class ClassroomCaptureImport
                 if(capture.ImportRecordingId!=recording || existing.TenantId!=tenant || existing.ContentId!=row.ContentId || existing.SizeBytes!=length)
                     return Results.Conflict("Import requires reconciliation.");
                 if(existing.Status is "Uploaded" or "Ready")return Results.Ok(new{existing.Id,existing.Status,publicationAvailable=false});
-                if(!durable || existing.Status!="Pending" || !await assets.MultipartUploads.AnyAsync(x=>x.TenantId==tenant && x.AssetId==capture.Id && x.ServerSourceSha256!=null,ct))
+                if(!durable || !string.Equals(existing.Status, "Pending", StringComparison.Ordinal) || !await assets.MultipartUploads.AnyAsync(x=>x.TenantId==tenant && x.AssetId==capture.Id && x.ServerSourceSha256!=null,ct))
                     return Results.Conflict("Import requires reconciliation.");
             }
             var path=SourcePath(config["Learning:Interactive:CaptureImportRoot"],tenant,course,session,capture.Id);

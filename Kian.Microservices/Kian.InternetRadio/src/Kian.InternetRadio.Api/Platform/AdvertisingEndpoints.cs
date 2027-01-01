@@ -81,7 +81,7 @@ public static class AdvertisingEndpoints
         AdDecisionService decision, ClaimsPrincipal user, HttpContext http, CancellationToken ct)
     {
         if (request.SessionId == Guid.Empty || string.IsNullOrWhiteSpace(request.BreakKey) || request.BreakKey.Length > 100 ||
-            !ValidPlacement(request.Placement) || request.Placement == "Live" || request.MediaKind is not ("Audio" or "Video" or "Image")) return Results.BadRequest();
+            !ValidPlacement(request.Placement) || string.Equals(request.Placement, "Live", StringComparison.Ordinal) || request.MediaKind is not ("Audio" or "Video" or "Image")) return Results.BadRequest();
         var centers = access.Centers(user, tenant).Where(x => x.PublicId == center);
         if (!await centers.AnyAsync(ct)) return Results.NotFound();
         var library = http.RequestServices.GetService<LibraryDbContext>();
@@ -90,7 +90,7 @@ public static class AdvertisingEndpoints
         var now = DateTimeOffset.UtcNow;
         var session = await library.PlaybackSessions.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant &&
             x.CenterId == center && x.Id == request.SessionId && x.UserId == uid && x.EndedUtc == null && x.ExpiresUtc > now, ct);
-        if (session is null || session.ContentId != request.ContentId || session.MediaKind != request.MediaKind) return Results.NotFound();
+        if (session is null || session.ContentId != request.ContentId || !string.Equals(session.MediaKind, request.MediaKind, StringComparison.Ordinal)) return Results.NotFound();
         if (!await library.Publications.AnyAsync(p => p.TenantId == tenant && p.CenterId == center &&
             p.ContentId == session.ContentId && p.Enabled && p.StartUtc <= now && (p.EndUtc == null || p.EndUtc > now), ct) ||
             !await library.Contents.AnyAsync(x => x.TenantId == tenant && x.Id == session.ContentId && x.Status == "Published", ct))
@@ -98,11 +98,11 @@ public static class AdvertisingEndpoints
         if (!await PlaybackAccess.IsPublishedAsync(library,tenant,center,session.ContentId,now,ct) ||
             !await library.Rights.AnyAsync(r => r.TenantId==tenant && r.ContentId==session.ContentId && r.AllowAdvertising,ct))
             return Results.NoContent();
-        if (request.Placement == "Pre" && (request.BreakKey != "pre" || session.PositionSeconds > 5) ||
-            request.Placement == "Post" && (request.BreakKey != "post" || session.PositionSeconds < session.DurationSeconds - 2))
+        if (string.Equals(request.Placement, "Pre", StringComparison.Ordinal) && (!string.Equals(request.BreakKey, "pre", StringComparison.Ordinal) || session.PositionSeconds > 5) ||
+            string.Equals(request.Placement, "Post", StringComparison.Ordinal) && (!string.Equals(request.BreakKey, "post", StringComparison.Ordinal) || session.PositionSeconds < session.DurationSeconds - 2))
             return Results.BadRequest();
-        if (request.Placement == "Mid" && (!request.BreakKey.StartsWith("mid-", StringComparison.Ordinal) ||
-            !int.TryParse(request.BreakKey.AsSpan(4), out var offset) || offset > session.PositionSeconds ||
+        if (string.Equals(request.Placement, "Mid", StringComparison.Ordinal) && (!request.BreakKey.StartsWith("mid-", StringComparison.Ordinal) ||
+            !int.TryParse(request.BreakKey.AsSpan(4), System.Globalization.CultureInfo.InvariantCulture, out var offset) || offset > session.PositionSeconds ||
             session.PositionSeconds - offset > 15)) return Results.BadRequest();
         if (request.Placement is not ("Pre" or "Mid" or "Post")) return Results.BadRequest("Unsupported session placement.");
         request = request with { ContentDurationSeconds = session.DurationSeconds, MaximumAdSeconds = 300 };
@@ -119,7 +119,7 @@ public static class AdvertisingEndpoints
         var uid = UserId(user);
         var issued = await db.AdDeliveryRows.AsNoTracking().SingleOrDefaultAsync(x => x.Id == delivery && x.TenantId == tenant &&
             x.UserId == uid && x.ExpiresUtc > DateTimeOffset.UtcNow, ct);
-        if (issued is null || issued.Placement=="Live" || !await CenterAllowed(access, user, tenant, issued.CenterId, ct)) return Results.NotFound();
+        if (issued is null || string.Equals(issued.Placement, "Live", StringComparison.Ordinal) || !await CenterAllowed(access, user, tenant, issued.CenterId, ct)) return Results.NotFound();
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
         if (!await db.AdPlaybackEventRows.AnyAsync(x => x.DeliveryId == delivery && x.EventType == request.Type, ct))
         {
@@ -234,7 +234,7 @@ public static class AdvertisingEndpoints
         if (!await Owner(access, user, tenant, ct) || !await CampaignAllowed(db, user, tenant, campaign, ct)) return Results.NotFound();
         if (input.CenterId is Guid center && !await CenterAllowed(access, user, tenant, center, ct)) return Results.NotFound();
         if (input.CategoryId is Guid category && !await db.AdCategoryRows.AnyAsync(x => x.Id == category && x.Active, ct)) return Results.NotFound();
-        if (input.Placement != "Any" && !ValidPlacement(input.Placement)) return Results.BadRequest();
+        if (!string.Equals(input.Placement, "Any", StringComparison.Ordinal) && !ValidPlacement(input.Placement)) return Results.BadRequest();
         input.Id = Guid.NewGuid(); input.CampaignId = campaign; input.TenantId = tenant;
         db.AdTargetRows.Add(input); await db.SaveChangesAsync(ct); return Results.Ok(new { input.Id });
     }
@@ -296,7 +296,7 @@ public static class AdvertisingEndpoints
             !await library.Rights.AnyAsync(r => r.TenantId==tenant && r.ContentId==contentId && r.AllowAdvertising,ct))
             return Results.Ok(Array.Empty<object>());
         var p = await db.AdvertisingPolicyRows.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant && x.CenterId == center, ct);
-        if (p is null || !p.Enabled || p.Mode == "AdFree") return Results.Ok(Array.Empty<object>());
+        if (p is null || !p.Enabled || string.Equals(p.Mode, "AdFree", StringComparison.Ordinal)) return Results.Ok(Array.Empty<object>());
         var result = new List<object>();
         var seconds = (int)Math.Ceiling(item.DurationMilliseconds.Value / 1000d);
         if (p.PreRoll) result.Add(new { positionSeconds = 0, placement = "Pre", breakKey = "pre" });
@@ -350,7 +350,7 @@ public static class AdvertisingEndpoints
         TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
     {
         if (!await Owner(access, user, tenant, ct)) return Results.NotFound();
-        if (input.EndUtc <= input.StartUtc || (input.Placement != "Any" && !ValidPlacement(input.Placement))) return Results.BadRequest();
+        if (input.EndUtc <= input.StartUtc || (!string.Equals(input.Placement, "Any", StringComparison.Ordinal) && !ValidPlacement(input.Placement))) return Results.BadRequest();
         if (input.CenterId is Guid center && !await CenterAllowed(access, user, tenant, center, ct)) return Results.NotFound();
         if (input.CategoryId is Guid category && !await db.AdCategoryRows.AnyAsync(x => x.Id == category && x.Active, ct)) return Results.NotFound();
         if (!await db.AdvertiserRows.AnyAsync(x => x.Id == input.AdvertiserId && x.Active &&

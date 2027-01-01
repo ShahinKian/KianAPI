@@ -17,9 +17,9 @@ public static class TenantSecurity
             throw new InvalidOperationException("Configure a strong JWT key, issuer and audience.");
         var endpoint = configuration["Authorization:InternalBaseUrl"];
         if (!Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) ||
-            (uri.Scheme != Uri.UriSchemeHttps && !(uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)) ||
+            (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal) && !(string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.Ordinal) && uri.IsLoopback)) ||
             !string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment) ||
-            uri.AbsolutePath != "/")
+            !string.Equals(uri.AbsolutePath, "/", StringComparison.Ordinal))
             throw new InvalidOperationException("Configure Authorization:InternalBaseUrl as HTTPS or loopback HTTP.");
         services.AddHttpClient<CentralSessionValidator>(client =>
         {
@@ -46,8 +46,8 @@ public static class TenantSecurity
             {
                 OnTokenValidated = async context =>
                 {
-                    if (context.Principal?.FindFirst("token_use")?.Value != "access" ||
-                        !long.TryParse(context.Principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var id) || id <= 0)
+                    if (!string.Equals(context.Principal?.FindFirst("token_use")?.Value, "access", StringComparison.Ordinal) ||
+                        !long.TryParse(context.Principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture, out var id) || id <= 0)
                     {
                         context.Fail("Invalid access token.");
                         return;

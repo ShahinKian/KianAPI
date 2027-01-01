@@ -25,19 +25,19 @@ public static class PaymentIntentEndpoints
         if(!await Allowed(access,user,tenant,ct))return Results.NotFound();
         if(!config.GetValue<bool>("Commerce:PaymentIntents:Enabled"))return Results.StatusCode(503);
         if(intent==Guid.Empty || input.ExpectedAmount<=0 || !MoneyPolicy.Valid(input.ExpectedCurrency,input.ExpectedAmount) ||
-            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor)||actor<=0)return Results.BadRequest();
+            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var actor)||actor<=0)return Results.BadRequest();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await db.Invoices.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==invoice,ct);
         if(row is null)return Results.NotFound();
         var existing=await db.PaymentIntents.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==intent,ct);
         http.Response.Headers.CacheControl="private, no-store";
         if(existing is not null)
-            return existing.InvoiceId==invoice && existing.Currency==input.ExpectedCurrency && existing.Amount==input.ExpectedAmount
+            return existing.InvoiceId==invoice && string.Equals(existing.Currency, input.ExpectedCurrency, StringComparison.Ordinal) && existing.Amount==input.ExpectedAmount
                 ?Results.Ok(View(existing)):Results.Conflict();
-        if(row.Status!="Issued")return Results.Conflict();
+        if(!string.Equals(row.Status, "Issued", StringComparison.Ordinal))return Results.Conflict();
         var paid=await db.Payments.Where(x=>x.TenantId==tenant && x.InvoiceId==invoice).SumAsync(x=>x.Amount,ct);
         var amount=row.Amount-paid;
-        if(amount<=0 || amount!=input.ExpectedAmount || row.Currency!=input.ExpectedCurrency)return Results.Conflict("Balance changed.");
+        if(amount<=0 || amount!=input.ExpectedAmount || !string.Equals(row.Currency, input.ExpectedCurrency, StringComparison.Ordinal))return Results.Conflict("Balance changed.");
         if(await db.PaymentIntents.AnyAsync(x=>x.TenantId==tenant && x.InvoiceId==invoice && x.Status=="Pending",ct))
             return Results.Conflict("Payment intent pending.");
         if(await db.PaymentIntents.CountAsync(x=>x.TenantId==tenant && x.InvoiceId==invoice,ct)>=100)return Results.Conflict("Intent limit reached.");
@@ -64,7 +64,7 @@ public static class PaymentIntentEndpoints
     {
         http.Response.Headers.CacheControl="private, no-store";
         if(!await Allowed(access,user,tenant,ct))return Results.NotFound();
-        if(!long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor)||actor<=0)return Results.BadRequest();
+        if(!long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var actor)||actor<=0)return Results.BadRequest();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         if(!await db.Invoices.AnyAsync(x=>x.TenantId==tenant&&x.Id==invoice,ct))return Results.NotFound();
         var now=DateTimeOffset.UtcNow;
@@ -78,11 +78,11 @@ public static class PaymentIntentEndpoints
         TenantAccess access,ClaimsPrincipal user,CancellationToken ct)
     {
         if(!await Allowed(access,user,tenant,ct))return Results.NotFound();
-        if(input.RowVersion is not {Length:8} || !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor)||actor<=0)
+        if(input.RowVersion is not {Length:8} || !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var actor)||actor<=0)
             return Results.BadRequest();
         var row=await db.PaymentIntents.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.InvoiceId==invoice && x.Id==intent,ct);
         if(row is null)return Results.NotFound();
-        if(row.Status!="Pending" || row.Provider!="Unassigned" || !row.RowVersion.SequenceEqual(input.RowVersion))return Results.Conflict();
+        if(!string.Equals(row.Status, "Pending", StringComparison.Ordinal) || !string.Equals(row.Provider, "Unassigned", StringComparison.Ordinal) || !row.RowVersion.SequenceEqual(input.RowVersion))return Results.Conflict();
         row.Status="Cancelled";row.CancelledUtc=DateTimeOffset.UtcNow;row.CancelledBy=actor;
         try{await db.SaveChangesAsync(ct);}catch(DbUpdateConcurrencyException){return Results.Conflict();}
         return Results.Ok(View(row));

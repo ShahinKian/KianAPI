@@ -27,14 +27,14 @@ public static class MediaReplicaEndpoints
     {
         if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
         if(string.IsNullOrWhiteSpace(input.DestinationCode) || !router.Contains(input.DestinationCode) ||
-            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor)) return Results.BadRequest();
+            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var actor)) return Results.BadRequest();
         var limit=await quota.LimitAsync(tenant,ct);
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await db.Assets.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==asset && x.Status=="Ready",ct);
         if(row is null) return Results.NotFound();
         if(row.SizeBytes<=0 || row.SizeBytes>MaxCopyBytes || row.Sha256 is not {Length:64} ||
-            !row.Sha256.All(char.IsAsciiHexDigit) || row.StorageKey!=MultipartMediaStore.Key(tenant,asset) ||
-            row.StorageLocationCode==input.DestinationCode || row.ReprocessRequested || row.ProcessingLeaseId!=null)
+            !row.Sha256.All(char.IsAsciiHexDigit) || !string.Equals(row.StorageKey, MultipartMediaStore.Key(tenant,asset), StringComparison.Ordinal) ||
+            string.Equals(row.StorageLocationCode, input.DestinationCode, StringComparison.Ordinal) || row.ReprocessRequested || row.ProcessingLeaseId!=null)
             return Results.Conflict("Asset is not eligible for replica creation.");
         if(await db.Relocations.AnyAsync(x=>x.TenantId==tenant && x.AssetId==asset && x.Status=="PendingVerification",ct))
             return Results.Conflict("Relocation is pending.");
@@ -104,7 +104,7 @@ public static class MediaReplicaEndpoints
         if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
         var row=await db.Replicas.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
         if(row is null) return Results.NotFound();
-        if(row.Status!="Failed" || row.LeaseId!=null || await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==tenant && x.Kind=="Original" && x.ReplicaId==id && x.Status=="Held",ct) || input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion))
+        if(!string.Equals(row.Status, "Failed", StringComparison.Ordinal) || row.LeaseId!=null || await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==tenant && x.Kind=="Original" && x.ReplicaId==id && x.Status=="Held",ct) || input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion))
             return Results.Conflict();
         row.Status="Queued"; row.Attempts=0; row.Error=null;
         try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { return Results.Conflict(); }

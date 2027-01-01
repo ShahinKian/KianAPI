@@ -9,9 +9,9 @@ internal static class ClassroomTelemetry
 {
     internal static Uri? Endpoint(string? value)
     {
-        if(!Uri.TryCreate(value,UriKind.Absolute,out var uri) || uri.Scheme!="https" ||
+        if(!Uri.TryCreate(value,UriKind.Absolute,out var uri) || !string.Equals(uri.Scheme, "https", StringComparison.Ordinal) ||
             uri.UserInfo.Length!=0 || uri.Query.Length!=0 || uri.Fragment.Length!=0 ||
-            uri.AbsolutePath!="/v1/metrics")return null;
+            !string.Equals(uri.AbsolutePath, "/v1/metrics", StringComparison.Ordinal))return null;
         return uri;
     }
     internal static void Register(IServiceCollection services,IConfiguration config)

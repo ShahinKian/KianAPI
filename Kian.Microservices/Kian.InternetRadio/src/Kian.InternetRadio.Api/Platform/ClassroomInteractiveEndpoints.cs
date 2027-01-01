@@ -73,7 +73,7 @@ internal static class ClassroomInteractiveEndpoints
         if(!config.GetValue<bool>("Learning:Interactive:Enabled"))return Results.NotFound();
         var key=config["Learning:Interactive:ApiKey"];var secret=config["Learning:Interactive:ApiSecret"];var url=config["Learning:Interactive:Url"];
         if(string.IsNullOrWhiteSpace(key) || key.Length>128 || string.IsNullOrEmpty(secret) || Encoding.UTF8.GetByteCount(secret)<32 ||
-            !Uri.TryCreate(url,UriKind.Absolute,out var endpoint) || endpoint.Scheme!="wss" || !string.IsNullOrEmpty(endpoint.UserInfo) ||
+            !Uri.TryCreate(url,UriKind.Absolute,out var endpoint) || !string.Equals(endpoint.Scheme, "wss", StringComparison.Ordinal) || !string.IsNullOrEmpty(endpoint.UserInfo) ||
             !string.IsNullOrEmpty(endpoint.Query) || !string.IsNullOrEmpty(endpoint.Fragment))return Results.StatusCode(503);
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var now=DateTimeOffset.UtcNow;var grant=await Allowed(tenant,course,session,db,access,user,now,ct);

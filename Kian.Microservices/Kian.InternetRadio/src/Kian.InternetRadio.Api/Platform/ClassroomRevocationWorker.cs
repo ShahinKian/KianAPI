@@ -25,15 +25,18 @@ internal sealed class ClassroomRevocationWorker(IServiceScopeFactory scopes,ICon
                 await Sweep(db,access,factory,config,stoppingToken);
             }
             catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
+            // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
             catch(Exception ex){logger.LogWarning("Classroom reconciliation failed ({ErrorType}).",ex.GetType().Name);}
+#pragma warning restore S6667
         }
     }
     internal static async Task Sweep(LearningDbContext db,TenantAccess access,IHttpClientFactory factory,IConfiguration config,CancellationToken ct)
     {
         var key=config["Learning:Interactive:ApiKey"];var secret=config["Learning:Interactive:ApiSecret"];
         if(string.IsNullOrWhiteSpace(key) || key.Length>128 || string.IsNullOrEmpty(secret) || Encoding.UTF8.GetByteCount(secret)<32 ||
-            !Uri.TryCreate(config["Learning:Interactive:AdminUrl"],UriKind.Absolute,out var endpoint) || endpoint.Scheme!="https" ||
-            endpoint.AbsolutePath!="/" || endpoint.UserInfo.Length!=0 || endpoint.Query.Length!=0 || endpoint.Fragment.Length!=0)return;
+            !Uri.TryCreate(config["Learning:Interactive:AdminUrl"],UriKind.Absolute,out var endpoint) || !string.Equals(endpoint.Scheme, "https", StringComparison.Ordinal) ||
+            !string.Equals(endpoint.AbsolutePath, "/", StringComparison.Ordinal) || endpoint.UserInfo.Length!=0 || endpoint.Query.Length!=0 || endpoint.Fragment.Length!=0)return;
         var now=DateTimeOffset.UtcNow;
         var candidates=await db.ClassroomParticipations.AsNoTracking().Where(x=>x.RuntimeCheckUtc!=null && x.RuntimeCheckUtc<=now)
             .OrderBy(x=>x.RuntimeCheckUtc).Take(32).ToListAsync(ct);
@@ -61,8 +64,8 @@ internal sealed class ClassroomRevocationWorker(IServiceScopeFactory scopes,ICon
                 // Keep reconciling revoked identities: earlier or refreshed provider tokens may permit rejoin.
                 // No success claim or terminal state based only on the provider response.
             }
-            catch(HttpRequestException){}
-            catch(OperationCanceledException) when(!ct.IsCancellationRequested){}
+            catch(HttpRequestException){ /* Temporary provider failure; the next reconciliation retries. */ }
+            catch(OperationCanceledException) when(!ct.IsCancellationRequested){ /* Cancellation is expected on this shutdown/timeout path. */ }
         }
     }
 }

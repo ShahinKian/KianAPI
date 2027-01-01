@@ -14,9 +14,9 @@ internal static class LiveRecordingArchive
         var path=LiveRenditionSnapshot.DirectoryFor(root,tenant,channel,publisher,generation);
         if(path is null || !LiveRenditionSnapshot.SafeDirectory(path))return false;
         var files=new DirectoryInfo(path).EnumerateFileSystemInfos().Take(41).ToArray();
-        if(files.Length is <1 or >40 || files.Any(x=>x is not FileInfo || (x.Attributes&FileAttributes.ReparsePoint)!=0 || !LiveRenditionSnapshot.ValidResource(x.Name)))return false;
+        if(files.Length is <1 or >40 || files.Any(x=>x is not FileInfo || x.Attributes.HasFlag(FileAttributes.ReparsePoint) || !LiveRenditionSnapshot.ValidResource(x.Name)))return false;
         var bytes=files.Cast<FileInfo>().Sum(x=>x.Length);
-        if(bytes is <=0 or >8388608 || !files.Any(x=>x.Name=="master.m3u8"))return false;
+        if(bytes is <=0 or >8388608 || !files.Any(x=>string.Equals(x.Name, "master.m3u8", StringComparison.Ordinal)))return false;
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         // Tenant-wide lock serializes archive admission across channels and replicas.
         if(!await LiveAudienceQuota.LockAsync(db,tenant,ct))return false;

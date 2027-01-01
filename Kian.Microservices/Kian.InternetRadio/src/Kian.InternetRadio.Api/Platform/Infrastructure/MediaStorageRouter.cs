@@ -16,10 +16,10 @@ public sealed class MediaStorageRouter : IDisposable
             foreach(var section in configuration.GetSection("Storage:Locations").GetChildren())
             {
                 var code=section.Key;
-                if(code=="primary" || code.Length is <1 or >40 || code.Any(c=>!(char.IsAsciiLetterLower(c)||char.IsAsciiDigit(c)||c=='-')))
+                if(string.Equals(code, "primary", StringComparison.Ordinal) || code.Length is <1 or >40 || code.Any(c=>!(char.IsAsciiLetterLower(c)||char.IsAsciiDigit(c)||c=='-')))
                     throw new InvalidOperationException("Invalid storage location code.");
                 if(!Uri.TryCreate(section["Endpoint"],UriKind.Absolute,out var endpoint) ||
-                    endpoint.Scheme!="https" || !string.IsNullOrEmpty(endpoint.UserInfo) ||
+                    !string.Equals(endpoint.Scheme, "https", StringComparison.Ordinal) || !string.IsNullOrEmpty(endpoint.UserInfo) ||
                     !string.IsNullOrEmpty(endpoint.Query) || !string.IsNullOrEmpty(endpoint.Fragment))
                     throw new InvalidOperationException("Additional storage requires a trusted HTTPS endpoint.");
                 var bucket=section["Bucket"];
@@ -40,6 +40,6 @@ public sealed class MediaStorageRouter : IDisposable
     public void Dispose()
     {
         foreach(var pair in targets)
-            if(pair.Key!="primary") pair.Value.Client.Dispose();
+            if(!string.Equals(pair.Key, "primary", StringComparison.Ordinal)) pair.Value.Client.Dispose();
     }
 }

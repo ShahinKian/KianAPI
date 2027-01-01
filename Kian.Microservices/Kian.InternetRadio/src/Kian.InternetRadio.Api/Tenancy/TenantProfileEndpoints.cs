@@ -37,9 +37,9 @@ public static class TenantProfileEndpoints
         if (input.CustomerType is not ("Individual" or "Organization") ||
             string.IsNullOrWhiteSpace(input.LegalName) || input.LegalName.Length > 200 ||
             input.RegistrationNumber is null || input.RegistrationNumber.Length > 100 ||
-            (input.CustomerType == "Organization" && string.IsNullOrWhiteSpace(input.RegistrationNumber)) ||
+            (string.Equals(input.CustomerType, "Organization", StringComparison.Ordinal) && string.IsNullOrWhiteSpace(input.RegistrationNumber)) ||
             input.ContactEmail is null || input.ContactEmail.Length > 254 ||
-            !MailAddress.TryCreate(input.ContactEmail, out var address) || address.Address != input.ContactEmail ||
+            !MailAddress.TryCreate(input.ContactEmail, out var address) || !string.Equals(address.Address, input.ContactEmail, StringComparison.Ordinal) ||
             input.ContactPhone is null || input.ContactPhone.Length > 50 ||
             input.BillingAddress is null || input.BillingAddress.Length > 1000 ||
             string.IsNullOrWhiteSpace(input.TimeZoneId) || input.TimeZoneId.Length > 100 ||
@@ -59,7 +59,7 @@ public static class TenantProfileEndpoints
         TenantAccess access, ClaimsPrincipal user, CancellationToken ct)
     {
         if (!await Allowed(access, user, tenant, ct)) return Results.NotFound();
-        if (!Valid(input) || !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var uid))
+        if (!Valid(input) || !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture, out var uid))
             return Results.BadRequest();
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
         var row = await db.Profiles.SingleOrDefaultAsync(x => x.TenantId == tenant, ct);

@@ -9,7 +9,7 @@ public sealed class HlsDerivedKeyCache(IConfiguration config) : IDisposable
     private readonly Dictionary<string,Entry> entries=new(StringComparer.Ordinal);
     private readonly Dictionary<Guid,int> tenantCounts=new();
     private readonly HashSet<string> pending=new(StringComparer.Ordinal);
-    private readonly object gate=new();
+    private readonly System.Threading.Lock gate=new();
     private bool disposed;
 
     public async Task<byte[]> GetAsync(byte[] context,string version,Guid tenant,Guid session,DateTimeOffset sessionExpiry,
@@ -28,7 +28,7 @@ public sealed class HlsDerivedKeyCache(IConfiguration config) : IDisposable
             ObjectDisposedException.ThrowIf(disposed,this);
             if(entries.TryGetValue(id,out var hit))
             {
-                if(hit.ExpiresUtc>now && hit.Version==version && hit.Tenant==tenant && hit.Session==session)
+                if(hit.ExpiresUtc>now && string.Equals(hit.Version, version, StringComparison.Ordinal) && hit.Tenant==tenant && hit.Session==session)
                     return hit.Key.ToArray();
                 Remove(id,hit);
             }

@@ -28,7 +28,10 @@ public sealed class DrmVerificationWorker(IServiceScopeFactory scopes,IConfigura
                 }
             }
             catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { break; }
+            // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
             catch(Exception ex) { logger.LogWarning("DRM verification sweep failed: {ErrorType}",ex.GetType().Name); }
+#pragma warning restore S6667
         } while(await timer.WaitForNextTickAsync(stoppingToken));
     }
 }

@@ -35,8 +35,8 @@ internal static class ClassroomRuntimeEndpoints
         if(actor.HasValue && (actor<=0 || !await db.ClassroomParticipations.AnyAsync(x=>x.TenantId==tenant && x.CourseId==course && x.SessionId==session && x.UserId==actor,ct)))return Results.NotFound();
         var key=config["Learning:Interactive:ApiKey"];var secret=config["Learning:Interactive:ApiSecret"];
         if(string.IsNullOrWhiteSpace(key) || key.Length>128 || string.IsNullOrEmpty(secret) || Encoding.UTF8.GetByteCount(secret)<32 ||
-            !Uri.TryCreate(config["Learning:Interactive:AdminUrl"],UriKind.Absolute,out var endpoint) || endpoint.Scheme!="https" ||
-            endpoint.AbsolutePath!="/" || endpoint.UserInfo.Length!=0 || endpoint.Query.Length!=0 || endpoint.Fragment.Length!=0)return Results.StatusCode(503);
+            !Uri.TryCreate(config["Learning:Interactive:AdminUrl"],UriKind.Absolute,out var endpoint) || !string.Equals(endpoint.Scheme, "https", StringComparison.Ordinal) ||
+            !string.Equals(endpoint.AbsolutePath, "/", StringComparison.Ordinal) || endpoint.UserInfo.Length!=0 || endpoint.Query.Length!=0 || endpoint.Fragment.Length!=0)return Results.StatusCode(503);
         var factory=http.RequestServices.GetService<IHttpClientFactory>();if(factory is null)return Results.StatusCode(503);
         var room=$"kian-{tenant:N}-{course:N}-{session:N}";
         // Close first prevents future application grants even if external deletion fails.
@@ -55,7 +55,7 @@ internal static class ClassroomRuntimeEndpoints
             using var client=factory.CreateClient("classroom-runtime");
             using var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
             if(!response.IsSuccessStatusCode)return Results.StatusCode(502);
-            return Results.Ok(new{providerAccepted=true,roomClosed=!actor.HasValue,automaticRevocation=false,existingTokenReplayPossible=true});
+            return Results.Ok(new{providerAccepted=true,roomClosed = !actor.HasValue,automaticRevocation=false,existingTokenReplayPossible=true});
         }
         catch(HttpRequestException){return Results.StatusCode(502);}
         catch(OperationCanceledException) when(!ct.IsCancellationRequested){return Results.StatusCode(504);}

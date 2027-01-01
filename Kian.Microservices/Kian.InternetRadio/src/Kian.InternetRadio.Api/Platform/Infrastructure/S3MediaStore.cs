@@ -14,7 +14,8 @@ public sealed class S3MediaStore(IAmazonS3 client, PrivateMediaOptions options) 
 {
     private static string Key(Guid tenant, Guid asset)
     {
-        if (tenant == Guid.Empty || asset == Guid.Empty) throw new ArgumentException("Invalid media identity.");
+        if (tenant == Guid.Empty) throw new ArgumentException("Invalid media identity.", nameof(tenant));
+        if (asset == Guid.Empty) throw new ArgumentException("Invalid media identity.", nameof(asset));
         return $"tenants/{tenant:D}/assets/{asset:D}/original";
     }
 
@@ -37,7 +38,9 @@ public sealed class S3MediaStore(IAmazonS3 client, PrivateMediaOptions options) 
         var buffer=new byte[65536];long total=0;int n;
         while((n=await response.ResponseStream.ReadAsync(buffer.AsMemory(),ct))!=0)
         {
-            total+=n;if(total>length)return false;hash.AppendData(buffer,0,n);
+            total+=n;
+            if(total>length)return false;
+            hash.AppendData(buffer,0,n);
         }
         return total==length && string.Equals(Convert.ToHexString(hash.GetHashAndReset()),sha256,StringComparison.OrdinalIgnoreCase);
     }

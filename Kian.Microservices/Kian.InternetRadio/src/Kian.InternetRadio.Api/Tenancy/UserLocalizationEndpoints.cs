@@ -13,7 +13,7 @@ public static class UserLocalizationEndpoints
         group.MapPut("/me",Save);
         PlaybackPreferenceEndpoints.Map(group);
     }
-    private static long Actor(ClaimsPrincipal user)=>long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var id)?id:0;
+    private static long Actor(ClaimsPrincipal user)=>long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var id)?id:0;
     private static async Task<IResult> Read(Guid tenant,TenantProfileDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct)
     {
         var actor=Actor(user);
@@ -41,7 +41,7 @@ public static class UserLocalizationEndpoints
             else
             {
                 var legacy=await db.Profiles.Where(x=>x.TenantId==tenant).Select(x=>x.Locale).SingleOrDefaultAsync(ct);
-                if(canonical!=(LocalePolicy.CanonicalCulture(legacy)??"fa-IR")) return LocalizedProblem.Error("culture_not_enabled",Results.BadRequest());
+                if(!string.Equals(canonical, (LocalePolicy.CanonicalCulture(legacy)??"fa-IR"), StringComparison.Ordinal)) return LocalizedProblem.Error("culture_not_enabled",Results.BadRequest());
             }
         }
         var row=await db.UserLocalePreferences.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.UserId==actor,ct);

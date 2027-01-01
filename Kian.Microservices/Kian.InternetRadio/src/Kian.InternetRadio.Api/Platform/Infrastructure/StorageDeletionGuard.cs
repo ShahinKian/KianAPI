@@ -10,7 +10,7 @@ public static class StorageDeletionGuard
         var versioning=await target.Client.GetBucketVersioningAsync(new GetBucketVersioningRequest
             { BucketName=target.Options.Bucket },ct);
         var status=versioning.VersioningConfig?.Status?.Value;
-        if(!string.IsNullOrEmpty(status) && status!="Off") return false;
+        if(!string.IsNullOrEmpty(status) && !string.Equals(status, "Off", StringComparison.Ordinal)) return false;
         var uploads=await target.Client.ListMultipartUploadsAsync(new ListMultipartUploadsRequest
             { BucketName=target.Options.Bucket,Prefix=prefix,MaxUploads=1 },ct);
         return uploads.IsTruncated!=true && (uploads.MultipartUploads?.Count??0)==0;

@@ -42,7 +42,7 @@ internal static class LiveIngestManagement
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var parent=await Channel(tenant,channel,db,access,user,ct);
         if(parent is null)return Results.NotFound();
-        if(parent.Status!="Offline")return Results.Conflict();
+        if(!string.Equals(parent.Status, "Offline", StringComparison.Ordinal))return Results.Conflict();
         if(await db.LiveSourceRows.CountAsync(x=>x.ChannelId==channel,ct)>=16)return Results.Conflict();
         var row=new LiveSource{ChannelId=channel,Protocol=input.Protocol,EndpointRef=input.EndpointRef,SecretRef=input.SecretRef,Priority=input.Priority,Enabled=input.Enabled};
         db.LiveSourceRows.Add(row);await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);
@@ -54,7 +54,7 @@ internal static class LiveIngestManagement
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var parent=await Channel(tenant,channel,db,access,user,ct);
         if(parent is null)return Results.NotFound();
-        if(parent.Status!="Offline" || (parent.MediaKind=="Audio" && (input.Width!=null || input.Height!=null)))return Results.Conflict();
+        if(!string.Equals(parent.Status, "Offline", StringComparison.Ordinal) || (string.Equals(parent.MediaKind, "Audio", StringComparison.Ordinal) && (input.Width!=null || input.Height!=null)))return Results.Conflict();
         if(await db.LiveOutputRows.CountAsync(x=>x.ChannelId==channel,ct)>=16)return Results.Conflict();
         var row=new LiveOutput{ChannelId=channel,Protocol=input.Protocol,PlaybackKey=input.PlaybackKey,Width=input.Width,Height=input.Height,BitrateKbps=input.BitrateKbps,Enabled=input.Enabled};
         db.LiveOutputRows.Add(row);await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);
@@ -85,9 +85,9 @@ internal static class LiveIngestManagement
         if(parent is null)return Results.NotFound();
         var row=await db.LiveSourceRows.SingleOrDefaultAsync(x=>x.ChannelId==channel && x.Id==source,ct);
         if(row is null)return Results.NotFound();
-        if(parent.Status!="Offline" || row.Protocol!=input.Protocol || !row.RowVersion.SequenceEqual(input.RowVersion))return Results.Conflict();
+        if(!string.Equals(parent.Status, "Offline", StringComparison.Ordinal) || !string.Equals(row.Protocol, input.Protocol, StringComparison.Ordinal) || !row.RowVersion.SequenceEqual(input.RowVersion))return Results.Conflict();
         // Changes to the ingest endpoint invalidate existing credentials.
-        if(!input.Enabled || row.EndpointRef!=input.EndpointRef || row.SecretRef!=input.SecretRef)
+        if(!input.Enabled || !string.Equals(row.EndpointRef, input.EndpointRef, StringComparison.Ordinal) || !string.Equals(row.SecretRef, input.SecretRef, StringComparison.Ordinal))
             await db.LiveIngestCredentials.Where(x=>x.TenantId==tenant && x.ChannelId==channel && x.SourceId==source && x.RevokedUtc==null)
                 .ExecuteUpdateAsync(x=>x.SetProperty(y=>y.RevokedUtc,(DateTimeOffset?)DateTimeOffset.UtcNow),ct);
         row.EndpointRef=input.EndpointRef;row.SecretRef=input.SecretRef;row.Priority=input.Priority;row.Enabled=input.Enabled;
@@ -103,8 +103,8 @@ internal static class LiveIngestManagement
         if(parent is null)return Results.NotFound();
         var row=await db.LiveOutputRows.SingleOrDefaultAsync(x=>x.ChannelId==channel && x.Id==output,ct);
         if(row is null)return Results.NotFound();
-        if(parent.Status!="Offline" || row.Protocol!=input.Protocol || !row.RowVersion.SequenceEqual(input.RowVersion) ||
-            (parent.MediaKind=="Audio" && (input.Width!=null || input.Height!=null)))return Results.Conflict();
+        if(!string.Equals(parent.Status, "Offline", StringComparison.Ordinal) || !string.Equals(row.Protocol, input.Protocol, StringComparison.Ordinal) || !row.RowVersion.SequenceEqual(input.RowVersion) ||
+            (string.Equals(parent.MediaKind, "Audio", StringComparison.Ordinal) && (input.Width!=null || input.Height!=null)))return Results.Conflict();
         row.PlaybackKey=input.PlaybackKey;row.Width=input.Width;row.Height=input.Height;row.BitrateKbps=input.BitrateKbps;row.Enabled=input.Enabled;
         try{await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);}catch(DbUpdateConcurrencyException){return Results.Conflict();}
         return Results.Ok(new {row.Id,row.RowVersion});

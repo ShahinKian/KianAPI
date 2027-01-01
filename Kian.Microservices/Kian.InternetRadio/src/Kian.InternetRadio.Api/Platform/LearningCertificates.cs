@@ -33,9 +33,9 @@ internal static class LearningCertificates
         var completed=await db.Completions.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.CourseId==course && x.UserId==actor,ct);
         if(completed is null || completed.RevokedUtc is not null)return Results.Conflict("Reviewed completion required.");
         var existing=await db.Certificates.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.CourseId==course && x.UserId==actor,ct);
-        if(existing is not null)return existing.RevokedUtc==null && existing.Culture==culture?Results.Ok(View(existing)):Results.Conflict();
+        if(existing is not null)return existing.RevokedUtc==null && string.Equals(existing.Culture, culture, StringComparison.Ordinal)?Results.Ok(View(existing)):Results.Conflict();
         var translation=await db.Translations.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.CourseId==course && x.Culture==culture,ct);
-        if(translation is null && row.Culture!=culture)return Results.Conflict("Course translation unavailable.");
+        if(translation is null && !string.Equals(row.Culture, culture, StringComparison.Ordinal))return Results.Conflict("Course translation unavailable.");
         var cert=new LearningCertificate{TenantId=tenant,CourseId=course,UserId=actor,CourseTitle=translation?.Title??row.Title,
             Culture=culture,CompletedUtc=completed.VerifiedUtc,IssuedUtc=DateTimeOffset.UtcNow,IssuedBy=issuer};
         db.Certificates.Add(cert);

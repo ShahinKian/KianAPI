@@ -87,14 +87,14 @@ public static class MediaAssetEndpoints
         http.Response.Headers.CacheControl="private, no-store";
         if (!await access.Companies(user).AnyAsync(x => x.PublicId == tenant, ct)) return Results.NotFound();
         var row = await db.Assets.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant && x.Id == asset && x.Status == "Ready", ct);
-        if (row is null || !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var uid)) return Results.NotFound();
+        if (row is null || !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture, out var uid)) return Results.NotFound();
         var session = await library.PlaybackSessions.AsNoTracking().SingleOrDefaultAsync(x => x.Id == sessionId &&
             x.TenantId == tenant && x.UserId == uid && x.ContentId == row.ContentId && x.AssetId == asset && x.EndedUtc == null &&
             x.ExpiresUtc > DateTimeOffset.UtcNow, ct);
         if (session is null) return Results.NotFound();
         if(await DrmProtection.IsRequiredAsync(library,tenant,ct)) return Results.StatusCode(410);
         if(session.DrmPackageId!=null || session.HlsKeyVersion!=null || session.EmbeddedWatermarkRequired || HlsSessionEncryption.Enabled(configuration)) return Results.Conflict("Original delivery disabled by HLS protection.");
-        if(session.MediaKind=="Video" && await library.PlaybackWatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled,ct))
+        if(string.Equals(session.MediaKind, "Video", StringComparison.Ordinal) && await library.PlaybackWatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled,ct))
             return Results.Conflict("Original download blocked by playback watermark policy.");
         var centers = await access.Centers(user, tenant).Select(x => x.PublicId).ToListAsync(ct);
         if (!centers.Contains(session.CenterId)) return Results.NotFound();

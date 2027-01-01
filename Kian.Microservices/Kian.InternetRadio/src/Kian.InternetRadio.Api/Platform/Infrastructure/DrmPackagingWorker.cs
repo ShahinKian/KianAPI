@@ -31,7 +31,10 @@ public sealed class DrmPackagingWorker(IServiceScopeFactory scopes,IConfiguratio
                         var processor=cleanupScope.ServiceProvider.GetRequiredService<DrmCleanupProcessor>();
                         try { await processor.RunAsync(item.TenantId,item.Id,stoppingToken); }
                         catch(Exception ex) when(!stoppingToken.IsCancellationRequested)
+                        // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
                         { logger.LogWarning("DRM cleanup {JobId} failed: {ErrorType}",item.Id,ex.GetType().Name); }
+#pragma warning restore S6667
                     }
                 }
                 foreach(var job in jobs.GroupBy(x=>x.TenantId).SelectMany(g=>g.Take(2)).Take(10))
@@ -40,11 +43,17 @@ public sealed class DrmPackagingWorker(IServiceScopeFactory scopes,IConfiguratio
                     var processor=jobScope.ServiceProvider.GetRequiredService<DrmPackagingProcessor>();
                     try { await processor.RunAsync(job.TenantId,job.Id,stoppingToken); }
                     catch(Exception ex) when(!stoppingToken.IsCancellationRequested)
+                    // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
                     { logger.LogWarning("DRM packaging job {JobId} failed: {ErrorType}",job.Id,ex.GetType().Name); }
+#pragma warning restore S6667
                 }
             }
             catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { break; }
+            // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
             catch(Exception ex) { logger.LogWarning("DRM packaging sweep failed: {ErrorType}",ex.GetType().Name); }
+#pragma warning restore S6667
         } while(await timer.WaitForNextTickAsync(stoppingToken));
     }
 }

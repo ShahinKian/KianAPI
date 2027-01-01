@@ -17,7 +17,7 @@ public static class HlsKeyLifecycleEndpoints
         g.MapPut("/{version}/schedule",Schedule);
         g.MapPost("/{version}/emergency-revoke",EmergencyRevoke);
     }
-    private static long Actor(ClaimsPrincipal user)=>long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var id)?id:0;
+    private static long Actor(ClaimsPrincipal user)=>long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var id)?id:0;
     private static void Audit(LibraryDbContext db,string version,string action,long actor,DateTimeOffset now)=>
         db.HlsKeyLifecycleAudits.Add(new HlsKeyLifecycleAudit{Version=version,Action=action,ActorId=actor,CreatedUtc=now});
     private static async Task<IResult> List(LibraryDbContext db,HttpContext http,CancellationToken ct,int page=1,int size=25)
@@ -33,7 +33,7 @@ public static class HlsKeyLifecycleEndpoints
     {
         if(!HlsKeyLifecycle.Enabled(config)) return Results.StatusCode(503);
         var actor=Actor(user);
-        if(actor<=0 || !HlsSessionEncryption.ValidVersion(version) || version!=version.ToLowerInvariant()) return Results.BadRequest();
+        if(actor<=0 || !HlsSessionEncryption.ValidVersion(version) || !string.Equals(version, version.ToLowerInvariant(), StringComparison.Ordinal)) return Results.BadRequest();
         try { await encryption.ValidateMaterialAsync(version,ct); } catch(Exception) { return Results.Conflict("Key material is not available on this node."); }
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         if(await db.HlsKeyVersions.AnyAsync(x=>x.Version==version,ct)) return Results.Conflict("Version already registered.");
@@ -49,12 +49,12 @@ public static class HlsKeyLifecycleEndpoints
     {
         if(!HlsKeyLifecycle.Enabled(config)) return Results.StatusCode(503);
         var actor=Actor(user);
-        if(actor<=0 || !HlsSessionEncryption.ValidVersion(version) || version!=version.ToLowerInvariant()) return Results.BadRequest();
+        if(actor<=0 || !HlsSessionEncryption.ValidVersion(version) || !string.Equals(version, version.ToLowerInvariant(), StringComparison.Ordinal)) return Results.BadRequest();
         try { await encryption.ValidateMaterialAsync(version,ct); } catch(Exception) { return Results.Conflict("Key material is not available on this node."); }
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await db.HlsKeyVersions.SingleOrDefaultAsync(x=>x.Version==version,ct);
         if(row is null) return Results.NotFound();
-        if(row.Status!="Staged" || input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
+        if(!string.Equals(row.Status, "Staged", StringComparison.Ordinal) || input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
         var now=DateTimeOffset.UtcNow;
         var previous=await db.HlsKeyVersions.SingleOrDefaultAsync(x=>x.Status=="Active",ct);
         if(previous is not null)
@@ -70,7 +70,7 @@ public static class HlsKeyLifecycleEndpoints
     {
         if(!HlsKeyLifecycle.Enabled(config)) return Results.StatusCode(503);
         var actor=Actor(user);
-        if(actor<=0 || !HlsSessionEncryption.ValidVersion(version) || version!=version.ToLowerInvariant()) return Results.BadRequest();
+        if(actor<=0 || !HlsSessionEncryption.ValidVersion(version) || !string.Equals(version, version.ToLowerInvariant(), StringComparison.Ordinal)) return Results.BadRequest();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await db.HlsKeyVersions.SingleOrDefaultAsync(x=>x.Version==version,ct);
         if(row is null) return Results.NotFound();
@@ -88,7 +88,7 @@ public static class HlsKeyLifecycleEndpoints
     {
         if(!HlsKeyLifecycle.Enabled(config) || !config.GetValue<bool>("MediaProtection:ScheduledKeyRotationEnabled")) return Results.StatusCode(503);
         var actor=Actor(user); var now=DateTimeOffset.UtcNow;
-        if(actor<=0 || !HlsSessionEncryption.ValidVersion(version) || version!=version.ToLowerInvariant() ||
+        if(actor<=0 || !HlsSessionEncryption.ValidVersion(version) || !string.Equals(version, version.ToLowerInvariant(), StringComparison.Ordinal) ||
             (input.ActivateUtc.HasValue && (input.ActivateUtc.Value<now.AddMinutes(2) || input.ActivateUtc.Value>now.AddDays(365)))) return Results.BadRequest();
         if(input.ActivateUtc.HasValue)
         {
@@ -97,7 +97,7 @@ public static class HlsKeyLifecycleEndpoints
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await db.HlsKeyVersions.SingleOrDefaultAsync(x=>x.Version==version,ct);
         if(row is null) return Results.NotFound();
-        if(row.Status!="Staged" || input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
+        if(!string.Equals(row.Status, "Staged", StringComparison.Ordinal) || input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
         if(input.ActivateUtc.HasValue && await db.HlsKeyVersions.AnyAsync(x=>x.Version!=version && x.Status=="Staged" && x.ScheduledActivationUtc==input.ActivateUtc,ct))
             return Results.Conflict("Activation time already reserved.");
         row.ScheduledActivationUtc=input.ActivateUtc?.ToUniversalTime();
@@ -112,7 +112,7 @@ public static class HlsKeyLifecycleEndpoints
     {
         if(!HlsKeyLifecycle.Enabled(config) || !config.GetValue<bool>("MediaProtection:EmergencyKeyRevocationEnabled")) return Results.StatusCode(503);
         var actor=Actor(user);
-        if(actor<=0 || !input.Confirm || !HlsSessionEncryption.ValidVersion(version) || version!=version.ToLowerInvariant()) return Results.BadRequest();
+        if(actor<=0 || !input.Confirm || !HlsSessionEncryption.ValidVersion(version) || !string.Equals(version, version.ToLowerInvariant(), StringComparison.Ordinal)) return Results.BadRequest();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await db.HlsKeyVersions.SingleOrDefaultAsync(x=>x.Version==version,ct);
         if(row is null) return Results.NotFound();

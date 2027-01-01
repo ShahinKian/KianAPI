@@ -15,7 +15,10 @@ internal sealed class LiveTranscodingScheduler(IServiceScopeFactory scopes,LiveT
         {
             try{await TickAsync(stoppingToken);LivePlatformMetrics.Iteration("completed");}
             catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
+            // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
             catch(Exception){LivePlatformMetrics.Iteration("failed");logger.LogWarning("Live encoder probe iteration failed; will retry.");}
+#pragma warning restore S6667
             await Task.Delay(TimeSpan.FromSeconds(config.GetValue<bool>("LiveStreaming:Recording:SequentialCaptureEnabled")?1:5),stoppingToken);
         }
     }
@@ -75,7 +78,7 @@ internal sealed class LiveTranscodingScheduler(IServiceScopeFactory scopes,LiveT
         var profile=LiveTranscodingProfiles.Select("Audio",null,null,720,1)[0];
         var outputProbe=config.GetValue<bool>("LiveStreaming:Transcoding:OutputProbeEnabled");
         // Rolling probe uses a bounded longer initial transport window; never renew the transport itself.
-        var video=candidate.MediaKind=="Video";
+        var video=string.Equals(candidate.MediaKind, "Video", StringComparison.Ordinal);
         rolling=rolling&&!video;
         var units=video?LiveVideoProbe.MaximumUnits:outputProbe?2:LiveTranscodingWorker.Cost([profile]);
         var global=config.GetValue("LiveStreaming:Transcoding:GlobalUnits",4);

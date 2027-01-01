@@ -11,7 +11,7 @@ internal static class AudienceEntitlement
 {
     internal sealed record Status(string State,bool Entitled,DateTimeOffset? StartsUtc,DateTimeOffset? EndsUtc);
     internal static long Actor(ClaimsPrincipal user)=>
-        long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var id)?id:0;
+        long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var id)?id:0;
 
     internal static async Task<Dictionary<Guid,Status>> ReadAsync(LibraryDbContext db,Guid tenant,long actor,
         IEnumerable<Guid> contentIds,DateTimeOffset now,CancellationToken ct)
@@ -38,7 +38,7 @@ internal static class AudienceEntitlement
                         db.AudiencePackages.Any(p=>p.TenantId==tenant && p.Id==link.PackageId && p.Enabled)
                     select (DateTimeOffset?)membership.EndsUtc).Max()})
             .ToListAsync(ct);
-        return rows.ToDictionary(x=>x.Id,x=> x.Mode=="Free"?new Status("Free",true,null,null):
+        return rows.ToDictionary(x=>x.Id,x=> string.Equals(x.Mode, "Free", StringComparison.Ordinal)?new Status("Free",true,null,null):
             x.PackageEnds is not null && !(x.Starts<=now && x.Ends>now)?new Status("Package",true,null,x.PackageEnds):
             x.Starts is null || x.Ends is null?new Status("Locked",false,null,null):
             x.Ends<=now?new Status("Expired",false,x.Starts,x.Ends):

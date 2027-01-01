@@ -128,7 +128,7 @@ public static class TenantEndpoints
         TenantMembershipService membership, CentralSessionValidator identity, HttpContext http, CancellationToken ct)
     {
         if (request.Role is not ("Owner" or "Editor" or "Viewer") || userId <= 0) return Results.BadRequest();
-        if (request.Role == "Owner" && !await ActiveUser(userId, identity, http, ct))
+        if (string.Equals(request.Role, "Owner", StringComparison.Ordinal) && !await ActiveUser(userId, identity, http, ct))
             return Results.BadRequest("Active owner could not be verified.");
         return MembershipResult(await membership.ChangeAsync(tenant, userId, request.Role, false, ct));
     }

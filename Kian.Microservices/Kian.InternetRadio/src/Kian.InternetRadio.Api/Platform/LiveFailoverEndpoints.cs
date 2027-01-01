@@ -33,7 +33,7 @@ internal static class LiveFailoverEndpoints
         var ready=await LiveRuntimeEndpoints.ReadyLeases(db,tenant,now).AnyAsync(x=>x.ChannelId==channel,ct);
         var sources=await db.LiveSourceRows.AsNoTracking().Where(x=>x.ChannelId==channel)
             .OrderBy(x=>x.Priority).ThenBy(x=>x.Id).Take(16).Select(x=>new{x.Id,x.Priority,x.Protocol,x.Enabled}).ToListAsync(ct);
-        var eligible=sources.Where(x=>x.Enabled && (x.Protocol=="RTMP" || x.Protocol=="SRT")).ToArray();
+        var eligible=sources.Where(x=>x.Enabled && (string.Equals(x.Protocol, "RTMP", StringComparison.Ordinal) || string.Equals(x.Protocol, "SRT", StringComparison.Ordinal))).ToArray();
         var keys=await db.LiveIngestCredentials.AsNoTracking().Where(x=>x.TenantId==tenant && x.ChannelId==channel &&
             x.RevokedUtc==null && x.ExpiresUtc>now).Select(x=>x.SourceId).ToListAsync(ct);
         var candidates=eligible.Where(x=>keys.Contains(x.Id)).ToArray();

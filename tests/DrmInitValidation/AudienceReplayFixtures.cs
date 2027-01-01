@@ -12,7 +12,8 @@ internal static class AudienceReplayFixtures
             AudienceReplayPolicy.WithinWindow(now.AddSeconds(-61),now.AddSeconds(-20),now.AddSeconds(10),now,60) ||
             AudienceReplayPolicy.WithinWindow(now.AddSeconds(-30),now.AddSeconds(-20),now,now,60))throw new Exception("Replay time bounds.");
         if(!AudienceReplayPolicy.Resource("v0_index.m3u8","Video") || !AudienceReplayPolicy.Resource("a1_seg000001.ts","Audio") ||
-            AudienceReplayPolicy.Resource("a0_index.m3u8","Video") || AudienceReplayPolicy.Resource("../master.m3u8","Video"))throw new Exception("Replay resource scope.");
+            AudienceReplayPolicy.Resource("a0_index.m3u8","Video") || AudienceReplayPolicy.Resource("../master.m3u8","Video") ||
+            AudienceReplayPolicy.Resource("master.m3u8","video") || AudienceReplayPolicy.Resource("MASTER.M3U8","Video"))throw new Exception("Replay resource scope.");
         Console.WriteLine("Audience replay policy fixtures passed.");
     }
 }

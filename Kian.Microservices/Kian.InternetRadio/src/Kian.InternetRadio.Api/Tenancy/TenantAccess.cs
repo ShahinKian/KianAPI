@@ -11,7 +11,7 @@ public sealed class TenantAccess(RadioDbContext db)
     {
         var query = db.Companies.AsNoTracking().Where(x => x.IsActive && !x.IsDeleted);
         if (user.Identity?.IsAuthenticated != true ||
-            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId) || userId <= 0)
+            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture, out var userId) || userId <= 0)
             return query.Where(x => false);
         if (user.IsInRole("Admin")) return query;
         return requireOwner
@@ -25,7 +25,7 @@ public sealed class TenantAccess(RadioDbContext db)
     {
         var query = db.Companies.AsNoTracking().Where(x => x.IsActive && !x.IsDeleted);
         if (user.Identity?.IsAuthenticated != true ||
-            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId) || userId <= 0)
+            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture, out var userId) || userId <= 0)
             return query.Where(x => false);
         return query.Where(x => x.CompanyUsers.Any(m => m.UserId == userId));
     }

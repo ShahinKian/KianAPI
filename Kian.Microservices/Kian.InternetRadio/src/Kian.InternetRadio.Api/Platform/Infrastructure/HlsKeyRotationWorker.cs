@@ -15,7 +15,10 @@ public sealed class HlsKeyRotationWorker(IServiceScopeFactory scopes,HlsSessionE
             {
                 try { await RotateAsync(stoppingToken); }
                 catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { break; }
+                // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
                 catch(Exception ex) { logger.LogWarning("Scheduled HLS rotation failed: {ErrorType}",ex.GetType().Name); }
+#pragma warning restore S6667
             }
         } while(await timer.WaitForNextTickAsync(stoppingToken));
     }

@@ -27,7 +27,7 @@ public static class FinancialReferenceEndpoints
             row.Currency,row.MonthlyPrice,row.Months,row.Total,row.RecordedUtc}});
     }
     public sealed record RateRequest(string BaseCurrency,string QuoteCurrency,decimal Rate,string Source,DateTimeOffset EffectiveUtc);
-    private static bool Pair(string? from,string? to)=>from!=to && MoneyPolicy.MinorUnits(from) is not null && MoneyPolicy.MinorUnits(to) is not null;
+    private static bool Pair(string? from,string? to)=>!string.Equals(from, to, StringComparison.Ordinal) && MoneyPolicy.MinorUnits(from) is not null && MoneyPolicy.MinorUnits(to) is not null;
     private static async Task<IResult> Record(Guid tenant,RateRequest input,CommercialDbContext db,TenantAccess access,
         ClaimsPrincipal user,CancellationToken ct)
     {
@@ -36,7 +36,7 @@ public static class FinancialReferenceEndpoints
         if(!Pair(input.BaseCurrency,input.QuoteCurrency) || input.Rate<=0 || input.Rate>1000000000000m ||
             decimal.Round(input.Rate,12)!=input.Rate || string.IsNullOrWhiteSpace(input.Source) || input.Source.Length>100 ||
             input.Source.Any(char.IsControl) || input.EffectiveUtc>now || input.EffectiveUtc<now.AddYears(-10) ||
-            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor) || actor<=0) return Results.BadRequest();
+            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var actor) || actor<=0) return Results.BadRequest();
         var row=new ExchangeRate{BaseCurrency=input.BaseCurrency,QuoteCurrency=input.QuoteCurrency,Rate=input.Rate,
             Source=input.Source.Trim(),EffectiveUtc=input.EffectiveUtc.ToUniversalTime(),RecordedUtc=now,ActorId=actor};
         db.ExchangeRates.Add(row);

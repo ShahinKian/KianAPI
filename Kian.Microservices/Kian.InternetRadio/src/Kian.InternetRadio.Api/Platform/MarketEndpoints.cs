@@ -35,7 +35,7 @@ public static class MarketEndpoints
         if(!RegionalPriceEndpoints.ValidCountry(country)||MoneyPolicy.MinorUnits(currency) is null||
             string.IsNullOrWhiteSpace(input.Reference)||input.Reference.Length>150||input.Reference.Any(char.IsControl)||
             (input.RowVersion is not null && input.RowVersion.Length!=8)||
-            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor)||actor<=0)return Results.BadRequest();
+            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var actor)||actor<=0)return Results.BadRequest();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await db.Markets.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Country==country && x.Currency==currency,ct);
         if(row is null)

@@ -21,7 +21,7 @@ public static class MediaQuarantineEndpoints
     }
 
     private static long Actor(ClaimsPrincipal user) =>
-        long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var id)?id:0;
+        long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var id)?id:0;
 
     private static Task<bool> Allowed(TenantAccess access,ClaimsPrincipal user,Guid tenant,CancellationToken ct) =>
         access.Companies(user).AnyAsync(x=>x.PublicId==tenant,ct);
@@ -77,7 +77,7 @@ public static class MediaQuarantineEndpoints
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await db.Quarantine.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
         if (row is null) return Results.NotFound();
-        if (row.Status!="Held" || row.EligibleUtc>DateTimeOffset.UtcNow || input.RowVersion is null ||
+        if (!string.Equals(row.Status, "Held", StringComparison.Ordinal) || row.EligibleUtc>DateTimeOffset.UtcNow || input.RowVersion is null ||
             !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
         if (await db.Assets.AnyAsync(x=>x.TenantId==tenant && x.Id==row.AssetId,ct) ||
             !await references.IsUnreferencedAsync(tenant,row.AssetId,row.ObjectKey,ct)) return Results.Conflict("Reference exists or cannot be verified.");
@@ -88,7 +88,7 @@ public static class MediaQuarantineEndpoints
             { BucketName=options.Bucket,Key=row.ObjectKey },ct);
             return Results.Conflict("Object still exists.");
         }
-        catch (AmazonS3Exception ex) when (ex.StatusCode==System.Net.HttpStatusCode.NotFound) { }
+        catch (AmazonS3Exception ex) when (ex.StatusCode==System.Net.HttpStatusCode.NotFound) { /* Missing object is already deleted; cleanup is idempotent. */ }
         row.Status="Deleted"; row.ResolvedUtc=DateTimeOffset.UtcNow; row.ResolvedBy=Actor(user);
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return Results.NoContent();
@@ -101,7 +101,7 @@ public static class MediaQuarantineEndpoints
         if (!await Allowed(access,user,tenant,ct)) return Results.NotFound();
         var row=await db.Quarantine.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
         if (row is null) return Results.NotFound();
-        if (row.Status!="Held" || input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
+        if (!string.Equals(row.Status, "Held", StringComparison.Ordinal) || input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
         row.Status="Released"; row.ResolvedUtc=DateTimeOffset.UtcNow; row.ResolvedBy=Actor(user);
         try { await db.SaveChangesAsync(ct); }
         catch (DbUpdateConcurrencyException) { return Results.Conflict(); }

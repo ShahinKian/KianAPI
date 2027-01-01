@@ -26,7 +26,7 @@ internal static class DvrCapturePolicy
     internal sealed record Coverage(double ObservedSeconds,double GapSeconds,int ValidIntervals);
     internal static Coverage Measure(IEnumerable<Interval> intervals,DateTimeOffset from,DateTimeOffset to)
     {
-        if(to<=from || to-from>TimeSpan.FromDays(1))throw new ArgumentException("Invalid coverage window.");
+        if(to<=from || to-from>TimeSpan.FromDays(1))throw new ArgumentException("Invalid coverage window.", nameof(to));
         var cursor=from;double observed=0;var count=0;
         foreach(var i in intervals.Where(x=>x.End>x.Start && x.End>from && x.Start<to).OrderBy(x=>x.Start).ThenBy(x=>x.End))
         {

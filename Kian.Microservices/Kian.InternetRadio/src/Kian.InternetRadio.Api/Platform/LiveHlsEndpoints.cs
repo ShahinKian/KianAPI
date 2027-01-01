@@ -9,9 +9,9 @@ namespace Kian.InternetRadio.Api.Platform;
 
 internal static partial class LiveHlsEndpoints
 {
-    [GeneratedRegex(@"^[A-Za-z0-9_-]{1,100}\.(m3u8|ts|mp4|m4s)$",RegexOptions.CultureInvariant, 1000)]
+    [GeneratedRegex(@"^[A-Za-z0-9_-]{1,100}\.(m3u8|ts|mp4|m4s)$",RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture, 1000)]
     private static partial Regex ResourceName();
-    [GeneratedRegex("URI=\"([A-Za-z0-9_-]{1,100}\\.(?:m3u8|ts|mp4|m4s))\"",RegexOptions.CultureInvariant, 1000)]
+    [GeneratedRegex("URI=\"([A-Za-z0-9_-]{1,100}\\.(?:m3u8|ts|mp4|m4s))\"",RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture, 1000)]
     private static partial Regex UriAttribute();
     internal static bool ValidName(string name)=>ResourceName().IsMatch(name);
     internal static void Map(RouteGroupBuilder group)
@@ -23,7 +23,7 @@ internal static partial class LiveHlsEndpoints
     {
         if(manifest.Length>262144 || manifest.Contains('\0'))return null;
         var lines=manifest.Replace("\r\n","\n").Split('\n');
-        if(lines.Length==0 || lines[0]!="#EXTM3U")return null;
+        if(lines.Length==0 || !string.Equals(lines[0], "#EXTM3U", StringComparison.Ordinal))return null;
         var output=new StringBuilder();
         foreach(var raw in lines)
         {
@@ -40,7 +40,7 @@ internal static partial class LiveHlsEndpoints
                     "#EXT-X-ENDLIST" or "#EXT-X-PLAYLIST-TYPE" or "#EXTINF" or "#EXT-X-PROGRAM-DATE-TIME" or
                     "#EXT-X-MAP" or "#EXT-X-MEDIA" or "#EXT-X-STREAM-INF" or "#EXT-X-GAP"))return null;
                 // Blocking reload and delta updates require a separate bounded transport implementation.
-                if(tag=="#EXT-X-SERVER-CONTROL")
+                if(string.Equals(tag, "#EXT-X-SERVER-CONTROL", StringComparison.Ordinal))
                 {
                     if(!blockingReload && line.Contains("CAN-BLOCK-RELOAD=YES",StringComparison.Ordinal))return null;
                     // Do not advertise delta updates: the gateway does not forward _HLS_skip.
@@ -90,9 +90,9 @@ internal static partial class LiveHlsEndpoints
     }
     private sealed class BudgetedResult(IResult inner,LiveHlsBudget budget):IResult
     {
-        public async Task ExecuteAsync(HttpContext context)
+        public async Task ExecuteAsync(HttpContext httpContext)
         {
-            try{await inner.ExecuteAsync(context);}
+            try{await inner.ExecuteAsync(httpContext);}
             finally{budget.Exit();}
         }
     }
@@ -122,7 +122,7 @@ internal static partial class LiveHlsEndpoints
         var location=response.Headers.Location;
         var cookieQuery=uri.Query.Length==0?"cookieCheck=1":uri.Query[1..]+"&cookieCheck=1";
         if(location is null || location.IsAbsoluteUri ||
-            location.OriginalString!=uri.AbsolutePath+"?"+cookieQuery ||
+            !string.Equals(location.OriginalString, uri.AbsolutePath+"?"+cookieQuery, StringComparison.Ordinal) ||
             !response.Headers.TryGetValues("Set-Cookie",out var values))return null;
         var cookies=new System.Net.CookieContainer();
         try
@@ -152,8 +152,8 @@ internal static partial class LiveHlsEndpoints
         if(grant is null)return Results.NotFound();
         var origin=config["LiveStreaming:Hls:Origin"];
         var secret=config["LiveStreaming:Hls:OriginSecret"];
-        if(!Uri.TryCreate(origin,UriKind.Absolute,out var root) || root.Scheme!="https" ||
-            root.AbsolutePath!="/" || root.UserInfo.Length!=0 || root.Query.Length!=0 || root.Fragment.Length!=0 ||
+        if(!Uri.TryCreate(origin,UriKind.Absolute,out var root) || !string.Equals(root.Scheme, "https", StringComparison.Ordinal) ||
+            !string.Equals(root.AbsolutePath, "/", StringComparison.Ordinal) || root.UserInfo.Length!=0 || root.Query.Length!=0 || root.Fragment.Length!=0 ||
             secret is not {Length:64} || !secret.All(char.IsAsciiHexDigit))return Results.StatusCode(503);
         var clientFactory=http.RequestServices.GetService<IHttpClientFactory>();
         if(clientFactory is null)return Results.StatusCode(503);

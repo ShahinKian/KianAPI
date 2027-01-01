@@ -43,7 +43,10 @@ public sealed class WatermarkJobWorker(ConnectionFactory factory,IServiceScopeFa
                         ok=result==1; transient=result==2;
                     }
                     catch(Exception ex) when(!stoppingToken.IsCancellationRequested)
+                    // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
                     { transient=true; logger.LogWarning("Watermark job failed: {ErrorType}",ex.GetType().Name); }
+#pragma warning restore S6667
                     if(stoppingToken.IsCancellationRequested) return;
                     if(!ok && transient && job is not null && job.Attempt is >=1 and <3 &&
                         job.DeadlineUtc>DateTimeOffset.UtcNow.AddSeconds(5))
@@ -55,7 +58,10 @@ public sealed class WatermarkJobWorker(ConnectionFactory factory,IServiceScopeFa
                             return;
                         }
                         catch(Exception ex) when(!stoppingToken.IsCancellationRequested)
+                        // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
                         { logger.LogWarning("Watermark retry publication failed: {ErrorType}",ex.GetType().Name); }
+#pragma warning restore S6667
                     }
                     if(ok) await channel.BasicAckAsync(delivery.DeliveryTag,false,stoppingToken);
                     else await channel.BasicNackAsync(delivery.DeliveryTag,false,false,stoppingToken);
@@ -67,7 +73,10 @@ public sealed class WatermarkJobWorker(ConnectionFactory factory,IServiceScopeFa
             catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { break; }
             catch(Exception ex) when(!stoppingToken.IsCancellationRequested)
             {
+                // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
                 logger.LogWarning("Watermark worker disconnected: {ErrorType}",ex.GetType().Name);
+#pragma warning restore S6667
                 await Task.Delay(TimeSpan.FromSeconds(5),stoppingToken);
             }
         }
@@ -93,8 +102,8 @@ public sealed class WatermarkJobWorker(ConnectionFactory factory,IServiceScopeFa
             x.ContentId==session.ContentId && x.Status=="Ready",ct);
         var variant=await media.Variants.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==job.TenantId && x.Id==job.VariantId &&
             x.AssetId==job.AssetId && x.Format=="HLS",ct);
-        if(asset is null || variant is null || variant.ObjectPrefix!=$"tenants/{job.TenantId:D}/assets/{job.AssetId:D}/hls/{job.VariantId:D}/" ||
-            (job.Rendition is null?variant.ManifestName!="index.m3u8":variant.ManifestName!="master.m3u8") ||
+        if(asset is null || variant is null || !string.Equals(variant.ObjectPrefix, $"tenants/{job.TenantId:D}/assets/{job.AssetId:D}/hls/{job.VariantId:D}/", StringComparison.Ordinal) ||
+            (job.Rendition is null?!string.Equals(variant.ManifestName, "index.m3u8", StringComparison.Ordinal):!string.Equals(variant.ManifestName, "master.m3u8", StringComparison.Ordinal)) ||
             await media.VariantDisposals.AnyAsync(x=>x.TenantId==job.TenantId && x.VariantId==job.VariantId && x.Status=="Held",ct) ||
             await media.WatermarkPolicies.AnyAsync(x=>x.TenantId==job.TenantId && x.Enabled && (variant.WatermarkRevision==null || x.Revision!=variant.WatermarkRevision),ct)) return 0;
         var bytes=await HlsSegmentSource.ReadAsync(media,router,variant,(job.Rendition is null?"":job.Rendition+"/")+job.Segment,config,health,ct);

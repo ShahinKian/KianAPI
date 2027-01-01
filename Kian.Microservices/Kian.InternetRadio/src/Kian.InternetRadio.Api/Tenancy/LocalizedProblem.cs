@@ -10,22 +10,22 @@ internal static class LocalizedProblem
     internal static IResult Error(string code,IResult legacy)=>new LocalizedResult(code,legacy);
     private sealed class LocalizedResult(string code,IResult legacy):IResult
     {
-        public async Task ExecuteAsync(HttpContext context)
+        public async Task ExecuteAsync(HttpContext httpContext)
         {
-            if(context.Request.Headers["X-Kian-Error-Format"].ToString()!="problem-v1")
+            if(!string.Equals(httpContext.Request.Headers["X-Kian-Error-Format"].ToString(), "problem-v1", StringComparison.Ordinal))
             {
-                await legacy.ExecuteAsync(context);
+                await legacy.ExecuteAsync(httpContext);
                 return;
             }
-            var culture=context.Items["Kian.ResolvedCulture"] is string resolved
+            var culture=httpContext.Items["Kian.ResolvedCulture"] is string resolved
                 ?CultureInfo.GetCultureInfo(resolved):CultureInfo.GetCultureInfo("en");
             var message=ApiMessageCatalog.Resolve(code,culture);
-            context.Response.Headers.CacheControl="private, no-store";
-            context.Response.Headers.ContentLanguage=message.Culture;
+            httpContext.Response.Headers.CacheControl="private, no-store";
+            httpContext.Response.Headers.ContentLanguage=message.Culture;
             await Results.Problem(statusCode:message.Status,title:message.Message,
                 type:"urn:kian:error:"+message.Code,
-                extensions:new Dictionary<string,object?>{{"code",message.Code},{"culture",message.Culture}})
-                .ExecuteAsync(context);
+                extensions:new Dictionary<string,object?>(StringComparer.Ordinal){{"code",message.Code},{"culture",message.Culture}})
+                .ExecuteAsync(httpContext);
         }
     }
 }

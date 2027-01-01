@@ -59,7 +59,7 @@ internal static class LiveAdvertisingEndpoints
         if(advertising is null || service is null)return Results.StatusCode(503);
         var now=DateTimeOffset.UtcNow;
         var policy=await advertising.AdvertisingPolicyRows.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.CenterId==parent.CenterId,ct);
-        if(policy is null || !policy.Enabled || policy.Mode=="AdFree")return Results.NoContent();
+        if(policy is null || !policy.Enabled || string.Equals(policy.Mode, "AdFree", StringComparison.Ordinal))return Results.NoContent();
         var actor=AudienceEntitlement.Actor(user);
         var audience=await db.LiveAudienceSessions.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==session && x.TenantId==tenant && x.ChannelId==channel && x.UserId==actor && x.EndedUtc==null && x.ExpiresUtc>now,ct);
         if(audience is null)return Results.NotFound();

@@ -46,7 +46,7 @@ public static class ContentTranslationEndpoints
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var parent=await db.Contents.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
         if(parent is null) return LocalizedProblem.Error("not_found",Results.NotFound());
-        if(parent.Status!="Draft") return LocalizedProblem.Error("content_draft_required",Results.Conflict("Content must be draft."));
+        if(!string.Equals(parent.Status, "Draft", StringComparison.Ordinal)) return LocalizedProblem.Error("content_draft_required",Results.Conflict("Content must be draft."));
         var query=db.ContentTranslations.Where(x=>x.TenantId==tenant && x.ContentId==id);
         var row=await query.SingleOrDefaultAsync(x=>x.Culture==canonical,ct);
         if(!VersionMatches(row?.RowVersion,input.RowVersion)) return LocalizedProblem.Error("version_conflict",Results.Conflict());

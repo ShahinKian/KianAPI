@@ -41,8 +41,8 @@ public static class MediaPreviewEndpoints
         if(!await StorageRegionPolicy.AllowsAsync(db,tenant,variant.StorageLocationCode,ct))return Results.NotFound();
         var (storage,options)=router.Resolve(variant.StorageLocationCode);
         var prefix=$"tenants/{tenant:D}/assets/{asset:D}/previews/{variant.Id:D}/";
-        var file=format=="Thumbnail"?"thumbnail.jpg":"waveform.png";
-        if (variant.ObjectPrefix!=prefix || variant.ManifestName!=file) return Results.NotFound();
+        var file=string.Equals(format, "Thumbnail", StringComparison.Ordinal)?"thumbnail.jpg":"waveform.png";
+        if (!string.Equals(variant.ObjectPrefix, prefix, StringComparison.Ordinal) || !string.Equals(variant.ManifestName, file, StringComparison.Ordinal)) return Results.NotFound();
         http.Response.Headers.CacheControl="private, no-store";
         return Results.Ok(new { url=await storage.GetPreSignedURLAsync(new GetPreSignedUrlRequest
         { BucketName=options.Bucket,Key=prefix+file,Verb=HttpVerb.GET,Expires=DateTime.UtcNow.AddMinutes(2) }),expiresInSeconds=120 });

@@ -12,7 +12,7 @@ internal static class LiveAdAnalytics
         group.MapGet("/centers/{center:guid}/advertising/live-report",Report);
 
     internal static decimal? EstimateCpm(long starts,decimal price,string model)=>
-        starts>=0 && price>=0 && model=="CPM"?decimal.Round(starts*price/1000m,4,MidpointRounding.ToEven):null;
+        starts>=0 && price>=0 && string.Equals(model, "CPM", StringComparison.Ordinal)?decimal.Round(starts*price/1000m,4,MidpointRounding.ToEven):null;
 
     private static async Task<IResult> Report(Guid tenant,Guid center,TenantAccess access,ClaimsPrincipal user,HttpContext http,
         CancellationToken ct,DateTimeOffset? from=null,DateTimeOffset? to=null)
@@ -35,10 +35,10 @@ internal static class LiveAdAnalytics
         var contracts=await db.AdContractRows.AsNoTracking().Where(x=>x.TenantId==tenant && ids.Contains(x.CampaignId) &&
             x.StartUtc<=start && x.EndUtc>=end && x.Status=="Active").Take(401).ToListAsync(ct);
         var rows=counts.Take(200).Select(x=>{
-            long Count(string type)=>events.Where(e=>e.CampaignId==x.CampaignId && e.EventType==type).Sum(e=>e.Count);
+            long Count(string type)=>events.Where(e=>e.CampaignId==x.CampaignId && string.Equals(e.EventType, type, StringComparison.Ordinal)).Sum(e=>e.Count);
             var starts=Count("Start");var completed=Count("Complete");var p=pricing.SingleOrDefault(p=>p.Id==x.CampaignId);
             var estimate=p is null?null:EstimateCpm(starts,p.UnitPrice,p.PricingModel);
-            var matching=contracts.Where(k=>k.CampaignId==x.CampaignId && k.Currency==p?.Currency && k.PlatformRevenuePercent>=0 && k.PlatformRevenuePercent<=100).ToArray();
+            var matching=contracts.Where(k=>k.CampaignId==x.CampaignId && string.Equals(k.Currency, p?.Currency, StringComparison.Ordinal) && k.PlatformRevenuePercent>=0 && k.PlatformRevenuePercent<=100).ToArray();
             decimal? platform=estimate.HasValue && contracts.Count<=400 && matching.Length==1?
                 decimal.Round(estimate.Value*matching[0].PlatformRevenuePercent/100m,4):null;
             return new{x.CampaignId,x.Issued,starts,completed,skips=Count("Skip"),clicks=Count("Click"),

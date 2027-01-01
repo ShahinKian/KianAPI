@@ -36,7 +36,7 @@ public static class RegionalRightsEndpoints
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var item=await db.Contents.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==content,ct);
         if(item is null)return Results.NotFound();
-        if(item.Status!="Draft" || !item.RowVersion.SequenceEqual(input.RowVersion))return Results.Conflict();
+        if(!string.Equals(item.Status, "Draft", StringComparison.Ordinal) || !item.RowVersion.SequenceEqual(input.RowVersion))return Results.Conflict();
         if(!await db.Rights.AnyAsync(x=>x.TenantId==tenant && x.ContentId==content,ct))return Results.Conflict("Configure content rights first.");
         await db.RegionalRights.Where(x=>x.TenantId==tenant && x.ContentId==content).ExecuteDeleteAsync(ct);
         await db.RegionalRights.AddRangeAsync(input.Countries.Select(x=>new ContentRegionalRight{TenantId=tenant,ContentId=content,Country=x}),ct);

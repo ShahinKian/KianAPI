@@ -20,7 +20,7 @@ public static partial class MediaReplicaDisposalEndpoints
     }
     private static Task<bool> Allowed(TenantAccess access,ClaimsPrincipal user,Guid tenant,CancellationToken ct)=>
         access.Companies(user).AnyAsync(x=>x.PublicId==tenant,ct);
-    private static long Actor(ClaimsPrincipal user)=>long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var id)?id:0;
+    private static long Actor(ClaimsPrincipal user)=>long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var id)?id:0;
     private static async Task<IResult> List(Guid tenant,MediaAssetDbContext db,TenantAccess access,ClaimsPrincipal user,
         CancellationToken ct,int page=1,int size=25)
     {
@@ -39,7 +39,7 @@ public static partial class MediaReplicaDisposalEndpoints
             return Results.Conflict();
         var now=DateTimeOffset.UtcNow;
         var hold=new MediaReplicaDisposal { TenantId=tenant,Kind=kind,ReplicaId=replica,CreatedUtc=now,EligibleUtc=now.AddDays(7),CreatedBy=Actor(user) };
-        if(kind=="Original")
+        if(string.Equals(kind, "Original", StringComparison.Ordinal))
         {
             var copy=await db.Replicas.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==replica,ct);
             if(copy is null) return Results.NotFound();
@@ -64,11 +64,11 @@ public static partial class MediaReplicaDisposalEndpoints
         if(await db.ColdTransitions.AnyAsync(x=>x.TenantId==hold.TenantId && x.Kind==hold.Kind && x.ReplicaId==hold.ReplicaId && (x.Status=="Queued" || x.Status=="Tagging"),ct)) return false;
         var asset=await db.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==hold.TenantId && x.Id==hold.AssetId &&
             x.Status=="Ready" && !x.ReprocessRequested && x.ProcessingLeaseId==null,ct);
-        if(asset is null || asset.StorageLocationCode==hold.LocationCode ||
+        if(asset is null || string.Equals(asset.StorageLocationCode, hold.LocationCode, StringComparison.Ordinal) ||
             await db.Relocations.AnyAsync(x=>x.TenantId==hold.TenantId && x.AssetId==hold.AssetId && x.Status!="Released",ct) ||
             await library.PlaybackSessions.AnyAsync(x=>x.TenantId==hold.TenantId && x.AssetId==hold.AssetId &&
                 x.EndedUtc==null && x.ExpiresUtc>DateTimeOffset.UtcNow,ct)) return false;
-        if(hold.Kind=="Original")
+        if(string.Equals(hold.Kind, "Original", StringComparison.Ordinal))
         {
             if(await (from restore in db.ColdRestores join dependent in db.Replicas on restore.Id equals dependent.ColdRestoreId
                 where restore.TenantId==hold.TenantId && restore.ReplicaId==hold.ReplicaId && dependent.TenantId==hold.TenantId &&
@@ -76,15 +76,15 @@ public static partial class MediaReplicaDisposalEndpoints
             if(await db.ColdRestores.AnyAsync(x=>x.TenantId==hold.TenantId && x.ReplicaId==hold.ReplicaId && (x.Status=="Queued" || x.Status=="Restoring" || (x.Status=="Available" && x.AvailableUntilUtc>DateTimeOffset.UtcNow)),ct)) return false;
             var copy=await db.Replicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==hold.TenantId && x.AssetId==hold.AssetId && x.Id==hold.ReplicaId,ct);
             return copy is not null && copy.LeaseId==null && copy.Status is ("Verified" or "Failed") &&
-                copy.DestinationCode==hold.LocationCode && copy.SizeBytes==hold.SizeBytes &&
-                MediaReplicaWorker.Key(copy)==hold.ObjectPrefix && asset.Sha256==copy.Sha256 && asset.SizeBytes==copy.SizeBytes;
+                string.Equals(copy.DestinationCode, hold.LocationCode, StringComparison.Ordinal) && copy.SizeBytes==hold.SizeBytes &&
+                string.Equals(MediaReplicaWorker.Key(copy), hold.ObjectPrefix, StringComparison.Ordinal) && string.Equals(asset.Sha256, copy.Sha256, StringComparison.Ordinal) && asset.SizeBytes==copy.SizeBytes;
         }
-        if(hold.Kind!="HLS") return false;
+        if(!string.Equals(hold.Kind, "HLS", StringComparison.Ordinal)) return false;
         var variantCopy=await db.VariantReplicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==hold.TenantId &&
             x.AssetId==hold.AssetId && x.Id==hold.ReplicaId,ct);
         return variantCopy is not null && !await db.HlsColdRestores.AnyAsync(x=>x.TenantId==hold.TenantId && x.ReplicaId==hold.ReplicaId && (x.Status=="Queued" || x.Status=="Restoring" || (x.Status=="Available" && x.AvailableUntilUtc>DateTimeOffset.UtcNow)),ct) && !await db.VariantRelocations.AnyAsync(x=>x.TenantId==hold.TenantId && x.ReplicaId==hold.ReplicaId && x.Status!="Released",ct) && !await db.VariantReplicas.AnyAsync(x=>x.TenantId==hold.TenantId && x.ArchiveSourceReplicaId==hold.ReplicaId && (x.Status=="Queued" || x.Status=="Copying"),ct) && variantCopy.LeaseId==null && variantCopy.Status is ("Verified" or "Failed") &&
-            variantCopy.DestinationCode==hold.LocationCode && variantCopy.SizeBytes==hold.SizeBytes &&
-            HlsReplicaWorker.Prefix(variantCopy)==hold.ObjectPrefix &&
+            string.Equals(variantCopy.DestinationCode, hold.LocationCode, StringComparison.Ordinal) && variantCopy.SizeBytes==hold.SizeBytes &&
+            string.Equals(HlsReplicaWorker.Prefix(variantCopy), hold.ObjectPrefix, StringComparison.Ordinal) &&
             await db.Variants.AnyAsync(x=>x.TenantId==hold.TenantId && x.AssetId==hold.AssetId && x.Id==variantCopy.VariantId &&
                 x.StorageLocationCode!=hold.LocationCode && x.SizeBytes==hold.SizeBytes,ct);
     }
@@ -95,7 +95,7 @@ public static partial class MediaReplicaDisposalEndpoints
         if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
         var hold=await db.ReplicaDisposals.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
         if(hold is null) return Results.NotFound();
-        if(hold.Status!="Held" || hold.DeletionStarted || input.RowVersion is null || !hold.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
+        if(!string.Equals(hold.Status, "Held", StringComparison.Ordinal) || hold.DeletionStarted || input.RowVersion is null || !hold.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
         hold.Status="Released"; hold.ResolvedUtc=DateTimeOffset.UtcNow; hold.ResolvedBy=Actor(user);
         try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { return Results.Conflict(); }
         return Results.NoContent();

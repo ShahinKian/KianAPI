@@ -22,7 +22,10 @@ public sealed class HlsReplicaWorker(IServiceScopeFactory scopes,MediaStorageRou
         {
             try { await SweepAsync(stoppingToken); }
             catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { break; }
+            // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
             catch(Exception ex) { logger.LogWarning("HLS replica sweep failed: {ErrorType}",ex.GetType().Name); }
+#pragma warning restore S6667
         } while(await timer.WaitForNextTickAsync(stoppingToken));
     }
     private async Task SweepAsync(CancellationToken ct)
@@ -59,7 +62,10 @@ public sealed class HlsReplicaWorker(IServiceScopeFactory scopes,MediaStorageRou
                 .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,x=>x.Attempts>=3?"Failed":"Queued")
                     .SetProperty(x=>x.Error,ex.GetType().Name).SetProperty(x=>x.LeaseId,(Guid?)null)
                     .SetProperty(x=>x.LeaseUntilUtc,(DateTimeOffset?)null),ct);
+            // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
             logger.LogWarning("HLS replica failed: {ReplicaId} {ErrorType}",row.Id,ex.GetType().Name);
+#pragma warning restore S6667
         }
     }
 
@@ -68,11 +74,11 @@ public sealed class HlsReplicaWorker(IServiceScopeFactory scopes,MediaStorageRou
         var variant=await db.Variants.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==row.TenantId &&
             x.AssetId==row.AssetId && x.Id==row.VariantId && x.Format=="HLS",ct);
         var prefix=$"tenants/{row.TenantId:D}/assets/{row.AssetId:D}/hls/{row.VariantId:D}/";
-        if(variant is null || variant.ObjectPrefix!=prefix || (row.Purpose!="Restore" && variant.StorageLocationCode!=row.SourceCode) ||
-            variant.SizeBytes!=row.SizeBytes || row.SourceCode==row.DestinationCode ||
+        if(variant is null || !string.Equals(variant.ObjectPrefix, prefix, StringComparison.Ordinal) || (!string.Equals(row.Purpose, "Restore", StringComparison.Ordinal) && !string.Equals(variant.StorageLocationCode, row.SourceCode, StringComparison.Ordinal)) ||
+            variant.SizeBytes!=row.SizeBytes || string.Equals(row.SourceCode, row.DestinationCode, StringComparison.Ordinal) ||
             variant.ManifestName is not ("master.m3u8" or "index.m3u8"))
             throw new InvalidDataException("Variant changed.");
-        if(row.Purpose=="Restore")
+        if(string.Equals(row.Purpose, "Restore", StringComparison.Ordinal))
         {
             var archive=await db.VariantReplicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==row.TenantId &&
                 x.Id==row.ArchiveSourceReplicaId && x.AssetId==row.AssetId && x.VariantId==row.VariantId &&
@@ -122,8 +128,8 @@ public sealed class HlsReplicaWorker(IServiceScopeFactory scopes,MediaStorageRou
             if(size>1024*1024) throw new InvalidDataException("Manifest too large.");
             var bytes=await ReadAsync(source,prefix+name,size,ct);
             var lines=System.Text.Encoding.UTF8.GetString(bytes).Replace("\r","",StringComparison.Ordinal).Split('\n');
-            if(lines.Length==0 || lines[0]!="#EXTM3U") throw new InvalidDataException("Invalid playlist.");
-            var master=name=="master.m3u8";
+            if(lines.Length==0 || !string.Equals(lines[0], "#EXTM3U", StringComparison.Ordinal)) throw new InvalidDataException("Invalid playlist.");
+            var master=string.Equals(name, "master.m3u8", StringComparison.Ordinal);
             if(!master && !lines.Contains("#EXT-X-ENDLIST")) throw new InvalidDataException("Incomplete media playlist.");
             var folder=name.Contains('/')?name[..(name.LastIndexOf('/')+1)]:"";
             var references=0;
@@ -133,16 +139,16 @@ public sealed class HlsReplicaWorker(IServiceScopeFactory scopes,MediaStorageRou
                 string child;
                 if(line.Contains("URI=",StringComparison.OrdinalIgnoreCase))
                 {
-                    var match=Regex.Match(line,",URI=\"([as][0-7]/index\\.m3u8)\"$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1));
+                    var match=Regex.Match(line,",URI=\"(?<resource>[as][0-7]/index\\.m3u8)\"$", System.Text.RegularExpressions.RegexOptions.ExplicitCapture, TimeSpan.FromSeconds(1));
                     if(!master || !line.StartsWith("#EXT-X-MEDIA:",StringComparison.Ordinal) || !match.Success ||
                         line.IndexOf("URI=",StringComparison.OrdinalIgnoreCase)!=match.Index+1)
                         throw new InvalidDataException("Invalid playlist URI.");
-                    child=match.Groups[1].Value;
+                    child=match.Groups["resource"].Value;
                 }
                 else if(line.StartsWith('#')) continue;
                 else child=line;
-                if(master ? !Regex.IsMatch(child,@"^(v[0-9]{1,4}|[as][0-7])/index\.m3u8$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)) :
-                    !Regex.IsMatch(child,@"^seg[0-9]{6}\.(ts|vtt)$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1))) throw new InvalidDataException("Invalid playlist reference.");
+                if(master ? !Regex.IsMatch(child,@"^(v[0-9]{1,4}|[as][0-7])/index\.m3u8$", System.Text.RegularExpressions.RegexOptions.ExplicitCapture, TimeSpan.FromSeconds(1)) :
+                    !Regex.IsMatch(child,@"^seg[0-9]{6}\.(ts|vtt)$", System.Text.RegularExpressions.RegexOptions.ExplicitCapture, TimeSpan.FromSeconds(1))) throw new InvalidDataException("Invalid playlist reference.");
                 references++;
                 await VisitAsync(folder+child);
             }
@@ -163,13 +169,13 @@ public sealed class HlsReplicaWorker(IServiceScopeFactory scopes,MediaStorageRou
                 if(!item.Key.StartsWith(prefix,StringComparison.Ordinal)) throw new InvalidDataException("Invalid object prefix.");
                 var relative=item.Key[prefix.Length..];
                 var size=item.Size.GetValueOrDefault();
-                if(size<=0 || size>MaxObjectBytes || !Regex.IsMatch(relative,@"^(master\.m3u8|((v[0-9]{1,4}|[as][0-7])/)?(index\.m3u8|seg[0-9]{6}\.(ts|vtt)))$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)) ||
+                if(size<=0 || size>MaxObjectBytes || !Regex.IsMatch(relative,@"^(master\.m3u8|((v[0-9]{1,4}|[as][0-7])/)?(index\.m3u8|seg[0-9]{6}\.(ts|vtt)))$", System.Text.RegularExpressions.RegexOptions.ExplicitCapture, TimeSpan.FromSeconds(1)) ||
                     !objects.TryAdd(relative,size)) throw new InvalidDataException("Invalid HLS object.");
                 total=checked(total+size);
                 if(total>expected || objects.Count>MaxObjects) throw new InvalidDataException("Replica budget exceeded.");
             }
             if(page.IsTruncated!=true) break;
-            if(string.IsNullOrEmpty(page.NextContinuationToken) || page.NextContinuationToken==request.ContinuationToken)
+            if(string.IsNullOrEmpty(page.NextContinuationToken) || string.Equals(page.NextContinuationToken, request.ContinuationToken, StringComparison.Ordinal))
                 throw new InvalidDataException("Invalid pagination.");
             request.ContinuationToken=page.NextContinuationToken;
         }

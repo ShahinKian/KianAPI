@@ -20,7 +20,7 @@ public static class VideoWatermarkFilter
         var alpha=(policy.OpacityPercent/100d).ToString("0.00",CultureInfo.InvariantCulture);
         var x=policy.Position.EndsWith("Left",StringComparison.Ordinal)?"W*0.03":"W-w-W*0.03";
         var y=policy.Position.StartsWith("Top",StringComparison.Ordinal)?"H*0.03":"H-h-H*0.03";
-        return FormattableString.Invariant($"[0:v:0]{baseFilter}[base];[1:v:0]scale={w}:{h}:force_original_aspect_ratio=decrease,format=rgba,colorchannelmixer=aa={alpha}[logo];[base][logo]overlay=x={x}:y={y}:eof_action=repeat[out]");
+        return string.Create(System.Globalization.CultureInfo.InvariantCulture, $"[0:v:0]{baseFilter}[base];[1:v:0]scale={w}:{h}:force_original_aspect_ratio=decrease,format=rgba,colorchannelmixer=aa={alpha}[logo];[base][logo]overlay=x={x}:y={y}:eof_action=repeat[out]");
     }
 
     public static async Task<string> BuildAsync(MediaWatermarkPolicy policy,string directory,CancellationToken ct)

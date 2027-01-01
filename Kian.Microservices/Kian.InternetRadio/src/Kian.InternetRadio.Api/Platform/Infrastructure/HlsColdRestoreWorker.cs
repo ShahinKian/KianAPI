@@ -17,7 +17,10 @@ public sealed class HlsColdRestoreWorker(IServiceScopeFactory scopes,MediaStorag
             {
                 try { await SweepAsync(stoppingToken); }
                 catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { break; }
+                // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
                 catch(Exception ex) { logger.LogWarning("HLS cold restore sweep failed: {ErrorType}",ex.GetType().Name); }
+#pragma warning restore S6667
             }
         } while(await timer.WaitForNextTickAsync(stoppingToken));
     }
@@ -46,7 +49,10 @@ public sealed class HlsColdRestoreWorker(IServiceScopeFactory scopes,MediaStorag
                 .SetProperty(x=>x.Error,ex.GetType().Name)
                 .SetProperty(x=>x.NextCheckUtc,DateTimeOffset.UtcNow.AddMinutes(15))
                 .SetProperty(x=>x.LeaseId,(Guid?)null).SetProperty(x=>x.LeaseUntilUtc,(DateTimeOffset?)null),ct);
+            // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
             logger.LogWarning("HLS cold restore failed: {JobId} {ErrorType}",job.Id,ex.GetType().Name);
+#pragma warning restore S6667
         }
     }
     private static IQueryable<HlsColdRestore> Owned(MediaAssetDbContext db,HlsColdRestore job)=>
@@ -59,7 +65,7 @@ public sealed class HlsColdRestoreWorker(IServiceScopeFactory scopes,MediaStorag
             x.Id==job.ReplicaId && x.AssetId==job.AssetId && x.VariantId==job.VariantId &&
             x.Purpose=="Archive" && x.Status=="Verified" && x.DestinationCode==job.LocationCode &&
             x.SizeBytes==job.SizeBytes && x.ObjectCount==job.ObjectCount,ct);
-        if(copy is null || job.ObjectCount is <1 or >10000 || job.ObjectPrefix!=HlsReplicaWorker.Prefix(copy) ||
+        if(copy is null || job.ObjectCount is <1 or >10000 || !string.Equals(job.ObjectPrefix, HlsReplicaWorker.Prefix(copy), StringComparison.Ordinal) ||
             !config.GetValue<bool>($"Storage:Locations:{job.LocationCode}:ColdRestoreEnabled") ||
             !await db.StorageLocations.AnyAsync(x=>x.Code==job.LocationCode && x.IsArchive && x.Enabled,ct) ||
             await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==job.TenantId && x.Kind=="HLS" &&
@@ -105,9 +111,9 @@ public sealed class HlsColdRestoreWorker(IServiceScopeFactory scopes,MediaStorag
             {
                 await target.Client.RestoreObjectAsync(new RestoreObjectRequest
                     { BucketName=target.Options.Bucket,Key=key,Days=job.Days,
-                        Tier=job.Tier=="Bulk"?GlacierJobTier.Bulk:GlacierJobTier.Standard },ct);
+                        Tier=string.Equals(job.Tier, "Bulk", StringComparison.Ordinal)?GlacierJobTier.Bulk:GlacierJobTier.Standard },ct);
             }
-            catch(AmazonS3Exception ex) when(ex.ErrorCode=="RestoreAlreadyInProgress") { }
+            catch(AmazonS3Exception ex) when(string.Equals(ex.ErrorCode, "RestoreAlreadyInProgress", StringComparison.Ordinal)) { /* An existing restore is sufficient; continue observing the object. */ }
             requested++;
         }
         // Metadata readiness only; the copy worker validates the playlist graph and bytes before delivery.

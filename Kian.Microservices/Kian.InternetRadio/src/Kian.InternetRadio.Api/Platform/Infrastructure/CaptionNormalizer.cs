@@ -16,13 +16,13 @@ public static partial class CaptionNormalizer
         int N(string key)=>match.Groups[key].Success?int.Parse(match.Groups[key].Value,CultureInfo.InvariantCulture):0;
         return ((N("h")*60L+N("m"))*60+N("s"))*1000+N("ms");
     }
-    private static string Time(long ms)=>FormattableString.Invariant($"{ms/3600000:00}:{ms/60000%60:00}:{ms/1000%60:00}.{ms%1000:000}");
+    private static string Time(long ms)=>string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{ms/3600000:00}:{ms/60000%60:00}:{ms/1000%60:00}.{ms%1000:000}");
     public static string Normalize(string input,string format,long duration)
     {
         if (string.IsNullOrWhiteSpace(input) || Encoding.UTF8.GetByteCount(input)>MaxBytes ||
             duration<=0 || format is not ("srt" or "vtt")) throw new InvalidDataException("Invalid caption input.");
         var normalized=input.TrimStart('\uFEFF').Replace("\r\n","\n").Replace('\r','\n').Trim();
-        if (format=="vtt")
+        if (string.Equals(format, "vtt", StringComparison.Ordinal))
         {
             if (!normalized.StartsWith("WEBVTT\n\n",StringComparison.Ordinal)) throw new InvalidDataException("Expected plain WebVTT header.");
             normalized=normalized[8..];

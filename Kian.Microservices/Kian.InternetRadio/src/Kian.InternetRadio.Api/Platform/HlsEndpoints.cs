@@ -12,10 +12,10 @@ namespace Kian.InternetRadio.Api.Platform;
 
 public static partial class HlsEndpoints
 {
-    [GeneratedRegex(@"^seg[0-9]{6}\.(ts|vtt)$", System.Text.RegularExpressions.RegexOptions.None, 1000)]
+    [GeneratedRegex(@"^seg[0-9]{6}\.(ts|vtt)$", System.Text.RegularExpressions.RegexOptions.ExplicitCapture, 1000)]
     private static partial Regex SegmentPattern();
 
-    [GeneratedRegex(@"^(v[0-9]{1,4}|[as][0-7])$", System.Text.RegularExpressions.RegexOptions.None, 1000)]
+    [GeneratedRegex(@"^(v[0-9]{1,4}|[as][0-7])$", System.Text.RegularExpressions.RegexOptions.ExplicitCapture, 1000)]
     private static partial Regex RenditionPattern();
 
     public static void Map(WebApplication app)
@@ -29,7 +29,7 @@ public static partial class HlsEndpoints
     {
         var row = await db.Assets.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant &&
             x.Id == asset && x.Status == "Ready", ct);
-        if (row is null || !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var uid)) return Results.NotFound();
+        if (row is null || !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture, out var uid)) return Results.NotFound();
         var session = await library.PlaybackSessions.AsNoTracking().SingleOrDefaultAsync(x => x.Id == sessionId &&
             x.TenantId == tenant && x.UserId == uid && x.ContentId == row.ContentId && x.AssetId == asset && x.EndedUtc == null &&
             x.ExpiresUtc > DateTimeOffset.UtcNow, ct);
@@ -51,8 +51,8 @@ public static partial class HlsEndpoints
             await db.WatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled && (variant.WatermarkRevision==null || x.Revision!=variant.WatermarkRevision),ct))
             return Results.Conflict("Video requires watermark reprocessing.");
         var prefix = $"tenants/{tenant:D}/assets/{asset:D}/hls/{variant.Id:D}/";
-        if (variant.ObjectPrefix != prefix || variant.ManifestName is not ("index.m3u8" or "master.m3u8")) return Results.NotFound();
-        if (rendition is not null && (variant.ManifestName != "master.m3u8" || !RenditionPattern().IsMatch(rendition)))
+        if (!string.Equals(variant.ObjectPrefix, prefix, StringComparison.Ordinal) || variant.ManifestName is not ("index.m3u8" or "master.m3u8")) return Results.NotFound();
+        if (rendition is not null && (!string.Equals(variant.ManifestName, "master.m3u8", StringComparison.Ordinal) || !RenditionPattern().IsMatch(rendition)))
             return Results.NotFound();
         var embedded=session.EmbeddedWatermarkRequired;
         var encrypted=session.HlsKeyVersion!=null;
@@ -71,7 +71,7 @@ public static partial class HlsEndpoints
         if(keyGroup.HasValue)
         {
             if(!encrypted || segment is not null || !version.HasValue || keyVersion is null ||
-                keyGroup.Value is <0 or >99999 || (variant.ManifestName=="master.m3u8" && rendition is null) ||
+                keyGroup.Value is <0 or >99999 || (string.Equals(variant.ManifestName, "master.m3u8", StringComparison.Ordinal) && rendition is null) ||
                 rendition?.StartsWith("s",StringComparison.Ordinal)==true) return Results.NotFound();
             http.Response.Headers.CacheControl="private, no-store";
             try
@@ -93,7 +93,7 @@ public static partial class HlsEndpoints
         if(segment is not null)
         {
             if(!configuration.GetValue<bool>("Storage:HlsSegmentProxyEnabled") || !version.HasValue ||
-                !SegmentPattern().IsMatch(segment) || (variant.ManifestName=="master.m3u8" && rendition is null))
+                !SegmentPattern().IsMatch(segment) || (string.Equals(variant.ManifestName, "master.m3u8", StringComparison.Ordinal) && rendition is null))
                 return Results.NotFound();
             if(encrypted && segment.EndsWith(".ts",StringComparison.Ordinal) && keyVersion is null) return Results.NotFound();
             if(segmentConcurrency is null || !segmentConcurrency.TryEnter()) return Results.StatusCode(429);
@@ -130,7 +130,7 @@ public static partial class HlsEndpoints
             catch(Exception) { return Results.StatusCode(503); }
         }
         var versionQuery=encrypted?$"&keyVersion={keyVersion}":"";
-        var master = variant.ManifestName == "master.m3u8" && rendition is null;
+        var master = string.Equals(variant.ManifestName, "master.m3u8", StringComparison.Ordinal) && rendition is null;
         var folder=rendition is null?"":rendition+"/";
         var relative=master?"master.m3u8":folder+"index.m3u8";
         var handle=await HlsManifestSource.OpenAsync(db,router,variant,relative,configuration,health,ct);
@@ -149,10 +149,10 @@ public static partial class HlsEndpoints
             {
                 if (!master || !line.StartsWith("#EXT-X-MEDIA:",StringComparison.Ordinal))
                     return Results.Problem("Unsupported manifest.");
-                var match=Regex.Match(line,",URI=\"([as][0-7])/index\\.m3u8\"$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1));
+                var match=Regex.Match(line,",URI=\"(?<rendition>[as][0-7])/index\\.m3u8\"$", System.Text.RegularExpressions.RegexOptions.ExplicitCapture, TimeSpan.FromSeconds(1));
                 if (!match.Success || line.IndexOf("URI=",StringComparison.OrdinalIgnoreCase)!=match.Index+1)
                     return Results.Problem("Invalid track URI.");
-                content.AppendLine(line[..match.Index]+$",URI=\"?sessionId={sessionId:D}&version={variant.Id:D}&rendition={match.Groups[1].Value}{versionQuery}\"");
+                content.AppendLine(line[..match.Index]+$",URI=\"?sessionId={sessionId:D}&version={variant.Id:D}&rendition={match.Groups["rendition"].Value}{versionQuery}\"");
                 continue;
             }
             if (line.StartsWith('#') || string.IsNullOrWhiteSpace(line)) content.AppendLine(line);
@@ -161,7 +161,7 @@ public static partial class HlsEndpoints
                 if (master)
                 {
                     var parts = line.Split('/');
-                    if (parts.Length != 2 || !RenditionPattern().IsMatch(parts[0]) || parts[1] != "index.m3u8")
+                    if (parts.Length != 2 || !RenditionPattern().IsMatch(parts[0]) || !string.Equals(parts[1], "index.m3u8", StringComparison.Ordinal))
                         return Results.Problem("Invalid rendition.");
                     content.AppendLine($"?sessionId={sessionId:D}&version={variant.Id:D}&rendition={parts[0]}{versionQuery}");
                     continue;

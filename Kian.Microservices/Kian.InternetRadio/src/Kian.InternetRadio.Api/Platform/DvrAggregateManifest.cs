@@ -15,8 +15,8 @@ internal static class DvrAggregateManifest
     {
         if(text.Length is <1 or >32768 || text.Contains('\0') || kind is not ("Audio" or "Video"))return null;
         var lines=text.Replace("\r\n","\n").Split('\n').Select(x=>x.Trim()).Where(x=>x.Length>0).ToArray();
-        if(lines.Length<4 || lines[0]!="#EXTM3U" || lines[^1]!="#EXT-X-ENDLIST")return null;
-        var prefix=kind=="Audio"?"a0":"v0";
+        if(lines.Length<4 || !string.Equals(lines[0], "#EXTM3U", StringComparison.Ordinal) || !string.Equals(lines[^1], "#EXT-X-ENDLIST", StringComparison.Ordinal))return null;
+        var prefix=string.Equals(kind, "Audio", StringComparison.Ordinal)?"a0":"v0";
         var segments=new List<Segment>();var seen=new HashSet<string>(StringComparer.Ordinal);decimal? duration=null;
         foreach(var line in lines.Skip(1).SkipLast(1))
         {
@@ -29,8 +29,8 @@ internal static class DvrAggregateManifest
             if(line.StartsWith('#'))
             {
                 if(duration!=null)return null;
-                if(line=="#EXT-X-INDEPENDENT-SEGMENTS" || line=="#EXT-X-PLAYLIST-TYPE:VOD" || line=="#EXT-X-PLAYLIST-TYPE:EVENT" ||
-                    Regex.IsMatch(line,@"\A#EXT-X-(VERSION|TARGETDURATION|MEDIA-SEQUENCE):[0-9]{1,9}\z",RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))continue;
+                if(string.Equals(line, "#EXT-X-INDEPENDENT-SEGMENTS", StringComparison.Ordinal) || string.Equals(line, "#EXT-X-PLAYLIST-TYPE:VOD", StringComparison.Ordinal) || string.Equals(line, "#EXT-X-PLAYLIST-TYPE:EVENT", StringComparison.Ordinal) ||
+                    Regex.IsMatch(line,@"\A#EXT-X-(VERSION|TARGETDURATION|MEDIA-SEQUENCE):[0-9]{1,9}\z",RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture, TimeSpan.FromSeconds(1)))continue;
                 return null;
             }
             if(duration==null || !Regex.IsMatch(line,"\\A"+prefix+@"_seg[0-9]{6}\.ts\z",RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)) ||

@@ -16,12 +16,12 @@ public sealed class WatermarkJobQueue(ConnectionFactory factory,WatermarkQueueRe
     public static string Identity(WatermarkJob job)=>$"queue:v1:{job.TenantId:D}:{job.SessionId:D}:{job.AssetId:D}:{job.VariantId:D}:{job.Rendition??"root"}:{job.Segment}:{job.SourceHash}";
     public static async Task DeclareAsync(IChannel channel,CancellationToken ct)
     {
-        await channel.QueueDeclareAsync(Dead,true,false,false,arguments:new Dictionary<string,object?>{
+        await channel.QueueDeclareAsync(Dead,true,false,false,arguments:new Dictionary<string,object?>(StringComparer.Ordinal){
             ["x-max-length"]=10000,["x-message-ttl"]=86400000},cancellationToken:ct);
-        await channel.QueueDeclareAsync(Retry,true,false,false,arguments:new Dictionary<string,object?>{
+        await channel.QueueDeclareAsync(Retry,true,false,false,arguments:new Dictionary<string,object?>(StringComparer.Ordinal){
             ["x-max-length"]=1000,["x-overflow"]="reject-publish",["x-message-ttl"]=2000,
             ["x-dead-letter-exchange"]="",["x-dead-letter-routing-key"]=Queue},cancellationToken:ct);
-        await channel.QueueDeclareAsync(Queue,true,false,false,arguments:new Dictionary<string,object?>{
+        await channel.QueueDeclareAsync(Queue,true,false,false,arguments:new Dictionary<string,object?>(StringComparer.Ordinal){
             ["x-max-length"]=1000,["x-overflow"]="reject-publish",["x-message-ttl"]=45000,
             ["x-dead-letter-exchange"]="",["x-dead-letter-routing-key"]=Dead},cancellationToken:ct);
     }
@@ -38,7 +38,7 @@ public sealed class WatermarkJobQueue(ConnectionFactory factory,WatermarkQueueRe
     }
     public async Task PublishAsync(WatermarkJob job,string queue,CancellationToken ct)
     {
-        if(queue!=Queue && queue!=Retry) throw new ArgumentOutOfRangeException(nameof(queue));
+        if(!string.Equals(queue, Queue, StringComparison.Ordinal) && !string.Equals(queue, Retry, StringComparison.Ordinal)) throw new ArgumentOutOfRangeException(nameof(queue));
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(3));
         await using var connection=await factory.CreateConnectionAsync(timeout.Token);

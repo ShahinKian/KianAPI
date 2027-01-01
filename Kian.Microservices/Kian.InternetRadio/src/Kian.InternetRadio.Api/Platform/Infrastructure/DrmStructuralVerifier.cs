@@ -21,8 +21,8 @@ public sealed class DrmStructuralVerifier(IDrmLicenseProvider provider)
             DrmInventoryValidator.Check(inventory,package.TenantId,package.AssetId,package.ProviderPackageRef,package.Scheme,digest);
             if(inventory.Artifacts.Length>(background?4096:128) || inventory.Artifacts.Sum(x=>(long)x.Length)>(background?8L*1024*1024*1024:128L*1024*1024))
                 throw new InvalidDataException("Structural verification budget exceeded.");
-            if((package.Widevine || package.PlayReady) && !inventory.Artifacts.Any(x=>x.Kind=="dash") ||
-                package.FairPlay && !inventory.Artifacts.Any(x=>x.Kind=="hls"))
+            if((package.Widevine || package.PlayReady) && !inventory.Artifacts.Any(x=>string.Equals(x.Kind, "dash", StringComparison.Ordinal)) ||
+                package.FairPlay && !inventory.Artifacts.Any(x=>string.Equals(x.Kind, "hls", StringComparison.Ordinal)))
                 throw new InvalidDataException("Required manifest missing.");
             int fetched=0;
             var bindings=new List<DrmInventoryValidator.ManifestBinding>();
@@ -32,14 +32,14 @@ public sealed class DrmStructuralVerifier(IDrmLicenseProvider provider)
             {
                 token.ThrowIfCancellationRequested();
                 var bytes=await Fetch(entry);
-                var refs=entry.Kind=="dash"?DrmInventoryValidator.ValidateDash(bytes,inventory,bindings):
+                var refs=string.Equals(entry.Kind, "dash", StringComparison.Ordinal)?DrmInventoryValidator.ValidateDash(bytes,inventory,bindings):
                     DrmInventoryValidator.ValidateHls(bytes,inventory,bindings);
                 used.UnionWith(refs);
                 if(bindings.Count>8192) throw new InvalidDataException("Manifest reference budget exceeded.");
             }
             if(!used.SetEquals(inventory.Artifacts.Where(x=>x.Kind is "init" or "fragment").Select(x=>x.Id)))
                 throw new InvalidDataException("Unreferenced media artifact.");
-            foreach(var entry in inventory.Artifacts.Where(x=>x.Kind=="init"))
+            foreach(var entry in inventory.Artifacts.Where(x=>string.Equals(x.Kind, "init", StringComparison.Ordinal)))
             {
                 token.ThrowIfCancellationRequested();
                 var bytes=await Fetch(entry);
@@ -47,7 +47,7 @@ public sealed class DrmStructuralVerifier(IDrmLicenseProvider provider)
             }
             // In this conservative profile a fragment may be shared only with the same init.
             var links=bindings.GroupBy(x=>x.FragmentId,StringComparer.Ordinal).ToDictionary(x=>x.Key,x=>x.ToArray(),StringComparer.Ordinal);
-            foreach(var entry in inventory.Artifacts.Where(x=>x.Kind=="fragment"))
+            foreach(var entry in inventory.Artifacts.Where(x=>string.Equals(x.Kind, "fragment", StringComparison.Ordinal)))
             {
                 token.ThrowIfCancellationRequested();
                 if(!links.TryGetValue(entry.Id,out var refs) || refs.Select(x=>x.InitId).Distinct(StringComparer.Ordinal).Count()!=1)

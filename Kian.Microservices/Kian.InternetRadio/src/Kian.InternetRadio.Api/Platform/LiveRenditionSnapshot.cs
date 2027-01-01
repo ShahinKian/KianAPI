@@ -14,13 +14,13 @@ internal static class LiveRenditionSnapshot
 
     internal static bool ValidResource(string resource)=>!string.IsNullOrEmpty(resource) && !resource.Any(char.IsControl) &&
         string.Equals(Path.GetFileName(resource),resource,StringComparison.Ordinal) &&
-        (resource=="master.m3u8" || LiveRenditionOutput.ValidResource(resource));
+        (string.Equals(resource, "master.m3u8", StringComparison.Ordinal) || LiveRenditionOutput.ValidResource(resource));
 
     // Every existing component of the trusted volume path must be a real directory, not a link.
     internal static bool SafeDirectory(string path)
     {
         for(DirectoryInfo? directory=new(path);directory is not null;directory=directory.Parent)
-            if(!directory.Exists || (directory.Attributes&FileAttributes.ReparsePoint)!=0)return false;
+            if(!directory.Exists || directory.Attributes.HasFlag(FileAttributes.ReparsePoint))return false;
         return true;
     }
 
@@ -46,7 +46,7 @@ internal static class LiveRenditionSnapshot
         if(!Directory.Exists(path))return true;
         if(!SafeDirectory(path))return false;
         var entries=new DirectoryInfo(path).EnumerateFileSystemInfos().Take(41).ToArray();
-        if(entries.Length>40 || entries.Any(x=>x is not FileInfo || (x.Attributes&FileAttributes.ReparsePoint)!=0 || !ValidResource(x.Name)))return false;
+        if(entries.Length>40 || entries.Any(x=>x is not FileInfo || x.Attributes.HasFlag(FileAttributes.ReparsePoint) || !ValidResource(x.Name)))return false;
         foreach(var entry in entries)entry.Delete();
         Directory.Delete(path,false);
         return true;
@@ -56,7 +56,7 @@ internal static class LiveRenditionSnapshot
     {
         if(!ValidResource(resource) || !SafeDirectory(directory))return null;
         var file=new FileInfo(Path.Combine(directory,resource));
-        if(!file.Exists || (file.Attributes&FileAttributes.ReparsePoint)!=0)return null;
+        if(!file.Exists || file.Attributes.HasFlag(FileAttributes.ReparsePoint))return null;
         var limit=resource.EndsWith(".m3u8",StringComparison.Ordinal)?32768:2*1024*1024;
         if(file.Length<=0 || file.Length>limit)return null;
         await using var stream=new FileStream(file.FullName,FileMode.Open,FileAccess.Read,FileShare.Read,16384,true);
@@ -114,7 +114,7 @@ internal static class LiveRenditionSnapshot
             {
                 // Never recursively delete a directory. Unexpected files or links are left for review.
                 var entries=new DirectoryInfo(staging).EnumerateFileSystemInfos().Take(41).ToArray();
-                if(entries.Length<=40 && entries.All(x=>x is FileInfo && (x.Attributes&FileAttributes.ReparsePoint)==0 && ValidResource(x.Name) && !x.Name.Any(char.IsControl)))
+                if(entries.Length<=40 && entries.All(x=>x is FileInfo && !x.Attributes.HasFlag(FileAttributes.ReparsePoint) && ValidResource(x.Name) && !x.Name.Any(char.IsControl)))
                 {
                     foreach(var entry in entries)entry.Delete();
                     // Staging is a server-generated GUID sibling in the verified private directory.

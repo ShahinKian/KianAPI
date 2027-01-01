@@ -58,7 +58,7 @@ public static class CommercialEndpoints
         var plan = await db.Plans.AsNoTracking().SingleOrDefaultAsync(x => x.Id == input.PlanId && x.Active, ct);
         if (plan is null) return Results.NotFound();
         var start = input.StartsUtc.ToUniversalTime(); var end = start.AddMonths(input.Months);
-        if(!long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor) || actor<=0) return Results.BadRequest();
+        if(!long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var actor) || actor<=0) return Results.BadRequest();
         string? country=null;
         var currency=plan.Currency;
         var monthly=plan.MonthlyPrice;
@@ -70,7 +70,7 @@ public static class CommercialEndpoints
             if(price is null) return Results.NotFound();
             // PlatformAdmin explicitly selects a price; no untrusted buyer-country inference.
             country=price.Country; currency=price.Currency; monthly=price.MonthlyPrice;
-            if(input.ExpectedAmount is null || input.ExpectedCurrency!=currency || input.ExpectedAmount!=monthly*input.Months)
+            if(input.ExpectedAmount is null || !string.Equals(input.ExpectedCurrency, currency, StringComparison.Ordinal) || input.ExpectedAmount!=monthly*input.Months)
                 return Results.Conflict("Price changed.");
         }
         if(!await MarketEndpoints.EligibleAsync(db,tenant,country,currency,ct)) return Results.Conflict("Market not enabled.");
@@ -101,11 +101,11 @@ public static class CommercialEndpoints
             if(rule is null) return Results.NotFound();
             if(!ChargePolicy.TryCalculate(currency,subtotal,rule.DiscountKind,rule.DiscountValue,rule.TaxPercent,out breakdown))
                 return Results.BadRequest();
-            if(input.ExpectedFinalAmount!=breakdown.Total || input.ExpectedCurrency!=currency)
+            if(input.ExpectedFinalAmount!=breakdown.Total || !string.Equals(input.ExpectedCurrency, currency, StringComparison.Ordinal))
                 return Results.Conflict("Final price changed.");
         }
         else if(input.ExpectedFinalAmount is decimal expected && expected!=subtotal) return Results.Conflict("Final price changed.");
-        if(input.ExpectedCurrency is not null && input.ExpectedCurrency!=currency ||
+        if(input.ExpectedCurrency is not null && !string.Equals(input.ExpectedCurrency, currency, StringComparison.Ordinal) ||
             input.ExpectedAmount is decimal expectedBase && expectedBase!=subtotal) return Results.Conflict("Price changed.");
         amount=breakdown.Total;
         if (await db.Subscriptions.AnyAsync(x => x.TenantId == tenant && x.Status == "Active" && x.StartsUtc < end && x.EndsUtc > start, ct))
@@ -156,8 +156,8 @@ public static class CommercialEndpoints
         var balance=row.Amount-paid;
         await tx.CommitAsync(ct);
         return Results.Ok(new{row.Id,row.SubscriptionId,row.Currency,row.Amount,row.Status,row.IssuedUtc,row.DueUtc,
-            recordedPayments=paid,remainingBalance=balance,requiresReconciliation=balance<0||(row.Status=="Paid"&&balance!=0),
-            pendingIntent=pending,canRecordManualPayment=user.IsInRole("Admin")&&row.Status=="Issued"&&balance>0&&!pending,
+            recordedPayments=paid,remainingBalance=balance,requiresReconciliation=balance<0||(string.Equals(row.Status, "Paid", StringComparison.Ordinal)&&balance!=0),
+            pendingIntent=pending,canRecordManualPayment=user.IsInRole("Admin")&&string.Equals(row.Status, "Issued", StringComparison.Ordinal)&&balance>0&&!pending,
             paymentIntentEnabled=config.GetValue<bool>("Commerce:PaymentIntents:Enabled"),onlineCheckoutAvailable=false});
     }
     public sealed record PaymentRequest(decimal Amount, string Reference);
@@ -167,14 +167,14 @@ public static class CommercialEndpoints
         if (!await Allowed(access, user, tenant, ct)) return Results.NotFound();
         if (input.Amount <= 0 || decimal.Round(input.Amount,4) != input.Amount ||
             string.IsNullOrWhiteSpace(input.Reference) || input.Reference.Length > 150 ||
-            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var uid) || uid<=0) return Results.BadRequest();
+            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture, out var uid) || uid<=0) return Results.BadRequest();
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
         var row = await db.Invoices.SingleOrDefaultAsync(x => x.TenantId == tenant && x.Id == invoice, ct);
         if (row is null) return Results.NotFound();
         if(!MoneyPolicy.Valid(row.Currency,input.Amount)) return Results.BadRequest();
         var old = await db.Payments.AsNoTracking().SingleOrDefaultAsync(x => x.Reference == input.Reference, ct);
         if (old is not null) return old.TenantId == tenant && old.InvoiceId == invoice && old.Amount == input.Amount ? Results.NoContent() : Results.Conflict();
-        if (row.Status != "Issued") return Results.Conflict();
+        if (!string.Equals(row.Status, "Issued", StringComparison.Ordinal)) return Results.Conflict();
         if(await db.PaymentIntents.AnyAsync(x=>x.TenantId==tenant && x.InvoiceId==invoice && x.Status=="Pending",ct)) return Results.Conflict("Payment intent pending.");
         var paid = await db.Payments.Where(x => x.TenantId == tenant && x.InvoiceId == invoice).SumAsync(x => x.Amount, ct);
         if (input.Amount > row.Amount - paid) return Results.BadRequest("Payment exceeds balance.");

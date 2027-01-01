@@ -38,10 +38,10 @@ public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbCon
             if(source is null || !Hash(source.Sha256)) throw new InvalidDataException("Source invalid.");
             var attestation=await provider.VerifyAsync(row,source.Sha256!,work);
             if(!attestation.Encrypted || attestation.TenantId!=tenant || attestation.AssetId!=row.AssetId ||
-                attestation.PackageRef!=row.ProviderPackageRef || attestation.Scheme!=row.Scheme ||
+                !string.Equals(attestation.PackageRef, row.ProviderPackageRef, StringComparison.Ordinal) || !string.Equals(attestation.Scheme, row.Scheme, StringComparison.Ordinal) ||
                 attestation.Widevine!=row.Widevine || attestation.PlayReady!=row.PlayReady || attestation.FairPlay!=row.FairPlay ||
                 !string.Equals(attestation.SourceSha256,source.Sha256,StringComparison.OrdinalIgnoreCase) || !Hash(attestation.PackageSha256) ||
-                (row.Status=="Verified" && (!string.Equals(row.PackageSha256,attestation.PackageSha256,StringComparison.OrdinalIgnoreCase) ||
+                (string.Equals(row.Status, "Verified", StringComparison.Ordinal) && (!string.Equals(row.PackageSha256,attestation.PackageSha256,StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(row.SourceSha256,source.Sha256,StringComparison.OrdinalIgnoreCase))))
                 throw new InvalidDataException("Attestation mismatch.");
             async Task Progress(int fetched,int total)
@@ -60,14 +60,14 @@ public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbCon
             if(job.CreatedUtc.AddDays(1)<=DateTimeOffset.UtcNow) throw new InvalidDataException("Job expired.");
             if(job.LeaseUntilUtc<=DateTimeOffset.UtcNow) return;
             row.SourceSha256=source.Sha256!.ToUpperInvariant(); row.PackageSha256=attestation.PackageSha256.ToUpperInvariant();
-            if(row.Status=="Pending") { row.Status="Verified"; row.VerifiedUtc=DateTimeOffset.UtcNow; row.VerifiedBy=job.ActorId; }
+            if(string.Equals(row.Status, "Pending", StringComparison.Ordinal)) { row.Status="Verified"; row.VerifiedUtc=DateTimeOffset.UtcNow; row.VerifiedBy=job.ActorId; }
             DrmStructuralEvidence.Record(row,row.PackageSha256!,job.ActorId,evidence);
             job.Status="Completed"; job.FailureCode=null; job.NextAttemptUtc=null; job.LeaseId=null; job.LeaseUntilUtc=null;
             job.UpdatedUtc=DateTimeOffset.UtcNow;
             db.DrmVerificationAudits.Add(DrmVerificationAudit.Create(job,"Completed",0));
             await db.SaveChangesAsync(work);
         }
-        catch(DbUpdateConcurrencyException) { }
+        catch(DbUpdateConcurrencyException) { /* Another worker won the concurrent update; the next reconciliation reads authoritative state. */ }
         catch(OperationCanceledException) when(operation.IsCancellationRequested && !ct.IsCancellationRequested)
         {
             var reason=await monitor;
@@ -94,7 +94,7 @@ public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbCon
         current.NextAttemptUtc=terminal?null:DateTimeOffset.UtcNow.AddSeconds(30*Math.Pow(2,current.Attempts-1));
         current.LeaseId=null; current.LeaseUntilUtc=null; current.UpdatedUtc=DateTimeOffset.UtcNow;
         db.DrmVerificationAudits.Add(DrmVerificationAudit.Create(current,terminal?"Failed":"RetryScheduled",0));
-        try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { }
+        try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { /* Another worker won the concurrent update; the next reconciliation reads authoritative state. */ }
     }
     private async Task<Exception?> MonitorAsync(Guid tenant,Guid id,Guid lease,long actor,CancellationTokenSource operation,CancellationToken stop)
     {
@@ -122,7 +122,7 @@ public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbCon
                 }
             }
         }
-        catch(OperationCanceledException) when(stop.IsCancellationRequested) { }
+        catch(OperationCanceledException) when(stop.IsCancellationRequested) { /* Cancellation is expected on this shutdown/timeout path. */ }
         catch(Exception ex)
         {
             await operation.CancelAsync();

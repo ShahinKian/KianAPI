@@ -12,7 +12,7 @@ public sealed class SessionWatermarkCache(IConfiguration config,SessionSegmentWa
         SizeLimit=Math.Clamp(config.GetValue<long>("MediaProtection:WatermarkCacheMiB",128),16,1024)*1024*1024,
         ExpirationScanFrequency=TimeSpan.FromSeconds(30)
     });
-    private readonly object gate=new();
+    private readonly System.Threading.Lock gate=new();
     private readonly HashSet<string> inFlight=new(StringComparer.Ordinal);
     private readonly Dictionary<Guid,int> tenants=new();
     public async Task<byte[]?> RenderAsync(byte[] input,PlaybackSession session,Guid variant,string? rendition,string segment,CancellationToken ct,bool worker=false)

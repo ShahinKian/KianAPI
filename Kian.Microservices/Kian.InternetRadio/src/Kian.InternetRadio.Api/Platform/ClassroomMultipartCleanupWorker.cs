@@ -27,11 +27,17 @@ internal sealed class ClassroomMultipartCleanupWorker(IServiceScopeFactory scope
                 {
                     try{await Cleanup(job.TenantId,job.AssetId,stoppingToken);}
                     catch(Exception ex) when(!stoppingToken.IsCancellationRequested)
+                    // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
                     {logger.LogWarning("Capture cleanup failed {AssetId}: {ErrorType}",job.AssetId,ex.GetType().Name);}
+#pragma warning restore S6667
                 }
             }
             catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
+            // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
             catch(Exception ex){logger.LogWarning("Capture cleanup sweep failed: {ErrorType}",ex.GetType().Name);}
+#pragma warning restore S6667
         }
     }
     private async Task Cleanup(Guid tenant,Guid asset,CancellationToken ct)
@@ -52,12 +58,12 @@ internal sealed class ClassroomMultipartCleanupWorker(IServiceScopeFactory scope
             {
                 cmd.CommandText="DECLARE @r int; EXEC @r=sp_getapplock @Resource=@key,@LockMode='Exclusive',@LockOwner='Session',@LockTimeout=0; SELECT @r;";
                 var p=cmd.CreateParameter();p.ParameterName="@key";p.Value=key;cmd.Parameters.Add(p);
-                acquired=Convert.ToInt32(await cmd.ExecuteScalarAsync(token))>=0;
+                acquired=Convert.ToInt32(await cmd.ExecuteScalarAsync(token), System.Globalization.CultureInfo.InvariantCulture)>=0;
             }
             if(!acquired)return;
             var journal=await Due(db,DateTimeOffset.UtcNow).SingleOrDefaultAsync(x=>x.TenantId==tenant && x.AssetId==asset,token);
             var row=await db.Assets.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==asset && x.Status=="Pending",token);
-            if(journal is null || row is null || row.StorageKey!=MultipartMediaStore.Key(tenant,asset))return;
+            if(journal is null || row is null || !string.Equals(row.StorageKey, MultipartMediaStore.Key(tenant,asset), StringComparison.Ordinal))return;
             journal.NextRecoveryUtc=DateTimeOffset.UtcNow.AddHours(1);
             await db.SaveChangesAsync(token);
             var target=router.Resolve(row.StorageLocationCode);
@@ -65,7 +71,7 @@ internal sealed class ClassroomMultipartCleanupWorker(IServiceScopeFactory scope
             if(await store.ObjectSizeAsync(tenant,asset,token) is not null)return;
             if(string.IsNullOrEmpty(journal.UploadId))return; // ambiguous initiation requires operator investigation
             try{await store.AbortAsync(tenant,asset,journal.UploadId,token);}
-            catch(Amazon.S3.AmazonS3Exception ex) when(ex.ErrorCode=="NoSuchUpload"){}
+            catch(Amazon.S3.AmazonS3Exception ex) when(string.Equals(ex.ErrorCode, "NoSuchUpload", StringComparison.Ordinal)){ /* Already aborted or completed; cleanup is idempotent. */ }
             if(await store.ObjectSizeAsync(tenant,asset,token) is not null)return;
             var prefix=$"tenants/{tenant:D}/assets/{asset:D}/";
             if(!await StorageDeletionGuard.IsSafeAsync(target,prefix,token))return;

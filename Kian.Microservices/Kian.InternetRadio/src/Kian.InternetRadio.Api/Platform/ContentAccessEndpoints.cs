@@ -35,7 +35,7 @@ public static class ContentAccessEndpoints
     {
         http.Response.Headers.CacheControl="private, no-store";
         if(!await Allowed(permissions,user,tenant,ct))return Results.NotFound();
-        if(!long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var issuer) || issuer<=0)return Results.NotFound();
+        if(!long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var issuer) || issuer<=0)return Results.NotFound();
         if(input.Mode is not ("Free" or "GrantRequired") || (input.RowVersion is not null && input.RowVersion.Length!=8))return Results.BadRequest();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         if(!await db.Rights.AnyAsync(x=>x.TenantId==tenant && x.ContentId==content,ct))return Results.NotFound();
@@ -51,7 +51,7 @@ public static class ContentAccessEndpoints
             if(input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion))return Results.Conflict();
             row.Mode=input.Mode;
         }
-        if(before!=row.Mode)
+        if(!string.Equals(before, row.Mode, StringComparison.Ordinal))
             db.ContentAccessAudits.Add(new ContentAccessAudit{TenantId=tenant,ContentId=content,ActorId=issuer,
                 Action="Policy",BeforeMode=before,AfterMode=row.Mode,CreatedUtc=DateTimeOffset.UtcNow});
         try{await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);}catch(DbUpdateException){return Results.Conflict();}
@@ -62,7 +62,7 @@ public static class ContentAccessEndpoints
     {
         http.Response.Headers.CacheControl="private, no-store";
         if(!await Allowed(permissions,user,tenant,ct))return Results.NotFound();
-        if(actor<=0 || !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var issuer) || issuer<=0 ||
+        if(actor<=0 || !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var issuer) || issuer<=0 ||
             input.EndsUtc<=input.StartsUtc || input.EndsUtc<=DateTimeOffset.UtcNow ||
             input.EndsUtc-input.StartsUtc>TimeSpan.FromDays(366) || (input.RowVersion is not null && input.RowVersion.Length!=8))return Results.BadRequest();
         if(!await radio.CompanyUsers.AnyAsync(x=>x.UserId==actor && x.Company.PublicId==tenant && x.Company.IsActive && !x.Company.IsDeleted,ct))return Results.NotFound();
@@ -87,7 +87,7 @@ public static class ContentAccessEndpoints
         ClaimsPrincipal user,HttpContext http,CancellationToken ct)
     {
         http.Response.Headers.CacheControl="private, no-store";
-        if(!await Allowed(permissions,user,tenant,ct) || !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var issuer) || issuer<=0)return Results.NotFound();
+        if(!await Allowed(permissions,user,tenant,ct) || !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var issuer) || issuer<=0)return Results.NotFound();
         if(actor<=0)return Results.BadRequest();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await db.ContentAccessGrants.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.ContentId==content && x.UserId==actor,ct);

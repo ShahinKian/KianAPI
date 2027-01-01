@@ -10,7 +10,7 @@ public static class ColdTransitionEligibility
         IConfiguration config,Guid tenant,string kind,Guid replica,CancellationToken ct)
     {
         ColdTransitionSource source;
-        if(kind=="Original")
+        if(string.Equals(kind, "Original", StringComparison.Ordinal))
         {
             var copy=await db.Replicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==replica &&
                 x.Status=="Verified" && x.LeaseId==null && x.VerifiedUtc!=null,ct);
@@ -19,7 +19,7 @@ public static class ColdTransitionEligibility
                 (x.Status=="Queued" || x.Status=="Restoring" || (x.Status=="Available" && x.AvailableUntilUtc>DateTimeOffset.UtcNow)),ct)) return null;
             source=new(copy.AssetId,copy.DestinationCode,MediaReplicaWorker.Key(copy),copy.SizeBytes,1);
         }
-        else if(kind=="HLS")
+        else if(string.Equals(kind, "HLS", StringComparison.Ordinal))
         {
             var copy=await db.VariantReplicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==replica &&
                 x.Purpose=="Archive" && x.Status=="Verified" && x.LeaseId==null && x.VerifiedUtc!=null,ct);
@@ -38,7 +38,7 @@ public static class ColdTransitionEligibility
             await db.Relocations.AnyAsync(x=>x.TenantId==tenant && x.AssetId==source.AssetId && x.Status!="Released",ct)) return null;
         var asset=await db.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==source.AssetId &&
             x.Status=="Ready" && !x.ReprocessRequested && x.ProcessingLeaseId==null,ct);
-        if(asset is null || asset.StorageLocationCode==source.LocationCode) return null;
+        if(asset is null || string.Equals(asset.StorageLocationCode, source.LocationCode, StringComparison.Ordinal)) return null;
         var days=await db.RetentionPolicies.Where(x=>x.TenantId==tenant).Select(x=>(int?)x.ArchiveCandidateDays).SingleOrDefaultAsync(ct)??365;
         if(asset.CreatedUtc>DateTimeOffset.UtcNow.AddDays(-days) ||
             !await library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==asset.ContentId && x.Status=="Archived",ct) ||

@@ -4,14 +4,14 @@ namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 
 public sealed class HlsKeyResponse(byte[] key) : IResult
 {
-    public async Task ExecuteAsync(HttpContext context)
+    public async Task ExecuteAsync(HttpContext httpContext)
     {
         try
         {
-            context.Response.Headers.CacheControl="private, no-store";
-            context.Response.ContentType="application/octet-stream";
-            context.Response.ContentLength=key.Length;
-            await context.Response.Body.WriteAsync(key.AsMemory(),context.RequestAborted);
+            httpContext.Response.Headers.CacheControl="private, no-store";
+            httpContext.Response.ContentType="application/octet-stream";
+            httpContext.Response.ContentLength=key.Length;
+            await httpContext.Response.Body.WriteAsync(key.AsMemory(),httpContext.RequestAborted);
         }
         finally { CryptographicOperations.ZeroMemory(key); }
     }

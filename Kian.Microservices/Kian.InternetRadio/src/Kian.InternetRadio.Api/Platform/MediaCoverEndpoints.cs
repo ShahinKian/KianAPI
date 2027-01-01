@@ -58,7 +58,7 @@ public static class MediaCoverEndpoints
         {
             var ids=await access.Centers(user,tenant).Select(x=>x.PublicId).ToListAsync(ct);
             var now=DateTimeOffset.UtcNow;
-            if (await library.RegionalRights.AnyAsync(g=>g.TenantId==tenant && g.ContentId==content,ct) || item.Status!="Published" || !await library.Publications.AnyAsync(p=>p.TenantId==tenant &&
+            if (await library.RegionalRights.AnyAsync(g=>g.TenantId==tenant && g.ContentId==content,ct) || !string.Equals(item.Status, "Published", StringComparison.Ordinal) || !await library.Publications.AnyAsync(p=>p.TenantId==tenant &&
                 p.ContentId==content && ids.Contains(p.CenterId) && p.Enabled && p.StartUtc<=now &&
                 (p.EndUtc==null || p.EndUtc>now),ct)) return Results.NotFound();
         }
@@ -71,12 +71,12 @@ public static class MediaCoverEndpoints
             var image=await db.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant &&
                 x.ContentId==content && x.Id==cover.AssetId && x.Status=="Ready" &&
                 (x.ContentType=="image/jpeg" || x.ContentType=="image/png" || x.ContentType=="image/webp"),ct);
-            if (image is not null && image.StorageKey==MultipartMediaStore.Key(tenant,image.Id))
+            if (image is not null && string.Equals(image.StorageKey, MultipartMediaStore.Key(tenant,image.Id), StringComparison.Ordinal))
             { key=image.StorageKey; location=image.StorageLocationCode; source="Custom"; }
         }
         if (key is null)
         {
-            var format=item.MediaKind=="Audio"?"Waveform":"Thumbnail";
+            var format=string.Equals(item.MediaKind, "Audio", StringComparison.Ordinal)?"Waveform":"Thumbnail";
             var preview=await (from v in db.Variants.AsNoTracking()
                 join a in db.Assets.AsNoTracking() on new { v.TenantId,Id=v.AssetId } equals new { a.TenantId,a.Id }
                 where v.TenantId==tenant && a.ContentId==content && a.Status=="Ready" && v.Format==format
@@ -84,8 +84,8 @@ public static class MediaCoverEndpoints
             if (preview is not null)
             {
                 var prefix=$"tenants/{tenant:D}/assets/{preview.AssetId:D}/previews/{preview.Id:D}/";
-                var name=format=="Waveform"?"waveform.png":"thumbnail.jpg";
-                if (preview.ObjectPrefix==prefix && preview.ManifestName==name)
+                var name=string.Equals(format, "Waveform", StringComparison.Ordinal)?"waveform.png":"thumbnail.jpg";
+                if (string.Equals(preview.ObjectPrefix, prefix, StringComparison.Ordinal) && string.Equals(preview.ManifestName, name, StringComparison.Ordinal))
                 { key=prefix+name; location=preview.StorageLocationCode; source=format; }
             }
         }

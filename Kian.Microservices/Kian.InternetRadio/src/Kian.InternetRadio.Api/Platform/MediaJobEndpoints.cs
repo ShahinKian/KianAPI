@@ -53,7 +53,7 @@ public static class MediaJobEndpoints
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await db.Assets.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==asset,ct);
         if(row is null) return Results.NotFound();
-        if(row.Status!="Ready" || row.ReprocessRequested || row.ProcessingLeaseId!=null ||
+        if(!string.Equals(row.Status, "Ready", StringComparison.Ordinal) || row.ReprocessRequested || row.ProcessingLeaseId!=null ||
             !row.RowVersion.SequenceEqual(input.RowVersion) ||
             !(row.ContentType.StartsWith("audio/",StringComparison.Ordinal) || row.ContentType.StartsWith("video/",StringComparison.Ordinal))) return Results.Conflict();
         if(!await library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==row.ContentId && x.Status!="Archived",ct))
@@ -88,7 +88,7 @@ public static class MediaJobEndpoints
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var row=await db.Assets.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==asset,ct);
         if (row is null) return Results.NotFound();
-        if (row.Status!="Failed" || row.ProcessingLeaseId!=null || !row.RowVersion.SequenceEqual(input.RowVersion))
+        if (!string.Equals(row.Status, "Failed", StringComparison.Ordinal) || row.ProcessingLeaseId!=null || !row.RowVersion.SequenceEqual(input.RowVersion))
             return Results.Conflict();
         if (!await library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==row.ContentId && x.Status!="Archived",ct))
             return Results.Conflict();

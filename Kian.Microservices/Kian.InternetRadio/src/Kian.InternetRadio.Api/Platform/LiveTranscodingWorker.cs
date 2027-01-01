@@ -9,13 +9,13 @@ namespace Kian.InternetRadio.Api.Platform;
 // No HTTP endpoint can start this worker; orchestration and lease fencing are separate concerns.
 internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUnits)
 {
-    private readonly object gate=new();
+    private readonly System.Threading.Lock gate=new();
     private readonly Dictionary<Guid,int> tenants=new();
     private int used;
 
     internal static int Cost(IReadOnlyList<LiveTranscodingProfiles.Profile> profiles)
     {
-        if(profiles.Count is <1 or >4)throw new ArgumentException("Invalid ladder.");
+        if(profiles.Count is <1 or >4)throw new ArgumentException("Invalid ladder.", nameof(profiles));
         return profiles.Sum(p=>p.Width is int w && p.Height is int h?
             checked((int)Math.Max(1,((long)w*h+230399)/230400)):1);
     }
@@ -52,14 +52,15 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
     internal static IReadOnlyList<string> Arguments(Guid tenant,Guid channel,Guid source,
         LiveTranscodingProfiles.Profile profile)
     {
-        if(tenant==Guid.Empty || channel==Guid.Empty || source==Guid.Empty)
-            throw new ArgumentException("Invalid source scope.");
+        if(tenant==Guid.Empty)throw new ArgumentException("Invalid source scope.", nameof(tenant));
+        if(channel==Guid.Empty)throw new ArgumentException("Invalid source scope.", nameof(channel));
+        if(source==Guid.Empty)throw new ArgumentException("Invalid source scope.", nameof(source));
         var video=profile.Width.HasValue;
         if(profile.AudioKbps is <64 or >192 ||
             (video && (profile.Width is <2 or >1920 || profile.Height is null or <2 or >1080 ||
             profile.Width%2!=0 || profile.Height%2!=0 || profile.VideoKbps is <400 or >4000 || profile.FramesPerSecond!=30)) ||
             (!video && (profile.Height.HasValue || profile.FramesPerSecond.HasValue || profile.VideoKbps!=0)))
-            throw new ArgumentException("Invalid rendition.");
+            throw new ArgumentException("Invalid rendition.", nameof(profile));
         static string N(int n)=>n.ToString(CultureInfo.InvariantCulture);
         var args=new List<string>{"-nostdin","-v","error","-protocol_whitelist","rtmp,tcp",
             "-rw_timeout","5000000","-i",$"rtmp://127.0.0.1:1935/live/{tenant:N}/{channel:N}/{source:N}",
@@ -116,7 +117,7 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
                     timer.Restart();
                 }
             }
-            if(task.IsCompletedSuccessfully && reason!="LeaseLost" && !watchdog.IsCancellationRequested)
+            if(task.IsCompletedSuccessfully && !string.Equals(reason, "LeaseLost", StringComparison.Ordinal) && !watchdog.IsCancellationRequested)
                 reason=await task && await admission.IsCurrentAsync(tenant,channel,publisher,lease,worker,stop.Token,source)?"Completed":"Failed";
             else if(task.IsFaulted)await task;
             else if(task.IsCanceled)reason="Cancelled";
@@ -126,7 +127,7 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
         {
             await stop.CancelAsync();
             try{if(task is not null)await task;}
-            catch(OperationCanceledException) when(stop.IsCancellationRequested){}
+            catch(OperationCanceledException) when(stop.IsCancellationRequested){ /* Cancellation is expected on this shutdown/timeout path. */ }
             finally
             {
                 using var cleanup=new CancellationTokenSource(TimeSpan.FromSeconds(3));
@@ -163,7 +164,7 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
         finally
         {
             await stop.CancelAsync();
-            try{await task;}catch(OperationCanceledException) when(stop.IsCancellationRequested){}
+            try{await task;}catch(OperationCanceledException) when(stop.IsCancellationRequested){ /* Cancellation is expected on this shutdown/timeout path. */ }
         }
     }
 
@@ -176,7 +177,7 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
         {
             if(relaySecret.Length!=64 || !relaySecret.All(char.IsAsciiHexDigit) || lease is null || worker is null ||
                 lease==Guid.Empty || worker==Guid.Empty)
-                throw new ArgumentException("Invalid relay credentials.");
+                throw new ArgumentException("Invalid relay credentials.", nameof(relaySecret));
             var input=args.IndexOf("-i")+1;
             args[input]+=$"?user=kian-transcoder-{lease.Value:N}-{worker.Value:N}&pass={relaySecret}";
         }

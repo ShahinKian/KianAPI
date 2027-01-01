@@ -23,7 +23,7 @@ internal static class LiveAdDelivery
         const string suffix="/original";
         if(string.IsNullOrEmpty(key) || key.Length!=prefix.Length+36+suffix.Length || !key.StartsWith(prefix,StringComparison.Ordinal) || !key.EndsWith(suffix,StringComparison.Ordinal))return null;
         var id=key[prefix.Length..^suffix.Length];
-        return Guid.TryParseExact(id,"D",out var asset) && asset!=Guid.Empty && key==$"{prefix}{asset:D}{suffix}"?asset:null;
+        return Guid.TryParseExact(id,"D",out var asset) && asset!=Guid.Empty && string.Equals(key, $"{prefix}{asset:D}{suffix}", StringComparison.Ordinal)?asset:null;
     }
 
     private static async Task<Authorized?> Authorize(Guid tenant,Guid channel,Guid session,Guid delivery,StreamingDbContext db,
@@ -35,7 +35,7 @@ internal static class LiveAdDelivery
         if(parent is null)return null;
         var now=DateTimeOffset.UtcNow;var actor=AudienceEntitlement.Actor(user);
         var policy=await ads.AdvertisingPolicyRows.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.CenterId==parent.CenterId && x.Enabled,ct);
-        if(policy is null || policy.Mode=="AdFree")return null;
+        if(policy is null || string.Equals(policy.Mode, "AdFree", StringComparison.Ordinal))return null;
         var row=await (from d in ads.AdDeliveryRows.AsNoTracking()
             join c in ads.AdCreativeRows.AsNoTracking() on d.CreativeId equals c.Id
             join p in ads.AdCampaignRows.AsNoTracking() on d.CampaignId equals p.Id
@@ -73,7 +73,7 @@ internal static class LiveAdDelivery
         var allowed=config.GetSection("LiveStreaming:Advertising:AllowedAssetIds").Get<Guid[]>()??[];
         if(!allowed.Contains(grant.Asset))return Results.NotFound();
         var asset=await assets.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==grant.Asset && x.TenantId==tenant && x.Status=="Ready" && x.StorageKey==grant.Creative.MediaKey,ct);
-        if(asset is null || !asset.ContentType.StartsWith(grant.Creative.MediaKind=="Audio"?"audio/":"video/",StringComparison.Ordinal) ||
+        if(asset is null || !asset.ContentType.StartsWith(string.Equals(grant.Creative.MediaKind, "Audio", StringComparison.Ordinal)?"audio/":"video/",StringComparison.Ordinal) ||
             asset.DurationMilliseconds is not long duration || duration<=0 || Math.Abs(duration-grant.Creative.DurationSeconds*1000L)>1000)return Results.NotFound();
         if(!await library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==asset.ContentId && !x.ClassroomPrivate,ct))return Results.NotFound();
         if(await DrmProtection.IsRequiredAsync(library,tenant,ct) || HlsSessionEncryption.Enabled(config) ||
@@ -114,11 +114,11 @@ internal static class LiveAdDelivery
         if(grant is null)return Results.NotFound();
         await using var tx=await ads.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var events=await ads.AdPlaybackEventRows.AsNoTracking().Where(x=>x.DeliveryId==delivery).ToListAsync(ct);
-        if(events.Any(x=>x.EventType==input.Type))return Results.NoContent();
-        var start=events.SingleOrDefault(x=>x.EventType=="Start");
+        if(events.Any(x=>string.Equals(x.EventType, input.Type, StringComparison.Ordinal)))return Results.NoContent();
+        var start=events.SingleOrDefault(x=>string.Equals(x.EventType, "Start", StringComparison.Ordinal));
         var now=DateTimeOffset.UtcNow;
         if(!ValidEvent(input.Type,input.PositionSeconds,grant.Creative.DurationSeconds,(now-(start?.CreatedUtc??grant.Delivery.CreatedUtc)).TotalSeconds,
-            start is not null,events.Any(x=>x.EventType=="Complete" || x.EventType=="Skip")))return Results.BadRequest();
+            start is not null,events.Any(x=>string.Equals(x.EventType, "Complete", StringComparison.Ordinal) || string.Equals(x.EventType, "Skip", StringComparison.Ordinal))))return Results.BadRequest();
         ads.AdPlaybackEventRows.Add(new AdPlaybackEvent{DeliveryId=delivery,EventType=input.Type,PositionSeconds=input.PositionSeconds,CreatedUtc=now});
         await ads.SaveChangesAsync(ct);await tx.CommitAsync(ct);return Results.NoContent();
     }

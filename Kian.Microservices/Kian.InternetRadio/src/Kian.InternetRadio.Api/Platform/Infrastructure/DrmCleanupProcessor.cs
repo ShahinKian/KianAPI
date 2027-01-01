@@ -31,11 +31,11 @@ public sealed class DrmCleanupProcessor(LibraryDbContext db,IDrmLicenseProvider 
         }
         catch(Exception) when(!ct.IsCancellationRequested) { outcome="Pending"; }
         if(row.LeaseUntilUtc<=DateTimeOffset.UtcNow) return;
-        row.CleanupStatus=outcome=="Cleaned"?"Cleaned":outcome=="Protected" || row.CleanupAttempts>=8?"Attention":"Pending";
-        row.CleanupNextUtc=row.CleanupStatus=="Pending"?DateTimeOffset.UtcNow.AddSeconds(Math.Min(3600,30*Math.Pow(2,row.CleanupAttempts-1))):null;
-        row.CleanupCompletedUtc=row.CleanupStatus=="Cleaned"?DateTimeOffset.UtcNow:null;
+        row.CleanupStatus=string.Equals(outcome, "Cleaned", StringComparison.Ordinal)?"Cleaned":string.Equals(outcome, "Protected", StringComparison.Ordinal) || row.CleanupAttempts>=8?"Attention":"Pending";
+        row.CleanupNextUtc=string.Equals(row.CleanupStatus, "Pending", StringComparison.Ordinal)?DateTimeOffset.UtcNow.AddSeconds(Math.Min(3600,30*Math.Pow(2,row.CleanupAttempts-1))):null;
+        row.CleanupCompletedUtc=string.Equals(row.CleanupStatus, "Cleaned", StringComparison.Ordinal)?DateTimeOffset.UtcNow:null;
         row.LeaseId=null; row.LeaseUntilUtc=null; row.UpdatedUtc=DateTimeOffset.UtcNow;
         db.DrmPackagingAudits.Add(DrmPackagingAudit.Create(row,"Cleanup"+row.CleanupStatus,null));
-        try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { }
+        try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { /* Another worker won the concurrent update; the next reconciliation reads authoritative state. */ }
     }
 }

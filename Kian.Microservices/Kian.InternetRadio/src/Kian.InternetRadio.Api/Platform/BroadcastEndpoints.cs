@@ -24,7 +24,7 @@ public static class BroadcastEndpoints
     }
 
     private static long Uid(ClaimsPrincipal user) =>
-        long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var uid) ? uid : 0;
+        long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture, out var uid) ? uid : 0;
 
     private static async Task<LiveChannel?> Channel(Guid tenant, Guid channel, StreamingDbContext db,
         TenantAccess access, ClaimsPrincipal user, bool owner, CancellationToken ct)
@@ -57,7 +57,7 @@ public static class BroadcastEndpoints
         if (ch.AllowAds && ads is null) return Results.StatusCode(503);
         var policy = ads is null ? null : await ads.AdvertisingPolicyRows.AsNoTracking().SingleOrDefaultAsync(
             x => x.TenantId == tenant && x.CenterId == ch.CenterId, ct);
-        var enabled = ch.AllowAds && policy is { Enabled: true } && policy.Mode != "AdFree";
+        var enabled = ch.AllowAds && policy is { Enabled: true } && !string.Equals(policy.Mode, "AdFree", StringComparison.Ordinal);
         var plan = BroadcastAdPlanner.Create(input.NetSeconds, enabled ? policy!.MidRollSeconds : 0,
             input.BreakSeconds, enabled && policy!.PreRoll, enabled && policy!.PostRoll,
             enabled ? policy!.MinContentSeconds : 0, enabled ? input.MaxBreaks : 0);
@@ -121,8 +121,8 @@ public static class BroadcastEndpoints
                 (s.AllowAds && !ch.AllowAds)) return "Invalid slot metadata.";
             var recorded = s.Kind is "Recorded" or "Music" or "Jingle" or "Filler";
             if (!(recorded || s.Kind is "Live" or "Advertisement" or "AdBreak")) return "Unknown slot kind.";
-            if (recorded != s.AssetId.HasValue || (s.Kind == "Live") != s.SourceId.HasValue ||
-                (s.Kind == "Advertisement") != s.CreativeId.HasValue ||
+            if (recorded != s.AssetId.HasValue || (string.Equals(s.Kind, "Live", StringComparison.Ordinal)) != s.SourceId.HasValue ||
+                (string.Equals(s.Kind, "Advertisement", StringComparison.Ordinal)) != s.CreativeId.HasValue ||
                 (s.Kind is "Live" or "AdBreak") && !s.FallbackAssetId.HasValue) return "Invalid source combination.";
             if (!recorded && s.InPointMilliseconds != 0) return "Invalid in-point.";
             if (s.SourceId is Guid source && !await db.LiveSourceRows.AnyAsync(x => x.Id == source && x.ChannelId == ch.Id && x.Enabled, ct))
@@ -132,7 +132,7 @@ public static class BroadcastEndpoints
                 if (media is null || library is null) return "Media/library database unavailable.";
                 var asset = await media.Assets.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id && x.TenantId == plan.TenantId &&
                     x.Status == "Ready", ct);
-                if (asset is null || !asset.ContentType.StartsWith(ch.MediaKind == "Audio" ? "audio/" : "video/", StringComparison.Ordinal))
+                if (asset is null || !asset.ContentType.StartsWith(string.Equals(ch.MediaKind, "Audio", StringComparison.Ordinal) ? "audio/" : "video/", StringComparison.Ordinal))
                     return "Media unavailable or incompatible.";
                 if (!await library.Contents.AnyAsync(c=>c.TenantId==plan.TenantId && c.Id==asset.ContentId && !c.ClassroomPrivate && c.Status=="Published",ct) ||
                     await library.RegionalRights.AnyAsync(g=>g.TenantId==plan.TenantId && g.ContentId==asset.ContentId,ct) || !await library.Rights.AnyAsync(r => r.TenantId == plan.TenantId && r.ContentId == asset.ContentId &&
@@ -164,7 +164,7 @@ public static class BroadcastEndpoints
         if (input.Slots is null || input.Slots.Length > 2000 || input.Slots.Any(s=>s is null) || input.RowVersion is not {Length:8}) return Results.BadRequest();
         var row = await Plan(tenant, plan, db, access, user, ct, TenantPermissions.BroadcastEdit, permissions);
         if (row is null) return Results.NotFound();
-        if (row.Status != "Draft" || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
+        if (!string.Equals(row.Status, "Draft", StringComparison.Ordinal) || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
         var ch = await Channel(tenant, row.ChannelId, db, access, user, false, ct);
         if (ch is null) return Results.NotFound();
         var slots = input.Slots.Select(s => new BroadcastSlot { PlanId = plan, Title = s.Title, Kind = s.Kind,
@@ -204,7 +204,7 @@ public static class BroadcastEndpoints
     {
         var row = await Plan(tenant, plan, db, access, user, ct, TenantPermissions.BroadcastApprove, permissions);
         if (row is null) return Results.NotFound();
-        if (row.Status != "Draft") return Results.Conflict();
+        if (!string.Equals(row.Status, "Draft", StringComparison.Ordinal)) return Results.Conflict();
         var ch = await Channel(tenant, row.ChannelId, db, access, user, false, ct);
         if (ch is null) return Results.NotFound();
         var slots = await db.BroadcastSlots.AsNoTracking().Where(x => x.PlanId == plan).ToListAsync(ct);
@@ -220,7 +220,7 @@ public static class BroadcastEndpoints
     {
         var row = await Plan(tenant, plan, db, access, user, ct, TenantPermissions.BroadcastPublish, permissions);
         if (row is null) return Results.NotFound();
-        if (row.Status != "Approved" || row.EndUtc <= DateTimeOffset.UtcNow) return Results.Conflict();
+        if (!string.Equals(row.Status, "Approved", StringComparison.Ordinal) || row.EndUtc <= DateTimeOffset.UtcNow) return Results.Conflict();
         var ch = await Channel(tenant, row.ChannelId, db, access, user, false, ct);
         if (ch is not { Enabled: true }) return Results.NotFound();
         var slots = await db.BroadcastSlots.AsNoTracking().Where(x => x.PlanId == plan).ToListAsync(ct);
@@ -280,7 +280,7 @@ public static class BroadcastEndpoints
             !await db.BroadcastSlots.AnyAsync(x => x.PlanId == plan && x.Id == input.SlotId, ct)) return Results.BadRequest();
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
         var old = await db.BroadcastExecutions.AsNoTracking().SingleOrDefaultAsync(x => x.EventId == input.EventId, ct);
-        if (old is not null) return old.PlanId == plan && old.SlotId == input.SlotId && old.EventType == input.Type ? Results.NoContent() : Results.Conflict();
+        if (old is not null) return old.PlanId == plan && old.SlotId == input.SlotId && string.Equals(old.EventType, input.Type, StringComparison.Ordinal) ? Results.NoContent() : Results.Conflict();
         db.BroadcastExecutions.Add(new BroadcastExecution { PlanId = plan, SlotId = input.SlotId, EventId = input.EventId,
             EventType = input.Type, ActualUtc = input.ActualUtc.ToUniversalTime(), RecordedUtc = DateTimeOffset.UtcNow,
             Detail = input.Detail, RecordedBy = Uid(user) });

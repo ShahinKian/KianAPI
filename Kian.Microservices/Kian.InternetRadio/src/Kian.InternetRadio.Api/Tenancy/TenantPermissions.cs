@@ -32,7 +32,7 @@ public sealed class TenantPermissionService(TenantAccess access, Kian.InternetRa
         Guid? center, CancellationToken ct)
     {
         if (!TenantPermissions.IsKnown(permission) ||
-            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var uid) || uid <= 0 ||
+            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture, out var uid) || uid <= 0 ||
             !await access.Companies(user).AnyAsync(x => x.PublicId == tenant, ct)) return false;
         if (center is Guid centerId && !await access.Centers(user, tenant).AnyAsync(x => x.PublicId == centerId, ct))
             return false;

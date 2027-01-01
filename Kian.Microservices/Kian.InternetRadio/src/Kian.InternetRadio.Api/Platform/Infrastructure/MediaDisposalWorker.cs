@@ -17,7 +17,10 @@ public sealed class MediaDisposalWorker(IServiceScopeFactory scopes,MediaStorage
             {
                 try { await SweepAsync(stoppingToken); }
                 catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested) { break; }
+                // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
                 catch(Exception ex) { logger.LogWarning("Disposal sweep failed: {ErrorType}",ex.GetType().Name); }
+#pragma warning restore S6667
             }
         } while(await timer.WaitForNextTickAsync(stoppingToken));
     }
@@ -58,6 +61,9 @@ public sealed class MediaDisposalWorker(IServiceScopeFactory scopes,MediaStorage
             logger.LogInformation("Disposal batch {DisposalId}: {Status}",id,(result as IStatusCodeHttpResult)?.StatusCode);
         }
         catch(Exception ex) when(!ct.IsCancellationRequested)
+        // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
         { logger.LogWarning("Disposal batch {DisposalId} failed: {ErrorType}",id,ex.GetType().Name); }
+#pragma warning restore S6667
     }
 }

@@ -20,7 +20,7 @@ public static class DrmVerificationEndpoints
         ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
     {
         if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
-        if(!long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor) || actor<=0 ||
+        if(!long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var actor) || actor<=0 ||
             input.RequestId==Guid.Empty || input.PackageId==Guid.Empty || input.RowVersion is not {Length:8}) return Results.BadRequest();
         if(!config.GetValue<bool>("MediaProtection:Drm:VerificationQueueEnabled")) return Results.StatusCode(503);
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
@@ -49,7 +49,7 @@ public static class DrmVerificationEndpoints
 
     public sealed record VersionRequest(byte[] RowVersion);
     public sealed record RetryRequest(Guid RequestId,byte[] RowVersion);
-    private static long Actor(ClaimsPrincipal user)=>long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var id)?id:0;
+    private static long Actor(ClaimsPrincipal user)=>long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var id)?id:0;
     private static async Task<IResult> List(Guid tenant,LibraryDbContext db,TenantAccess access,ClaimsPrincipal user,
         CancellationToken ct,int page=1,int size=25)
     {

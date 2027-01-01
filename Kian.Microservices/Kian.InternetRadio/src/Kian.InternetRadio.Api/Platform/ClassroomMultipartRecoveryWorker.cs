@@ -32,7 +32,10 @@ internal sealed class ClassroomMultipartRecoveryWorker(IServiceScopeFactory scop
                 {
                     try{await Recover(job,stoppingToken);}
                     catch(Exception ex) when(!stoppingToken.IsCancellationRequested)
+                    // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
                     {logger.LogWarning("Classroom multipart recovery failed for {AssetId}: {ErrorType}",job.AssetId,ex.GetType().Name);}
+#pragma warning restore S6667
                     finally
                     {
                         if(!stoppingToken.IsCancellationRequested)
@@ -42,7 +45,10 @@ internal sealed class ClassroomMultipartRecoveryWorker(IServiceScopeFactory scop
                 }
             }
             catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
+            // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
             catch(Exception ex){logger.LogWarning("Classroom multipart sweep failed: {ErrorType}",ex.GetType().Name);}
+#pragma warning restore S6667
         }
     }
     private async Task Recover(MediaMultipartUpload job,CancellationToken ct)
@@ -78,7 +84,7 @@ internal sealed class ClassroomMultipartRecoveryWorker(IServiceScopeFactory scop
         await using var source=await ClassroomCaptureImport.OpenSource(path,asset.SizeBytes,token);
         if(source is null)return;
         var digest=Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(source,token)).ToLowerInvariant();
-        if(digest!=job.ServerSourceSha256)return;
+        if(!string.Equals(digest, job.ServerSourceSha256, StringComparison.Ordinal))return;
         source.Position=0;
         var result=await DurableCaptureMultipart.Transfer(asset.TenantId,asset.ContentId,asset.Id,asset.Name,asset.ContentType,
             asset.SizeBytes,source,digest,db,library,router,quota,config,token,true,Allowed);

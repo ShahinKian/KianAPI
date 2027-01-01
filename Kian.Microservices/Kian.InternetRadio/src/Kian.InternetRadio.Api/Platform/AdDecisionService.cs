@@ -13,25 +13,25 @@ public sealed class AdDecisionService(AdvertisingDbContext db)
         var now = DateTimeOffset.UtcNow;
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
         var policy = await db.AdvertisingPolicyRows.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == tenant && x.CenterId == center, ct);
-        if (policy is null || !policy.Enabled || policy.Mode == "AdFree" || request.MaximumAdSeconds is <1 or >600) return null;
+        if (policy is null || !policy.Enabled || string.Equals(policy.Mode, "AdFree", StringComparison.Ordinal) || request.MaximumAdSeconds is <1 or >600) return null;
         var existing = await db.AdDeliveryRows.AsNoTracking().SingleOrDefaultAsync(x =>
             x.TenantId == tenant && x.UserId == userId && x.SessionId == request.SessionId && x.BreakKey == request.BreakKey, ct);
         if (existing is not null)
         {
-            if (existing.CenterId != center || existing.Placement != request.Placement || existing.ExpiresUtc <= now) return null;
+            if (existing.CenterId != center || !string.Equals(existing.Placement, request.Placement, StringComparison.Ordinal) || existing.ExpiresUtc <= now) return null;
             var old = await db.AdCreativeRows.AsNoTracking().SingleOrDefaultAsync(x => x.Id == existing.CreativeId, ct);
             var current=await db.AdCampaignRows.AsNoTracking().AnyAsync(x=>x.Id==existing.CampaignId && x.Active && x.Approved && x.StartUtc<=now && x.EndUtc>now &&
                 (x.OwnerTenantId==null || x.OwnerTenantId==tenant) && (policy.Mode!="TenantExclusive" || x.OwnerTenantId==tenant) &&
                 (policy.Mode!="PlatformExclusive" || x.OwnerTenantId==null) && db.AdvertiserRows.Any(a=>a.Id==x.AdvertiserId && a.Active && a.OwnerTenantId==x.OwnerTenantId),ct);
             return !current || old is null || old.CampaignId!=existing.CampaignId || !old.Active || !old.Approved || old.DurationSeconds>Math.Min(policy.MaxAdSeconds,request.MaximumAdSeconds) ? null : new(existing.Id, old.Id, old.DurationSeconds, existing.ExpiresUtc);
         }
-        if(request.Placement=="Live" && await db.AdDeliveryRows.AnyAsync(x=>x.TenantId==tenant && x.CenterId==center && x.UserId==userId && x.Placement=="Live" && x.CreatedUtc>now.AddSeconds(-Math.Max(60,policy.MidRollSeconds)),ct))return null;
-        if (request.Placement == "Mid" && (request.ContentDurationSeconds < policy.MinContentSeconds ||
+        if(string.Equals(request.Placement, "Live", StringComparison.Ordinal) && await db.AdDeliveryRows.AnyAsync(x=>x.TenantId==tenant && x.CenterId==center && x.UserId==userId && x.Placement=="Live" && x.CreatedUtc>now.AddSeconds(-Math.Max(60,policy.MidRollSeconds)),ct))return null;
+        if (string.Equals(request.Placement, "Mid", StringComparison.Ordinal) && (request.ContentDurationSeconds < policy.MinContentSeconds ||
             !request.BreakKey.StartsWith("mid-", StringComparison.Ordinal) ||
-            !int.TryParse(request.BreakKey.AsSpan(4), out var offset) || offset <= 0 ||
+            !int.TryParse(request.BreakKey.AsSpan(4), System.Globalization.CultureInfo.InvariantCulture, out var offset) || offset <= 0 ||
             offset >= request.ContentDurationSeconds || policy.MidRollSeconds <= 0 || offset % policy.MidRollSeconds != 0)) return null;
-        if (request.Placement == "Pre" && !policy.PreRoll || request.Placement == "Mid" && policy.MidRollSeconds <= 0 ||
-            request.Placement == "Post" && !policy.PostRoll) return null;
+        if (string.Equals(request.Placement, "Pre", StringComparison.Ordinal) && !policy.PreRoll || string.Equals(request.Placement, "Mid", StringComparison.Ordinal) && policy.MidRollSeconds <= 0 ||
+            string.Equals(request.Placement, "Post", StringComparison.Ordinal) && !policy.PostRoll) return null;
         var categories = await db.ContextCategoryRows.Where(x => x.TenantId == tenant && x.CenterId == center &&
             (x.ContentId == null || x.ContentId == request.ContentId) && db.AdCategoryRows.Any(c=>c.Id==x.CategoryId && c.Active)).Select(x => x.CategoryId).Distinct().ToListAsync(ct);
         // Expand mapped child categories to their active ancestors.
@@ -68,10 +68,10 @@ public sealed class AdDecisionService(AdvertisingDbContext db)
             orderby campaign.Priority descending, campaign.Id, creative.Id
             select new { Campaign = campaign, Creative = creative }).Take(200).ToListAsync(ct);
         // Shared allocation is probabilistic, not a contractual guarantee of delivered inventory.
-        var platformFirst = policy.Mode == "PlatformPriority" ||
-            (policy.Mode == "Shared" && System.Security.Cryptography.RandomNumberGenerator.GetInt32(100) < policy.PlatformShare);
-        var eligible = candidates.Where(x => policy.Mode != "PlatformExclusive" || x.Campaign.OwnerTenantId == null)
-            .Where(x => policy.Mode != "TenantExclusive" || x.Campaign.OwnerTenantId == tenant)
+        var platformFirst = string.Equals(policy.Mode, "PlatformPriority", StringComparison.Ordinal) ||
+            (string.Equals(policy.Mode, "Shared", StringComparison.Ordinal) && System.Security.Cryptography.RandomNumberGenerator.GetInt32(100) < policy.PlatformShare);
+        var eligible = candidates.Where(x => !string.Equals(policy.Mode, "PlatformExclusive", StringComparison.Ordinal) || x.Campaign.OwnerTenantId == null)
+            .Where(x => !string.Equals(policy.Mode, "TenantExclusive", StringComparison.Ordinal) || x.Campaign.OwnerTenantId == tenant)
             .OrderByDescending(x => (x.Campaign.OwnerTenantId == null) == platformFirst)
             .ThenByDescending(x => x.Campaign.Priority)
             .ThenBy(x => -Math.Log((System.Security.Cryptography.RandomNumberGenerator.GetInt32(1, int.MaxValue) / (double)int.MaxValue)) / x.Campaign.Weight);
@@ -81,7 +81,7 @@ public sealed class AdDecisionService(AdvertisingDbContext db)
             var issued = await db.AdDeliveryRows.LongCountAsync(x => x.CampaignId == campaign.Id, ct);
             if (campaign.MaxImpressions is long maximum && issued >= maximum) continue;
             // Conservative reservation: issued decisions count against the cap, not billable impressions.
-            if (campaign.Budget is decimal budget && campaign.PricingModel == "CPM" &&
+            if (campaign.Budget is decimal budget && string.Equals(campaign.PricingModel, "CPM", StringComparison.Ordinal) &&
                 (issued + 1) * campaign.UnitPrice / 1000m > budget) continue;
             if (campaign.Budget != null && campaign.PricingModel is not ("CPM" or "Fixed")) continue;
             if (policy.FrequencyCap > 0 && await db.AdDeliveryRows.CountAsync(x => x.CampaignId == campaign.Id &&

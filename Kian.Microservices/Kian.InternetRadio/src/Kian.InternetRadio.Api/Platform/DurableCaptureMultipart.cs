@@ -24,7 +24,7 @@ internal static class DurableCaptureMultipart
             {
                 cmd.CommandText="DECLARE @r int; EXEC @r=sp_getapplock @Resource=@key,@LockMode='Exclusive',@LockOwner='Session',@LockTimeout=0; SELECT @r;";
                 var p=cmd.CreateParameter();p.ParameterName="@key";p.Value=key;cmd.Parameters.Add(p);
-                acquired=Convert.ToInt32(await cmd.ExecuteScalarAsync(ct))>=0;
+                acquired=Convert.ToInt32(await cmd.ExecuteScalarAsync(ct), System.Globalization.CultureInfo.InvariantCulture)>=0;
             }
             if(!acquired)return Results.Conflict("Capture transfer already active.");
             var row=await db.Assets.SingleOrDefaultAsync(x=>x.Id==asset,ct);
@@ -44,8 +44,8 @@ internal static class DurableCaptureMultipart
                 db.Assets.Add(row);db.MultipartUploads.Add(journal);
                 await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);
             }
-            if(row.TenantId!=tenant || row.ContentId!=content || row.SizeBytes!=length || row.StorageKey!=MultipartMediaStore.Key(tenant,asset) ||
-                row.Status!="Pending" || journal?.ServerSourceSha256!=digest)return Results.Conflict("Capture journal mismatch.");
+            if(row.TenantId!=tenant || row.ContentId!=content || row.SizeBytes!=length || !string.Equals(row.StorageKey, MultipartMediaStore.Key(tenant,asset), StringComparison.Ordinal) ||
+                !string.Equals(row.Status, "Pending", StringComparison.Ordinal) || !string.Equals(journal?.ServerSourceSha256, digest, StringComparison.Ordinal))return Results.Conflict("Capture journal mismatch.");
             if(journal.ExpiresUtc<=DateTimeOffset.UtcNow)return Results.StatusCode(410);
             if(recoveryOnly)
             {

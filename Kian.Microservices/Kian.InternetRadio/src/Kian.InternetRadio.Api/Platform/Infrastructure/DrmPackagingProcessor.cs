@@ -43,7 +43,7 @@ public sealed class DrmPackagingProcessor(LibraryDbContext db,MediaAssetDbContex
             {
                 row.Status="Failed"; row.FailureCode="DeadlineExceeded";
             }
-            else if(receipt.Status=="Completed")
+            else if(string.Equals(receipt.Status, "Completed", StringComparison.Ordinal))
             {
                 if(await db.DrmPackages.AnyAsync(x=>x.TenantId==tenant && x.ProviderCode==row.ProviderCode &&
                     x.ProviderPackageRef==receipt.PackageRef,token))
@@ -56,9 +56,9 @@ public sealed class DrmPackagingProcessor(LibraryDbContext db,MediaAssetDbContex
                     db.DrmPackages.Add(package); row.PackageId=package.Id; row.Status="Completed";
                 }
             }
-            else { row.Status=receipt.Status; if(row.Status=="Failed") row.FailureCode="ProviderFailed"; }
+            else { row.Status=receipt.Status; if(string.Equals(row.Status, "Failed", StringComparison.Ordinal)) row.FailureCode="ProviderFailed"; }
             row.ConsecutiveFailures=0;
-            row.NextAttemptUtc=row.Status=="Processing"?DateTimeOffset.UtcNow.AddSeconds(30):null;
+            row.NextAttemptUtc=string.Equals(row.Status, "Processing", StringComparison.Ordinal)?DateTimeOffset.UtcNow.AddSeconds(30):null;
             row.LeaseId=null; row.LeaseUntilUtc=null; row.UpdatedUtc=DateTimeOffset.UtcNow;
             ScheduleCleanup(row);
             db.DrmPackagingAudits.Add(DrmPackagingAudit.Create(row,row.Status,null));
@@ -78,10 +78,10 @@ public sealed class DrmPackagingProcessor(LibraryDbContext db,MediaAssetDbContex
         if(row.LeaseUntilUtc<=DateTimeOffset.UtcNow) return 409;
         row.ConsecutiveFailures++;
         if(terminal || row.ConsecutiveFailures>=5) { row.Status="Failed"; row.FailureCode=reason??"RetryExhausted"; }
-        row.NextAttemptUtc=row.Status=="Failed"?null:DateTimeOffset.UtcNow.AddSeconds(Math.Min(300,15*Math.Pow(2,row.ConsecutiveFailures-1)));
+        row.NextAttemptUtc=string.Equals(row.Status, "Failed", StringComparison.Ordinal)?null:DateTimeOffset.UtcNow.AddSeconds(Math.Min(300,15*Math.Pow(2,row.ConsecutiveFailures-1)));
         row.LeaseId=null; row.LeaseUntilUtc=null; row.UpdatedUtc=DateTimeOffset.UtcNow;
         ScheduleCleanup(row);
-        db.DrmPackagingAudits.Add(DrmPackagingAudit.Create(row,row.Status=="Failed"?"Failed":"RetryScheduled",null));
+        db.DrmPackagingAudits.Add(DrmPackagingAudit.Create(row,string.Equals(row.Status, "Failed", StringComparison.Ordinal)?"Failed":"RetryScheduled",null));
         try { await db.SaveChangesAsync(ct); }
         catch(DbUpdateConcurrencyException) { return 409; }
         return status;
@@ -89,9 +89,9 @@ public sealed class DrmPackagingProcessor(LibraryDbContext db,MediaAssetDbContex
 
     private static void ScheduleCleanup(DrmPackagingJob row)
     {
-        if(row.Status=="Failed" && row.PackageId is null &&
+        if(string.Equals(row.Status, "Failed", StringComparison.Ordinal) && row.PackageId is null &&
             (row.FailureCode is "DeadlineExceeded" or "SourceChanged" or "ProviderFailed" ||
-             (row.FailureCode=="RetryExhausted" && row.RetryCount>=3)))
+             (string.Equals(row.FailureCode, "RetryExhausted", StringComparison.Ordinal) && row.RetryCount>=3)))
         {
             row.CleanupStatus="Pending"; row.CleanupNextUtc=DateTimeOffset.UtcNow.AddMinutes(2);
         }

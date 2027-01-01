@@ -13,7 +13,10 @@ public sealed class ExpiredMultipartWorker(IServiceScopeFactory scopes, MediaSto
         {
             try { await SweepAsync(stoppingToken); }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
             { logger.LogWarning("Multipart sweep failed: {ErrorType}", ex.GetType().Name); }
+#pragma warning restore S6667
         }
     }
 
@@ -44,7 +47,7 @@ public sealed class ExpiredMultipartWorker(IServiceScopeFactory scopes, MediaSto
                 var actualSize = await store.ObjectSizeAsync(upload.TenantId, upload.AssetId, token);
                 if (actualSize.HasValue)
                 {
-                    if (actualSize.Value != asset.SizeBytes || asset.StorageKey != MultipartMediaStore.Key(asset.TenantId,asset.Id))
+                    if (actualSize.Value != asset.SizeBytes || !string.Equals(asset.StorageKey, MultipartMediaStore.Key(asset.TenantId,asset.Id), StringComparison.Ordinal))
                     {
                         asset.Status = "Rejected";
                         asset.ProcessingError = "RecoveredObjectMismatch";
@@ -65,14 +68,17 @@ public sealed class ExpiredMultipartWorker(IServiceScopeFactory scopes, MediaSto
                     continue;
                 }
                 try { await store.AbortAsync(upload.TenantId, upload.AssetId, upload.UploadId, token); }
-                catch (Amazon.S3.AmazonS3Exception ex) when (ex.ErrorCode == "NoSuchUpload") { }
+                catch (Amazon.S3.AmazonS3Exception ex) when (string.Equals(ex.ErrorCode, "NoSuchUpload", StringComparison.Ordinal)) { /* Already aborted or completed; cleanup is idempotent. */ }
                 asset.Status = "Rejected";
                 db.MultipartUploads.Remove(upload);
                 await db.SaveChangesAsync(token);
                 await tx.CommitAsync(token);
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
+            // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
             { logger.LogWarning("Expired upload cleanup failed for {AssetId}: {ErrorType}", candidate.AssetId, ex.GetType().Name); }
+#pragma warning restore S6667
         }
     }
 }

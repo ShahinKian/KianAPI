@@ -21,7 +21,7 @@ public static class PlaybackEndpoints
     }
 
     private static long Uid(ClaimsPrincipal user) =>
-        long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var uid) ? uid : 0;
+        long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture, out var uid) ? uid : 0;
 
     private static Task<bool> Published(LibraryDbContext db, Guid tenant, Guid center, Guid content, DateTimeOffset now, CancellationToken ct) =>
         PlaybackAccess.IsPublishedAsync(db,tenant,center,content,now,ct);
@@ -42,7 +42,7 @@ public static class PlaybackEndpoints
             item.MediaKind is not ("Audio" or "Video") || !await PlaybackAccess.IsPublishedAsync(db,tenant,center,content,now,ct,country)) return Results.NotFound();
         var media = http.RequestServices.GetService<MediaAssetDbContext>();
         if (media is null) return Results.StatusCode(503);
-        var mime = item.MediaKind == "Audio" ? "audio/" : "video/";
+        var mime = string.Equals(item.MediaKind, "Audio", StringComparison.Ordinal) ? "audio/" : "video/";
         var candidates = media.Assets.AsNoTracking().Where(a => a.TenantId == tenant && a.ContentId == content &&
             a.Status == "Ready" && a.ContentType.StartsWith(mime) && a.DurationMilliseconds > 0 &&
             a.DurationMilliseconds <= 86400000 &&
@@ -56,7 +56,7 @@ public static class PlaybackEndpoints
         if(variant is null) return Results.Conflict("No active HLS variant.");
         if(await media.VariantDisposals.AnyAsync(x=>x.TenantId==tenant && x.VariantId==variant.Id && x.Status=="Held",ct) ||
             !await StorageRegionPolicy.AllowsAsync(media,tenant,variant.StorageLocationCode,ct))return Results.StatusCode(410);
-        if(item.MediaKind=="Video" && await media.WatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled && (variant.WatermarkRevision==null || x.Revision!=variant.WatermarkRevision),ct))return Results.Conflict("Video requires watermark reprocessing.");
+        if(string.Equals(item.MediaKind, "Video", StringComparison.Ordinal) && await media.WatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled && (variant.WatermarkRevision==null || x.Revision!=variant.WatermarkRevision),ct))return Results.Conflict("Video requires watermark reprocessing.");
         try
         {
             await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
@@ -192,7 +192,7 @@ public static class PlaybackEndpoints
             if(asset is null || variant is null ||
                 await media.VariantDisposals.AnyAsync(x=>x.TenantId==row.TenantId && x.VariantId==variant.Id && x.Status=="Held",ct) ||
                 !await StorageRegionPolicy.AllowsAsync(media,row.TenantId,variant.StorageLocationCode,ct))return Results.StatusCode(410);
-            if(row.MediaKind=="Video" && await media.WatermarkPolicies.AnyAsync(x=>x.TenantId==row.TenantId && x.Enabled &&
+            if(string.Equals(row.MediaKind, "Video", StringComparison.Ordinal) && await media.WatermarkPolicies.AnyAsync(x=>x.TenantId==row.TenantId && x.Enabled &&
                 (variant.WatermarkRevision==null || x.Revision!=variant.WatermarkRevision),ct))return Results.StatusCode(410);
             if((HlsSessionEncryption.Enabled(configuration) && row.HlsKeyVersion is null) ||
                 (row.WatermarkCode!=null && configuration.GetValue<bool>("MediaProtection:EmbeddedSessionWatermarkEnabled") && !row.EmbeddedWatermarkRequired) ||

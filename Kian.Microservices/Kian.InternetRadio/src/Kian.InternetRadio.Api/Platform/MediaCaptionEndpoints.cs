@@ -60,7 +60,7 @@ public static class MediaCaptionEndpoints
         var row=await db.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==asset && x.Status=="Ready",ct);
         if(row is null) return false;
         if(await permissions.AllowsAsync(user,tenant,TenantPermissions.ContentEdit,null,ct)) return true;
-        if(!sessionId.HasValue || !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var uid) || uid<=0) return false;
+        if(!sessionId.HasValue || !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var uid) || uid<=0) return false;
         var now=DateTimeOffset.UtcNow;
         var session=await library.PlaybackSessions.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==sessionId.Value &&
             x.TenantId==tenant && x.AssetId==asset && x.ContentId==row.ContentId && x.UserId==uid &&
@@ -88,12 +88,12 @@ public static class MediaCaptionEndpoints
         var preferred=LocalePolicy.Match(selected,rows.Select(x=>x.Language).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
         var profile=http.RequestServices.GetService<TenantProfileDbContext>();
         PlaybackPreference? playback=null;
-        if(profile is not null && long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor) && actor>0)
+        if(profile is not null && long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var actor) && actor>0)
             playback=await profile.PlaybackPreferences.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.UserId==actor,ct);
         var mode=playback?.SubtitleMode??"Auto";
-        var eligible=rows.Where(x=>mode=="Auto"?x.Kind=="Subtitles":x.Kind==mode).ToArray();
+        var eligible=rows.Where(x=>string.Equals(mode, "Auto", StringComparison.Ordinal)?string.Equals(x.Kind, "Subtitles", StringComparison.Ordinal):string.Equals(x.Kind, mode, StringComparison.Ordinal)).ToArray();
         var language=LocalePolicy.Match(playback?.SubtitleCulture??selected,eligible.Select(x=>x.Language).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
-        var recommended=mode=="Off"?null:eligible.Where(x=>language is not null && string.Equals(x.Language,language,StringComparison.OrdinalIgnoreCase))
+        var recommended=string.Equals(mode, "Off", StringComparison.Ordinal)?null:eligible.Where(x=>language is not null && string.Equals(x.Language,language,StringComparison.OrdinalIgnoreCase))
             .Select(x=>(Guid?)x.Id).FirstOrDefault();
         http.Response.Headers.CacheControl="private, no-store";
         return Results.Ok(rows.Select(x=>new {x.Id,x.Language,x.Label,x.Kind,x.RowVersion,

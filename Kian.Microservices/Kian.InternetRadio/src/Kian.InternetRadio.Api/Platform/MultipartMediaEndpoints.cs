@@ -25,7 +25,7 @@ public static class MultipartMediaEndpoints
     }
 
     private static long Actor(ClaimsPrincipal user) =>
-        long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var id) ? id : 0;
+        long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var id) ? id : 0;
     private static Task<bool> Allowed(TenantPermissionService permissions, ClaimsPrincipal user, Guid tenant, CancellationToken ct) =>
         permissions.AllowsAsync(user,tenant,TenantPermissions.MediaUpload,null,ct);
     private static int Count(long size) => checked((int)((size+PartSize-1)/PartSize));
@@ -147,7 +147,7 @@ public static class MultipartMediaEndpoints
         var store=new MultipartMediaStore(target.Client,target.Options);
         if (await store.ObjectSizeAsync(tenant,asset,ct) is not null) return Results.Conflict("Object completed; retry completion.");
         try { await store.AbortAsync(tenant,asset,upload.UploadId,ct); }
-        catch (Amazon.S3.AmazonS3Exception ex) when (ex.ErrorCode=="NoSuchUpload") { }
+        catch (Amazon.S3.AmazonS3Exception ex) when (string.Equals(ex.ErrorCode, "NoSuchUpload", StringComparison.Ordinal)) { /* Already aborted or completed; cleanup is idempotent. */ }
         row.Status="Rejected"; db.MultipartUploads.Remove(upload);
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); return Results.NoContent();
     }

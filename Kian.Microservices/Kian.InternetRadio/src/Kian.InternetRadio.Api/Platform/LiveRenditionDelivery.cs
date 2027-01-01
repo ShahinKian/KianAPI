@@ -67,9 +67,9 @@ internal static class LiveRenditionDelivery
 
     private sealed class BudgetedResult(IResult inner,LiveHlsBudget budget):IResult
     {
-        public async Task ExecuteAsync(HttpContext context)
+        public async Task ExecuteAsync(HttpContext httpContext)
         {
-            try{await inner.ExecuteAsync(context);}
+            try{await inner.ExecuteAsync(httpContext);}
             finally{budget.Exit();}
         }
     }

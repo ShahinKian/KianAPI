@@ -37,7 +37,7 @@ public static class DrmInitValidator
     {
         Box? match=null;
         foreach(var box in boxes)
-            if(box.Type==type)
+            if(string.Equals(box.Type, type, StringComparison.Ordinal))
             {
                 if(match.HasValue) throw new InvalidDataException("Duplicate required box.");
                 match=box;
@@ -71,16 +71,16 @@ public static class DrmInitValidator
         if(b.Length<24 || b[0]>1 || b[1]!=0 || b[2]!=0 || b[3]!=0 || b[4]!=0 ||
             b[6]!=1 || !NonZero(b.Slice(8,16)))
             throw new InvalidDataException("Invalid protected track defaults.");
-        if((b[0]==0 && b[5]!=0) || (scheme=="cenc" && b[5]!=0))
+        if((b[0]==0 && b[5]!=0) || (string.Equals(scheme, "cenc", StringComparison.Ordinal) && b[5]!=0))
             throw new InvalidDataException("Unexpected encryption pattern.");
-        if(scheme=="cbcs" && (b[0]!=1 || (b[5]>>4)==0))
+        if(string.Equals(scheme, "cbcs", StringComparison.Ordinal) && (b[0]!=1 || (b[5]>>4)==0))
             throw new InvalidDataException("Unsupported CBCS pattern.");
         var iv=b[7];
         if(iv==0)
         {
-            if(scheme!="cbcs" || b.Length!=41 || b[24]!=16) throw new InvalidDataException("Invalid constant IV.");
+            if(!string.Equals(scheme, "cbcs", StringComparison.Ordinal) || b.Length!=41 || b[24]!=16) throw new InvalidDataException("Invalid constant IV.");
         }
-        else if((scheme=="cbcs"?iv!=16:iv is not (8 or 16)) || b.Length!=24)
+        else if((string.Equals(scheme, "cbcs", StringComparison.Ordinal)?iv!=16:iv is not (8 or 16)) || b.Length!=24)
             throw new InvalidDataException("Invalid per-sample IV.");
     }
     public static Evidence Validate(ReadOnlySpan<byte> data,string scheme)
@@ -91,11 +91,11 @@ public static class DrmInitValidator
         var top=Boxes(data,0,data.Length,ref budget);
         One(top,"ftyp");
         var moov=Children(data,One(top,"moov"),ref budget);
-        foreach(var box in top) if(box.Type=="pssh") { Pssh(data[box.Start..box.End]); pssh++; }
+        foreach(var box in top) if(string.Equals(box.Type, "pssh", StringComparison.Ordinal)) { Pssh(data[box.Start..box.End]); pssh++; }
         foreach(var box in moov)
         {
-            if(box.Type=="pssh") { Pssh(data[box.Start..box.End]); pssh++; }
-            if(box.Type!="trak") continue;
+            if(string.Equals(box.Type, "pssh", StringComparison.Ordinal)) { Pssh(data[box.Start..box.End]); pssh++; }
+            if(!string.Equals(box.Type, "trak", StringComparison.Ordinal)) continue;
             var mdia=Children(data,One(Children(data,box,ref budget),"mdia"),ref budget);
             var hdlr=One(mdia,"hdlr");
             if(hdlr.End-hdlr.Start<12) throw new InvalidDataException("Invalid handler.");
@@ -111,10 +111,10 @@ public static class DrmInitValidator
                 throw new InvalidDataException("Invalid sample entry count.");
             foreach(var sample in samples)
             {
-                int fixedSize=handler=="vide"?78:28;
-                if(sample.Type!=(handler=="vide"?"encv":"enca") || sample.End-sample.Start<fixedSize)
+                int fixedSize=string.Equals(handler, "vide", StringComparison.Ordinal)?78:28;
+                if(!string.Equals(sample.Type, (string.Equals(handler, "vide", StringComparison.Ordinal)?"encv":"enca"), StringComparison.Ordinal) || sample.End-sample.Start<fixedSize)
                     throw new InvalidDataException("Clear or unsupported sample entry.");
-                if(handler=="soun" && (data[sample.Start+8]!=0 || data[sample.Start+9]!=0))
+                if(string.Equals(handler, "soun", StringComparison.Ordinal) && (data[sample.Start+8]!=0 || data[sample.Start+9]!=0))
                     throw new InvalidDataException("Unsupported audio sample entry version.");
                 var children=Boxes(data,sample.Start+fixedSize,sample.End,ref budget);
                 var sinf=Children(data,One(children,"sinf"),ref budget);
@@ -122,7 +122,7 @@ public static class DrmInitValidator
                 if(frma.End-frma.Start!=4) throw new InvalidDataException("Invalid original format.");
                 var schm=One(sinf,"schm");
                 if(schm.End-schm.Start!=12 || U32(data.Slice(schm.Start,4))!=0 ||
-                    Encoding.ASCII.GetString(data.Slice(schm.Start+4,4))!=scheme)
+                    !string.Equals(Encoding.ASCII.GetString(data.Slice(schm.Start+4,4)), scheme, StringComparison.Ordinal))
                     throw new InvalidDataException("Scheme mismatch.");
                 var tenc=One(Children(data,One(sinf,"schi"),ref budget),"tenc");
                 Tenc(data[tenc.Start..tenc.End],scheme); entries++;
@@ -148,7 +148,7 @@ public static class DrmInitValidator
         var trackIds=new HashSet<uint>();
         foreach(var traf in children)
         {
-            if(traf.Type!="traf") continue;
+            if(!string.Equals(traf.Type, "traf", StringComparison.Ordinal)) continue;
             var boxes=Children(data,traf,ref budget);
             var tfhd=One(boxes,"tfhd");
             if(tfhd.End-tfhd.Start<8 || data[tfhd.Start]!=0)
@@ -160,7 +160,7 @@ public static class DrmInitValidator
             {
                 if(trun.Type is "sgpd" or "sbgp" or "uuid")
                     throw new InvalidDataException("Unsupported encryption override.");
-                if(trun.Type!="trun") continue;
+                if(!string.Equals(trun.Type, "trun", StringComparison.Ordinal)) continue;
                 if(trun.End-trun.Start<8 || data[trun.Start]>1)
                     throw new InvalidDataException("Invalid sample run.");
                 var flags=U32(data.Slice(trun.Start,4))&0xffffff;
@@ -240,7 +240,7 @@ public static class DrmInitValidator
         var declared=new Dictionary<string,HashSet<string>>(StringComparer.Ordinal);
         foreach(var box in top.Concat(moov))
         {
-            if(box.Type!="pssh") continue;
+            if(!string.Equals(box.Type, "pssh", StringComparison.Ordinal)) continue;
             var payload=data[box.Start..box.End];
             Pssh(payload);
             var system=Convert.ToHexString(payload.Slice(4,16));
@@ -252,7 +252,7 @@ public static class DrmInitValidator
         }
         foreach(var trak in moov)
         {
-            if(trak.Type!="trak") continue;
+            if(!string.Equals(trak.Type, "trak", StringComparison.Ordinal)) continue;
             var children=Children(data,trak,ref budget);
             var tkhd=One(children,"tkhd");
             var header=data[tkhd.Start..tkhd.End];
@@ -271,7 +271,7 @@ public static class DrmInitValidator
             var entries=Boxes(data,stsd.Start+8,stsd.End,ref budget);
             if(entries.Count!=1) throw new InvalidDataException("Binding requires one sample description per track.");
             var entry=entries[0];
-            var sinf=Children(data,One(Boxes(data,entry.Start+(handler=="vide"?78:28),entry.End,ref budget),"sinf"),ref budget);
+            var sinf=Children(data,One(Boxes(data,entry.Start+(string.Equals(handler, "vide", StringComparison.Ordinal)?78:28),entry.End,ref budget),"sinf"),ref budget);
             var tenc=One(Children(data,One(sinf,"schi"),ref budget),"tenc");
             var t=data[tenc.Start..tenc.End];
             if(t[7] is not (8 or 16)) throw new InvalidDataException("Binding requires explicit per-sample IV.");
@@ -297,7 +297,7 @@ public static class DrmInitValidator
         var ranges=new List<(long Start,long End)>();
         foreach(var traf in Children(data,moof,ref budget))
         {
-            if(traf.Type!="traf") continue;
+            if(!string.Equals(traf.Type, "traf", StringComparison.Ordinal)) continue;
             var boxes=Children(data,traf,ref budget);
             var tfhd=One(boxes,"tfhd");
             var id=U32(data.Slice(tfhd.Start+4,4));
@@ -308,7 +308,7 @@ public static class DrmInitValidator
             var sampleSizes=new List<uint>();
             foreach(var trun in boxes)
             {
-                if(trun.Type!="trun") continue;
+                if(!string.Equals(trun.Type, "trun", StringComparison.Ordinal)) continue;
                 var run=data[trun.Start..trun.End];
                 uint flags=U32(run[..4])&0xffffff;
                 if((flags&0x201)!=0x201) throw new InvalidDataException("Binding requires explicit run offset and sample sizes.");

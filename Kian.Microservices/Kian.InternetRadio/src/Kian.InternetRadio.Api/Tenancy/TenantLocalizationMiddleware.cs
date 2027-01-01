@@ -33,7 +33,7 @@ public sealed class TenantLocalizationMiddleware(RequestDelegate next)
     public async Task InvokeAsync(HttpContext context)
     {
         if(context.User.Identity?.IsAuthenticated!=true ||
-            !long.TryParse(context.User.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor) || actor<=0 ||
+            !long.TryParse(context.User.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var actor) || actor<=0 ||
             !Guid.TryParse(context.Request.RouteValues["tenant"]?.ToString(),out var tenant))
         { await next(context); return; }
         var db=context.RequestServices.GetService<TenantProfileDbContext>();

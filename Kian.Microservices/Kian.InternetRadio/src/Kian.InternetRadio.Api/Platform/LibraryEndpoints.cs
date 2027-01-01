@@ -63,7 +63,7 @@ public static class LibraryEndpoints
             input.MediaKind is not ("Audio" or "Video" or "Image" or "Mixed") ||
             string.IsNullOrWhiteSpace(input.Language) || input.Language.Length > 15 || input.DurationMilliseconds is < 0)
             return Results.BadRequest();
-        if(input.ClassroomPrivate && (input.MediaKind!="Video" || !await permissions.AllowsAsync(user,tenant,TenantPermissions.ContentPublish,null,ct)))return Results.BadRequest();
+        if(input.ClassroomPrivate && (!string.Equals(input.MediaKind, "Video", StringComparison.Ordinal) || !await permissions.AllowsAsync(user,tenant,TenantPermissions.ContentPublish,null,ct)))return Results.BadRequest();
         var row = new LibraryContent { ClassroomPrivate=input.ClassroomPrivate,TenantId = tenant, Title = input.Title.Trim(), Description = input.Description,
             Kind = input.Kind, Structure = input.Structure, MediaKind = input.MediaKind, Language = input.Language,
             DurationMilliseconds = input.DurationMilliseconds, CreatedUtc = DateTimeOffset.UtcNow };

@@ -52,7 +52,7 @@ internal static class LiveRecordingPlayback
 
     private sealed class PreviewResult(IResult inner,LiveHlsBudget budget):IResult
     {
-        public async Task ExecuteAsync(HttpContext context)
-        {try{await inner.ExecuteAsync(context);}finally{budget.Exit();}}
+        public async Task ExecuteAsync(HttpContext httpContext)
+        {try{await inner.ExecuteAsync(httpContext);}finally{budget.Exit();}}
     }
 }

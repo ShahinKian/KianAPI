@@ -38,7 +38,7 @@ internal static class LiveDvrAggregate
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(5));
             var recordings=new List<DvrAggregateManifest.Recording>();
-            var prefix=policy.MediaKind=="Audio"?"a0":"v0";
+            var prefix=string.Equals(policy.MediaKind, "Audio", StringComparison.Ordinal)?"a0":"v0";
             foreach(var row in rows)
             {
                 var path=LiveRenditionSnapshot.DirectoryFor(config["LiveStreaming:Recording:Root"],tenant,channel,row.PublisherLeaseId!.Value,row.GenerationId!.Value);
@@ -49,7 +49,7 @@ internal static class LiveDvrAggregate
                 recordings.Add(new(row.Id,row.StartedUtc,segments));
             }
             var final=await LiveAudienceReplay.Allowed(tenant,channel,db,access,user,http,config,ct);
-            if(final is null || final.MediaKind!=policy.MediaKind || !config.GetValue<bool>("LiveStreaming:Recording:AggregateReplayEnabled"))return Results.NotFound();
+            if(final is null || !string.Equals(final.MediaKind, policy.MediaKind, StringComparison.Ordinal) || !config.GetValue<bool>("LiveStreaming:Recording:AggregateReplayEnabled"))return Results.NotFound();
             var current=await LiveAudienceReplay.Eligible(db,tenant,channel,final.DvrSeconds,DateTimeOffset.UtcNow,LiveAudienceReplay.Approved(config))
                 .Where(x=>ids.Contains(x.Id)).Select(x=>new{x.Id,x.GenerationId,x.PublisherLeaseId}).ToListAsync(ct);
             if(current.Count!=rows.Count || rows.Any(r=>!current.Any(x=>x.Id==r.Id && x.GenerationId==r.GenerationId && x.PublisherLeaseId==r.PublisherLeaseId)))return Results.NotFound();

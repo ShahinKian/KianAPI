@@ -33,12 +33,12 @@ public static class MediaColdTransitionEndpoints
         if(!await Allowed(access,user,tenant,ct)) return Results.NotFound();
         if(!config.GetValue<bool>("MediaMaintenance:ColdTransitionEnabled")) return Results.StatusCode(503);
         if(kind is not ("Original" or "HLS") || input.StorageClass is not ("GLACIER" or "DEEP_ARCHIVE") ||
-            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value,out var actor)) return Results.BadRequest();
+            !long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var actor)) return Results.BadRequest();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var source=await ColdTransitionEligibility.FindAsync(db,library,config,tenant,kind,replica,ct);
         if(source is null || !router.Contains(source.LocationCode)) return Results.Conflict("Archive eligibility failed.");
         var existing=await db.ColdTransitions.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Kind==kind && x.ReplicaId==replica,ct);
-        if(existing is not null) return existing.StorageClass==input.StorageClass?Results.Ok(existing):Results.Conflict("Transition class already selected.");
+        if(existing is not null) return string.Equals(existing.StorageClass, input.StorageClass, StringComparison.Ordinal)?Results.Ok(existing):Results.Conflict("Transition class already selected.");
         var job=new MediaColdTransition{TenantId=tenant,AssetId=source.AssetId,ReplicaId=replica,Kind=kind,
             LocationCode=source.LocationCode,StorageClass=input.StorageClass,ObjectCount=source.ObjectCount,CreatedUtc=DateTimeOffset.UtcNow,CreatedBy=actor};
         db.ColdTransitions.Add(job); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
@@ -51,7 +51,7 @@ public static class MediaColdTransitionEndpoints
         if(!config.GetValue<bool>("MediaMaintenance:ColdTransitionObservationEnabled")) return Results.StatusCode(503);
         var row=await db.ColdTransitions.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
         if(row is null) return Results.NotFound();
-        if(row.Status!="Tagged" || row.LeaseId!=null || input.RowVersion is null ||
+        if(!string.Equals(row.Status, "Tagged", StringComparison.Ordinal) || row.LeaseId!=null || input.RowVersion is null ||
             !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
         row.NextObservationUtc=DateTimeOffset.UtcNow;
         try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { return Results.Conflict(); }
@@ -65,7 +65,7 @@ public static class MediaColdTransitionEndpoints
         if(!config.GetValue<bool>("MediaMaintenance:ColdTransitionEnabled")) return Results.StatusCode(503);
         var row=await db.ColdTransitions.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==id,ct);
         if(row is null) return Results.NotFound();
-        if(row.Status!="Failed" || row.LeaseId!=null || input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
+        if(!string.Equals(row.Status, "Failed", StringComparison.Ordinal) || row.LeaseId!=null || input.RowVersion is null || !row.RowVersion.SequenceEqual(input.RowVersion)) return Results.Conflict();
         row.Status="Queued"; row.Attempts=0; row.Error=null;
         try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { return Results.Conflict(); }
         return Results.Accepted(value:row);
