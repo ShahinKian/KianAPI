@@ -121,14 +121,7 @@ public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbCon
             (string.Equals(row.Status, "Verified", StringComparison.Ordinal) && (!string.Equals(row.PackageSha256,attestation.PackageSha256,StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(row.SourceSha256,source.Sha256,StringComparison.OrdinalIgnoreCase))))
             throw new InvalidDataException("Attestation mismatch.");
-        async Task Progress(int fetched,int total)
-        {
-            work.ThrowIfCancellationRequested();
-            if(job.LeaseUntilUtc<=DateTimeOffset.UtcNow || job.CreatedUtc.AddDays(1)<=DateTimeOffset.UtcNow) throw new DbUpdateConcurrencyException();
-            job.FetchedArtifacts=fetched; job.TotalArtifacts=total; job.UpdatedUtc=DateTimeOffset.UtcNow;
-            job.LeaseUntilUtc=job.UpdatedUtc.AddMinutes(2);
-            await db.SaveChangesAsync(work);
-        }
+        Task Progress(int fetched,int total)=>UpdateProgressAsync(job,fetched,total,work);
         var evidence=await verifier.VerifyAsync(row,attestation.PackageSha256,work,true,Progress);
         if(!await media.Assets.AnyAsync(x=>x.TenantId==tenant && x.Id==row.AssetId && x.ContentId==row.ContentId &&
             x.Status=="Ready" && x.Sha256==source.Sha256,work)) throw new InvalidDataException("Source changed.");
@@ -142,6 +135,15 @@ public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbCon
         job.Status="Completed"; job.FailureCode=null; job.NextAttemptUtc=null; job.LeaseId=null; job.LeaseUntilUtc=null;
         job.UpdatedUtc=DateTimeOffset.UtcNow;
         db.DrmVerificationAudits.Add(DrmVerificationAudit.Create(job,"Completed",0));
+        await db.SaveChangesAsync(work);
+    }
+
+    private async Task UpdateProgressAsync(DrmVerificationJob job,int fetched,int total,CancellationToken work)
+    {
+        work.ThrowIfCancellationRequested();
+        if(job.LeaseUntilUtc<=DateTimeOffset.UtcNow || job.CreatedUtc.AddDays(1)<=DateTimeOffset.UtcNow) throw new DbUpdateConcurrencyException();
+        job.FetchedArtifacts=fetched; job.TotalArtifacts=total; job.UpdatedUtc=DateTimeOffset.UtcNow;
+        job.LeaseUntilUtc=job.UpdatedUtc.AddMinutes(2);
         await db.SaveChangesAsync(work);
     }
 }

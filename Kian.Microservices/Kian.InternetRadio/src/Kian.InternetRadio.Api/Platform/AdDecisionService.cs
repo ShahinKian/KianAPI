@@ -53,14 +53,7 @@ public sealed class AdDecisionService(AdvertisingDbContext db)
         foreach (var item in eligible)
         {
             var campaign = item.Campaign;
-            var issued = await db.AdDeliveryRows.LongCountAsync(x => x.CampaignId == campaign.Id, ct);
-            if (campaign.MaxImpressions is long maximum && issued >= maximum) continue;
-            // Conservative reservation: issued decisions count against the cap, not billable impressions.
-            if (campaign.Budget is decimal budget && string.Equals(campaign.PricingModel, "CPM", StringComparison.Ordinal) &&
-                (issued + 1) * campaign.UnitPrice / 1000m > budget) continue;
-            if (campaign.Budget != null && campaign.PricingModel is not ("CPM" or "Fixed")) continue;
-            if (policy.FrequencyCap > 0 && await db.AdDeliveryRows.CountAsync(x => x.CampaignId == campaign.Id &&
-                x.TenantId == tenant && x.UserId == userId && x.CreatedUtc >= now.AddDays(-1), ct) >= policy.FrequencyCap) continue;
+            if(!await CanReserveAsync(campaign,policy,tenant,userId,now,ct))continue;
             var delivery = new AdDelivery { TenantId = tenant, CenterId = center, CampaignId = campaign.Id,
                 CreativeId = item.Creative.Id, UserId = userId, SessionId = request.SessionId, BreakKey = request.BreakKey,
                 Placement = request.Placement, CreatedUtc = now, ExpiresUtc = now.AddMinutes(5) };
@@ -110,5 +103,18 @@ public sealed class AdDecisionService(AdvertisingDbContext db)
             categories.AddRange(added);
         }
         return categories;
+    }
+
+    private async Task<bool> CanReserveAsync(AdCampaign campaign,AdvertisingPolicy policy,Guid tenant,long userId,DateTimeOffset now,CancellationToken ct)
+    {
+        var issued = await db.AdDeliveryRows.LongCountAsync(x => x.CampaignId == campaign.Id, ct);
+        if (campaign.MaxImpressions is long maximum && issued >= maximum) return false;
+        // Conservative reservation: issued decisions count against the cap, not billable impressions.
+        if (campaign.Budget is decimal budget && string.Equals(campaign.PricingModel, "CPM", StringComparison.Ordinal) &&
+            (issued + 1) * campaign.UnitPrice / 1000m > budget) return false;
+        if (campaign.Budget != null && campaign.PricingModel is not ("CPM" or "Fixed")) return false;
+        if (policy.FrequencyCap > 0 && await db.AdDeliveryRows.CountAsync(x => x.CampaignId == campaign.Id &&
+            x.TenantId == tenant && x.UserId == userId && x.CreatedUtc >= now.AddDays(-1), ct) >= policy.FrequencyCap) return false;
+        return true;
     }
 }

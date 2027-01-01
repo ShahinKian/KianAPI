@@ -64,26 +64,11 @@ public static class DrmInventoryValidator
     {
         if(bytes.Length is <1 or >524288) throw new InvalidDataException("Manifest size.");
         var entries=inventory.Artifacts.ToDictionary(x=>x.Id,StringComparer.Ordinal);
-        using var stream=new MemoryStream(bytes,false);
-        using var reader=XmlReader.Create(stream,new XmlReaderSettings{DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null,
-            MaxCharactersInDocument=524288});
-        // Bound depth before allocating a tree (LINQ-to-XML traversal assumes bounded nesting).
-        while(reader.Read()) if(reader.Depth>12) throw new InvalidDataException("Manifest depth.");
-        stream.Position=0;
-        using var second=XmlReader.Create(stream,new XmlReaderSettings{DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null,
-            MaxCharactersInDocument=524288});
-        var root=XDocument.Load(second).Root??throw new InvalidDataException("Empty MPD.");
+        var root=ReadDashRoot(bytes);
         XNamespace ns="urn:mpeg:dash:schema:mpd:2011";
         if(root.Name!=ns+"MPD" || !string.Equals((string?)root.Attribute("type"), "static", StringComparison.Ordinal))
             throw new InvalidDataException("Unsupported MPD.");
-        var allowed=new HashSet<string>(StringComparer.Ordinal){"MPD","Period","AdaptationSet","Representation","ContentProtection","SegmentList","Initialization","SegmentURL"};
-        foreach(var element in root.DescendantsAndSelf())
-        {
-            if(element.Name.Namespace!=ns || !allowed.Contains(element.Name.LocalName) ||
-                element.Attributes().Any(x=>!x.IsNamespaceDeclaration && (x.Name.Namespace!=XNamespace.None ||
-                    x.Name.LocalName is "href" or "mediaRange" or "range" or "index" or "indexRange")))
-                throw new InvalidDataException("Unsupported MPD construct.");
-        }
+        ValidateDashElements(root,ns);
         var used=new HashSet<string>(StringComparer.Ordinal);
         var periods=root.Elements(ns+"Period").ToArray();
         if(periods.Length==0 || root.Elements().Count()!=periods.Length) throw new InvalidDataException("Missing period.");
@@ -133,13 +118,7 @@ public static class DrmInventoryValidator
             if(ended) throw new InvalidDataException("Trailing playlist data.");
             if(line.StartsWith("#EXT-X-KEY:",StringComparison.Ordinal))
             {
-                // Exact supported profile: FairPlay key URI is a non-network opaque skd identity.
-                const string prefix="#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://";
-                const string suffix="\",KEYFORMAT=\"com.apple.streamingkeydelivery\"";
-                if(pending || !line.StartsWith(prefix,StringComparison.Ordinal) || !line.EndsWith(suffix,StringComparison.Ordinal) ||
-                    line.Length<=prefix.Length+suffix.Length || !Id(line[prefix.Length..^suffix.Length]))
-                    throw new InvalidDataException("Unsupported HLS key.");
-                keyId=line[prefix.Length..^suffix.Length]; key=true;
+                keyId=ReadHlsKey(line,pending); key=true;
             }
             else if(line.StartsWith("#EXT-X-MAP:URI=\"",StringComparison.Ordinal) && line.EndsWith('"'))
             {
@@ -148,10 +127,7 @@ public static class DrmInventoryValidator
             }
             else if(line.StartsWith("#EXTINF:",StringComparison.Ordinal))
             {
-                if(!key || !map || pending || !line.EndsWith(',') ||
-                    !decimal.TryParse(line[8..^1],System.Globalization.NumberStyles.AllowDecimalPoint,
-                    System.Globalization.CultureInfo.InvariantCulture,out var duration) || duration<=0)
-                    throw new InvalidDataException("Invalid segment duration.");
+                ValidateHlsDuration(line,key,map,pending);
                 pending=true;
             }
             else if(string.Equals(line, "#EXT-X-ENDLIST", StringComparison.Ordinal))
@@ -175,5 +151,50 @@ public static class DrmInventoryValidator
         }
         if(!ended) throw new InvalidDataException("Missing endlist.");
         return used;
+    }
+
+    private static XElement ReadDashRoot(byte[] bytes)
+    {
+        using var stream=new MemoryStream(bytes,false);
+        using var reader=XmlReader.Create(stream,new XmlReaderSettings{DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null,
+            MaxCharactersInDocument=524288});
+        // Bound depth before allocating a tree (LINQ-to-XML traversal assumes bounded nesting).
+        while(reader.Read()) if(reader.Depth>12) throw new InvalidDataException("Manifest depth.");
+        stream.Position=0;
+        using var second=XmlReader.Create(stream,new XmlReaderSettings{DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null,
+            MaxCharactersInDocument=524288});
+        var root=XDocument.Load(second).Root??throw new InvalidDataException("Empty MPD.");
+        return root;
+    }
+
+    private static void ValidateDashElements(XElement root,XNamespace ns)
+    {
+        var allowed=new HashSet<string>(StringComparer.Ordinal){"MPD","Period","AdaptationSet","Representation","ContentProtection","SegmentList","Initialization","SegmentURL"};
+        foreach(var element in root.DescendantsAndSelf())
+        {
+            if(element.Name.Namespace!=ns || !allowed.Contains(element.Name.LocalName) ||
+                element.Attributes().Any(x=>!x.IsNamespaceDeclaration && (x.Name.Namespace!=XNamespace.None ||
+                    x.Name.LocalName is "href" or "mediaRange" or "range" or "index" or "indexRange")))
+                throw new InvalidDataException("Unsupported MPD construct.");
+        }
+    }
+
+    private static string ReadHlsKey(string line,bool pending)
+    {
+        // Exact supported profile: FairPlay key URI is a non-network opaque skd identity.
+        const string prefix="#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://";
+        const string suffix="\",KEYFORMAT=\"com.apple.streamingkeydelivery\"";
+        if(pending || !line.StartsWith(prefix,StringComparison.Ordinal) || !line.EndsWith(suffix,StringComparison.Ordinal) ||
+            line.Length<=prefix.Length+suffix.Length || !Id(line[prefix.Length..^suffix.Length]))
+            throw new InvalidDataException("Unsupported HLS key.");
+        return line[prefix.Length..^suffix.Length];
+    }
+
+    private static void ValidateHlsDuration(string line,bool key,bool map,bool pending)
+    {
+        if(!key || !map || pending || !line.EndsWith(',') ||
+            !decimal.TryParse(line[8..^1],System.Globalization.NumberStyles.AllowDecimalPoint,
+            System.Globalization.CultureInfo.InvariantCulture,out var duration) || duration<=0)
+            throw new InvalidDataException("Invalid segment duration.");
     }
 }

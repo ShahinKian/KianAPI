@@ -151,10 +151,7 @@ public static class DrmPlaybackEndpoints
         catch(Exception) when(!ct.IsCancellationRequested) { return Results.StatusCode(502); }
         finally
         {
-            CryptographicOperations.ZeroMemory(chunk);
-            if(buffer.TryGetBuffer(out var stored)) CryptographicOperations.ZeroMemory(stored.AsSpan());
-            if(challenge is not null) CryptographicOperations.ZeroMemory(challenge);
-            if(license is not null) CryptographicOperations.ZeroMemory(license);
+            ClearLicenseBuffers(buffer,chunk,challenge,license);
         }
     }
 
@@ -177,5 +174,13 @@ public static class DrmPlaybackEndpoints
         }
         if(buffer.Length==0) return Results.BadRequest();
         return null;
+    }
+
+    private static void ClearLicenseBuffers(MemoryStream buffer,byte[] chunk,byte[]? challenge,byte[]? license)
+    {
+        CryptographicOperations.ZeroMemory(chunk);
+        if(buffer.TryGetBuffer(out var stored)) CryptographicOperations.ZeroMemory(stored.AsSpan());
+        if(challenge is not null) CryptographicOperations.ZeroMemory(challenge);
+        if(license is not null) CryptographicOperations.ZeroMemory(license);
     }
 }

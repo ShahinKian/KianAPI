@@ -61,26 +61,7 @@ internal sealed class ClassroomMultipartCleanupWorker(IServiceScopeFactory scope
                 acquired=Convert.ToInt32(await cmd.ExecuteScalarAsync(token), System.Globalization.CultureInfo.InvariantCulture)>=0;
             }
             if(!acquired)return;
-            var journal=await Due(db,DateTimeOffset.UtcNow).SingleOrDefaultAsync(x=>x.TenantId==tenant && x.AssetId==asset,token);
-            var row=await db.Assets.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==asset && x.Status=="Pending",token);
-            if(journal is null || row is null || !string.Equals(row.StorageKey, MultipartMediaStore.Key(tenant,asset), StringComparison.Ordinal))return;
-            journal.NextRecoveryUtc=DateTimeOffset.UtcNow.AddHours(1);
-            await db.SaveChangesAsync(token);
-            var target=router.Resolve(row.StorageLocationCode);
-            var store=new MultipartMediaStore(target.Client,target.Options);
-            if(await store.ObjectSizeAsync(tenant,asset,token) is not null)return;
-            if(string.IsNullOrEmpty(journal.UploadId))return; // ambiguous initiation requires operator investigation
-            try{await store.AbortAsync(tenant,asset,journal.UploadId,token);}
-            catch(Amazon.S3.AmazonS3Exception ex) when(string.Equals(ex.ErrorCode, "NoSuchUpload", StringComparison.Ordinal)){ /* Already aborted or completed; cleanup is idempotent. */ }
-            if(await store.ObjectSizeAsync(tenant,asset,token) is not null)return;
-            var prefix=$"tenants/{tenant:D}/assets/{asset:D}/";
-            if(!await StorageDeletionGuard.IsSafeAsync(target,prefix,token))return;
-            await using var tx=await db.Database.BeginTransactionAsync(token);
-            row.Status="Rejected";row.ProcessingError="ExpiredCaptureMultipartAborted";
-            db.MultipartUploads.Remove(journal);
-            await db.SaveChangesAsync(token);await tx.CommitAsync(token);
-            ClassroomOperationsMetrics.Record("multipart-cleanup","aborted");
-            logger.LogInformation("Expired capture multipart aborted {AssetId}; quota retained pending reconciliation",asset);
+            await CleanupLockedAsync(db,router,tenant,asset,token);
         }
         finally
         {
@@ -97,5 +78,29 @@ internal sealed class ClassroomMultipartCleanupWorker(IServiceScopeFactory scope
             }
             finally{await db.Database.CloseConnectionAsync();}
         }
+    }
+
+    private async Task CleanupLockedAsync(MediaAssetDbContext db,MediaStorageRouter router,Guid tenant,Guid asset,CancellationToken token)
+    {
+        var journal=await Due(db,DateTimeOffset.UtcNow).SingleOrDefaultAsync(x=>x.TenantId==tenant && x.AssetId==asset,token);
+        var row=await db.Assets.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==asset && x.Status=="Pending",token);
+        if(journal is null || row is null || !string.Equals(row.StorageKey, MultipartMediaStore.Key(tenant,asset), StringComparison.Ordinal))return;
+        journal.NextRecoveryUtc=DateTimeOffset.UtcNow.AddHours(1);
+        await db.SaveChangesAsync(token);
+        var target=router.Resolve(row.StorageLocationCode);
+        var store=new MultipartMediaStore(target.Client,target.Options);
+        if(await store.ObjectSizeAsync(tenant,asset,token) is not null)return;
+        if(string.IsNullOrEmpty(journal.UploadId))return; // ambiguous initiation requires operator investigation
+        try{await store.AbortAsync(tenant,asset,journal.UploadId,token);}
+        catch(Amazon.S3.AmazonS3Exception ex) when(string.Equals(ex.ErrorCode, "NoSuchUpload", StringComparison.Ordinal)){ /* Already aborted or completed; cleanup is idempotent. */ }
+        if(await store.ObjectSizeAsync(tenant,asset,token) is not null)return;
+        var prefix=$"tenants/{tenant:D}/assets/{asset:D}/";
+        if(!await StorageDeletionGuard.IsSafeAsync(target,prefix,token))return;
+        await using var tx=await db.Database.BeginTransactionAsync(token);
+        row.Status="Rejected";row.ProcessingError="ExpiredCaptureMultipartAborted";
+        db.MultipartUploads.Remove(journal);
+        await db.SaveChangesAsync(token);await tx.CommitAsync(token);
+        ClassroomOperationsMetrics.Record("multipart-cleanup","aborted");
+        logger.LogInformation("Expired capture multipart aborted {AssetId}; quota retained pending reconciliation",asset);
     }
 }

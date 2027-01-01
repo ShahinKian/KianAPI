@@ -59,21 +59,8 @@ public static class CommercialEndpoints
         if (plan is null) return Results.NotFound();
         var start = input.StartsUtc.ToUniversalTime(); var end = start.AddMonths(input.Months);
         if(!long.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture,out var actor) || actor<=0) return Results.BadRequest();
-        string? country=null;
-        var currency=plan.Currency;
-        var monthly=plan.MonthlyPrice;
-        if(input.PriceId is Guid priceId)
-        {
-            var now=DateTimeOffset.UtcNow;
-            var price=await db.RegionalPrices.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==priceId && x.PlanId==plan.Id &&
-                x.StartsUtc<=now && (x.EndsUtc==null || x.EndsUtc>now),ct);
-            if(price is null) return Results.NotFound();
-            // PlatformAdmin explicitly selects a price; no untrusted buyer-country inference.
-            country=price.Country; currency=price.Currency; monthly=price.MonthlyPrice;
-            if(input.ExpectedAmount is null || !string.Equals(input.ExpectedCurrency, currency, StringComparison.Ordinal) || input.ExpectedAmount!=monthly*input.Months)
-                return Results.Conflict("Price changed.");
-        }
-        if(!await MarketEndpoints.EligibleAsync(db,tenant,country,currency,ct)) return Results.Conflict("Market not enabled.");
+        var (country,currency,monthly,priceError)=await ResolvePriceAsync(db,tenant,input,plan.Currency,plan.MonthlyPrice,ct);
+        if(priceError is not null)return priceError;
         var amount=monthly*input.Months;
         if(!MoneyPolicy.Valid(currency,amount)) return Results.BadRequest();
         var subtotal=amount;
@@ -190,5 +177,25 @@ public static class CommercialEndpoints
         if(input.ExpectedCurrency is not null && !string.Equals(input.ExpectedCurrency, currency, StringComparison.Ordinal) ||
             input.ExpectedAmount is decimal expectedBase && expectedBase!=subtotal) return (null,breakdown,null,Results.Conflict("Price changed."));
         return (rule,breakdown,coupon,null);
+    }
+
+    private static async Task<(string? Country,string Currency,decimal Monthly,IResult? Error)> ResolvePriceAsync(CommercialDbContext db,Guid tenant,SubscriptionRequest input,string defaultCurrency,decimal defaultMonthly,CancellationToken ct)
+    {
+        string? country=null;
+        var currency=defaultCurrency;
+        var monthly=defaultMonthly;
+        if(input.PriceId is Guid priceId)
+        {
+            var now=DateTimeOffset.UtcNow;
+            var price=await db.RegionalPrices.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==priceId && x.PlanId==input.PlanId &&
+                x.StartsUtc<=now && (x.EndsUtc==null || x.EndsUtc>now),ct);
+            if(price is null) return (country,currency,monthly,Results.NotFound());
+            // PlatformAdmin explicitly selects a price; no untrusted buyer-country inference.
+            country=price.Country; currency=price.Currency; monthly=price.MonthlyPrice;
+            if(input.ExpectedAmount is null || !string.Equals(input.ExpectedCurrency, currency, StringComparison.Ordinal) || input.ExpectedAmount!=monthly*input.Months)
+                return (country,currency,monthly,Results.Conflict("Price changed."));
+        }
+        if(!await MarketEndpoints.EligibleAsync(db,tenant,country,currency,ct)) return (country,currency,monthly,Results.Conflict("Market not enabled."));
+        return (country,currency,monthly,null);
     }
 }

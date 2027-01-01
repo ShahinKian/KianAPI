@@ -71,14 +71,8 @@ internal static class ClassroomCaptureImport
             var existing=await assets.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==capture.Id,ct);
             var durable=streaming && length>Limit && config.GetValue<bool>("Learning:Interactive:CaptureMultipartEnabled") &&
                 config.GetValue<bool>("Learning:Interactive:CaptureDurableMultipartEnabled");
-            if(existing is not null)
-            {
-                if(capture.ImportRecordingId!=recording || existing.TenantId!=tenant || existing.ContentId!=row.ContentId || existing.SizeBytes!=length)
-                    return Results.Conflict("Import requires reconciliation.");
-                if(existing.Status is "Uploaded" or "Ready")return Results.Ok(new{existing.Id,existing.Status,publicationAvailable=false});
-                if(!durable || !string.Equals(existing.Status, "Pending", StringComparison.Ordinal) || !await assets.MultipartUploads.AnyAsync(x=>x.TenantId==tenant && x.AssetId==capture.Id && x.ServerSourceSha256!=null,ct))
-                    return Results.Conflict("Import requires reconciliation.");
-            }
+            var existingResult=await CheckExistingAsync(assets,existing,capture.ImportRecordingId,recording,tenant,row.ContentId,length,durable,capture.Id,ct);
+            if(existingResult is not null)return existingResult;
             var path=SourcePath(config["Learning:Interactive:CaptureImportRoot"],tenant,course,session,capture.Id);
             if(path is null)return Results.StatusCode(503);
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromMinutes(30));
@@ -113,5 +107,18 @@ internal static class ClassroomCaptureImport
             return await MediaAssetEndpoints.UploadStream(tenant,row.ContentId,capture.Id,"classroom-recording.mp4","video/mp4",length,stream,assets,library,router,quota,config,permissions,user,transfer,streaming?StreamingLimit:Limit,digest,streaming && length>Limit && config.GetValue<bool>("Learning:Interactive:CaptureMultipartEnabled"),StillAllowed);
         }
         finally{Slots.Release();}
+    }
+
+    private static async Task<IResult?> CheckExistingAsync(MediaAssetDbContext assets,MediaAsset? existing,Guid? importRecordingId,Guid recording,Guid tenant,Guid contentId,long length,bool durable,Guid captureId,CancellationToken ct)
+    {
+        if(existing is not null)
+        {
+            if(importRecordingId!=recording || existing.TenantId!=tenant || existing.ContentId!=contentId || existing.SizeBytes!=length)
+                return Results.Conflict("Import requires reconciliation.");
+            if(existing.Status is "Uploaded" or "Ready")return Results.Ok(new{existing.Id,existing.Status,publicationAvailable=false});
+            if(!durable || !string.Equals(existing.Status, "Pending", StringComparison.Ordinal) || !await assets.MultipartUploads.AnyAsync(x=>x.TenantId==tenant && x.AssetId==captureId && x.ServerSourceSha256!=null,ct))
+                return Results.Conflict("Import requires reconciliation.");
+        }
+        return null;
     }
 }

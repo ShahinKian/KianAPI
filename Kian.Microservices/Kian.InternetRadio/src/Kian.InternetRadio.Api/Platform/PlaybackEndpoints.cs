@@ -53,28 +53,7 @@ public static class PlaybackEndpoints
         if(string.Equals(item.MediaKind, "Video", StringComparison.Ordinal) && await media.WatermarkPolicies.AnyAsync(x=>x.TenantId==tenant && x.Enabled && (variant.WatermarkRevision==null || x.Revision!=variant.WatermarkRevision),ct))return Results.Conflict("Video requires watermark reprocessing.");
         try
         {
-            await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
-            if(PlaybackAdmission.Enforced(configuration) && !await PlaybackAdmission.LockAsync(db,tenant,uid,ct,tenantWide:true))
-                return Results.Conflict("Playback admission busy; retry.");
-            if(!await PlaybackAdmission.LockAsync(db,tenant,uid,ct))return Results.Conflict("Playback admission busy; retry.");
-            now=DateTimeOffset.UtcNow;
-            var tenantGuard=await PlaybackAdmission.CheckTenantAsync(db,http,configuration,tenant,now,ct);
-            if(tenantGuard is not null)return tenantGuard;
-            if(!await LearningPlaybackAccess.AllowedAsync(http,tenant,center,content,uid,learningCourseId,learningLessonId,now,ct) || !await PlaybackAccess.EntitledAsync(db,tenant,content,uid,now,ct))return Results.NotFound();
-            var restricted=await db.RegionalRights.AnyAsync(x=>x.TenantId==tenant && x.ContentId==content,ct);
-            if(!await PlaybackAccess.IsPublishedAsync(db,tenant,center,content,DateTimeOffset.UtcNow,ct,country))return Results.NotFound();
-            if(await DrmProtection.IsRequiredAsync(db,tenant,ct)) return Results.Conflict("DRM delivery is not available yet.");
-            if (await PlaybackAdmission.CountAsync(db,tenant,uid,now,ct) >= PlaybackAdmission.UserLimit)
-                return Results.Conflict("Concurrent session limit reached.");
-            var row = new PlaybackSession { TenantId = tenant, CenterId = center, ContentId = content, UserId = uid,
-                LearningCourseId=learningCourseId, LearningLessonId=learningLessonId, AssetId = selected.Id, MediaKind = item.MediaKind, DurationSeconds = (int)Math.Ceiling(selected.DurationMilliseconds!.Value / 1000d),
-                StartedUtc = now, LastSeenUtc = now, ExpiresUtc = now.AddMinutes(2) };
-            var protectionError=await ApplyProtectionAsync(db,http,configuration,row,variant.Id,restricted?country:null,ct);
-            if(protectionError is not null)return protectionError;
-            var deliveryEdge=await RegionalCdnEndpoints.SelectAsync(media,tenant,http,configuration,ct);
-            db.PlaybackSessions.Add(row); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
-            http.Response.Headers.CacheControl="private, no-store";
-            return Results.Ok(new { row.Id, row.AssetId, row.ExpiresUtc, row.DurationSeconds, row.HlsVariantId, deliveryEdge, encrypted=row.HlsKeyVersion!=null, embeddedWatermark=row.EmbeddedWatermarkRequired, watermark=PlaybackWatermark.Describe(row) });
+            return await AdmitPlaybackAsync(tenant,center,content,uid,learningCourseId,learningLessonId,db,media,http,configuration,country,selected,variant,item.MediaKind,ct);
         }
         catch(Exception ex) when(!ct.IsCancellationRequested && PlaybackAdmission.IsContention(ex))
         { return Results.Conflict("Playback admission busy; retry."); }
@@ -224,5 +203,31 @@ public static class PlaybackEndpoints
             catch(Exception) { return Results.StatusCode(503); }
         }
         return null;
+    }
+
+    private static async Task<IResult> AdmitPlaybackAsync(Guid tenant,Guid center,Guid content,long uid,Guid? learningCourseId,Guid? learningLessonId,LibraryDbContext db,MediaAssetDbContext media,HttpContext http,IConfiguration configuration,string? country,MediaAsset selected,MediaVariant variant,string mediaKind,CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+        if(PlaybackAdmission.Enforced(configuration) && !await PlaybackAdmission.LockAsync(db,tenant,uid,ct,tenantWide:true))
+            return Results.Conflict("Playback admission busy; retry.");
+        if(!await PlaybackAdmission.LockAsync(db,tenant,uid,ct))return Results.Conflict("Playback admission busy; retry.");
+        var now=DateTimeOffset.UtcNow;
+        var tenantGuard=await PlaybackAdmission.CheckTenantAsync(db,http,configuration,tenant,now,ct);
+        if(tenantGuard is not null)return tenantGuard;
+        if(!await LearningPlaybackAccess.AllowedAsync(http,tenant,center,content,uid,learningCourseId,learningLessonId,now,ct) || !await PlaybackAccess.EntitledAsync(db,tenant,content,uid,now,ct))return Results.NotFound();
+        var restricted=await db.RegionalRights.AnyAsync(x=>x.TenantId==tenant && x.ContentId==content,ct);
+        if(!await PlaybackAccess.IsPublishedAsync(db,tenant,center,content,DateTimeOffset.UtcNow,ct,country))return Results.NotFound();
+        if(await DrmProtection.IsRequiredAsync(db,tenant,ct)) return Results.Conflict("DRM delivery is not available yet.");
+        if (await PlaybackAdmission.CountAsync(db,tenant,uid,now,ct) >= PlaybackAdmission.UserLimit)
+            return Results.Conflict("Concurrent session limit reached.");
+        var row = new PlaybackSession { TenantId = tenant, CenterId = center, ContentId = content, UserId = uid,
+            LearningCourseId=learningCourseId, LearningLessonId=learningLessonId, AssetId = selected.Id, MediaKind = mediaKind, DurationSeconds = (int)Math.Ceiling(selected.DurationMilliseconds!.Value / 1000d),
+            StartedUtc = now, LastSeenUtc = now, ExpiresUtc = now.AddMinutes(2) };
+        var protectionError=await ApplyProtectionAsync(db,http,configuration,row,variant.Id,restricted?country:null,ct);
+        if(protectionError is not null)return protectionError;
+        var deliveryEdge=await RegionalCdnEndpoints.SelectAsync(media,tenant,http,configuration,ct);
+        db.PlaybackSessions.Add(row); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+        http.Response.Headers.CacheControl="private, no-store";
+        return Results.Ok(new { row.Id, row.AssetId, row.ExpiresUtc, row.DurationSeconds, row.HlsVariantId, deliveryEdge, encrypted=row.HlsKeyVersion!=null, embeddedWatermark=row.EmbeddedWatermarkRequired, watermark=PlaybackWatermark.Describe(row) });
     }
 }

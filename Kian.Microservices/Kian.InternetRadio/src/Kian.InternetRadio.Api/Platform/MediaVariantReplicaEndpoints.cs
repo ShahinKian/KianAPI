@@ -44,18 +44,9 @@ public static class MediaVariantReplicaEndpoints
         if(string.Equals(input.Purpose, "Archive", StringComparison.Ordinal) && !await ArchiveEligibleAsync(db,library,tenant,row.AssetId,ct))return Results.Conflict("Archive eligibility failed.");
         if(string.Equals(input.Purpose, "Restore", StringComparison.Ordinal))
         {
-            var archive=await db.VariantReplicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==input.ArchiveSourceReplicaId &&
-                x.AssetId==row.AssetId && x.VariantId==variant && x.Purpose=="Archive" && x.Status=="Verified" && x.SizeBytes==row.SizeBytes,ct);
-            if(archive is null || !router.Contains(archive.DestinationCode) ||
-                await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==tenant && x.Kind=="HLS" && x.ReplicaId==archive.Id && x.Status=="Held",ct))
-                return Results.Conflict("Verified archive required.");
-            if(config.GetValue<bool>($"Storage:Locations:{archive.DestinationCode}:ColdRestoreEnabled") &&
-                (!config.GetValue<bool>("MediaMaintenance:HlsColdRestoreEnabled") ||
-                !await db.HlsColdRestores.AnyAsync(x=>x.TenantId==tenant && x.ReplicaId==archive.Id && x.VariantId==variant &&
-                    x.Status=="Available" && x.ReadyObjects==x.ObjectCount && x.AvailableUntilUtc>DateTimeOffset.UtcNow.AddHours(5),ct)))
-                return Results.Conflict("Cold HLS archive requires an available restore window.");
-            if(await db.ColdTransitions.AnyAsync(x=>x.TenantId==tenant && x.Kind=="HLS" && x.ReplicaId==archive.Id && (x.Status=="Queued" || x.Status=="Tagging"),ct)) return Results.Conflict("Cold transition pending.");
-            sourceCode=archive.DestinationCode;
+            var (archiveCode,restoreError)=await ResolveRestoreSourceAsync(db,router,config,tenant,variant,input,row,ct);
+            if(restoreError is not null)return restoreError;
+            sourceCode=archiveCode!;
         }
         if(!await StorageRegionPolicy.AllowsAsync(db,tenant,sourceCode,ct))return Results.Conflict("Storage country not permitted.");
         if(string.Equals(sourceCode, input.DestinationCode, StringComparison.Ordinal)) return Results.Conflict();
@@ -112,5 +103,21 @@ public static class MediaVariantReplicaEndpoints
             await library.PlaybackSessions.AnyAsync(x=>x.TenantId==tenant && x.AssetId==asset.Id && x.EndedUtc==null && x.ExpiresUtc>DateTimeOffset.UtcNow,ct))
             return false;
         return true;
+    }
+
+    private static async Task<(string? Code,IResult? Error)> ResolveRestoreSourceAsync(MediaAssetDbContext db,MediaStorageRouter router,IConfiguration config,Guid tenant,Guid variant,Request input,MediaVariant row,CancellationToken ct)
+    {
+        var archive=await db.VariantReplicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==input.ArchiveSourceReplicaId &&
+            x.AssetId==row.AssetId && x.VariantId==variant && x.Purpose=="Archive" && x.Status=="Verified" && x.SizeBytes==row.SizeBytes,ct);
+        if(archive is null || !router.Contains(archive.DestinationCode) ||
+            await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==tenant && x.Kind=="HLS" && x.ReplicaId==archive.Id && x.Status=="Held",ct))
+            return (null,Results.Conflict("Verified archive required."));
+        if(config.GetValue<bool>($"Storage:Locations:{archive.DestinationCode}:ColdRestoreEnabled") &&
+            (!config.GetValue<bool>("MediaMaintenance:HlsColdRestoreEnabled") ||
+            !await db.HlsColdRestores.AnyAsync(x=>x.TenantId==tenant && x.ReplicaId==archive.Id && x.VariantId==variant &&
+                x.Status=="Available" && x.ReadyObjects==x.ObjectCount && x.AvailableUntilUtc>DateTimeOffset.UtcNow.AddHours(5),ct)))
+            return (null,Results.Conflict("Cold HLS archive requires an available restore window."));
+        if(await db.ColdTransitions.AnyAsync(x=>x.TenantId==tenant && x.Kind=="HLS" && x.ReplicaId==archive.Id && (x.Status=="Queued" || x.Status=="Tagging"),ct)) return (null,Results.Conflict("Cold transition pending."));
+        return (archive.DestinationCode,null);
     }
 }

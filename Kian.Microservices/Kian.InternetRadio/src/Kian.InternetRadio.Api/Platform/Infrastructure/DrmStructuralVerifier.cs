@@ -19,11 +19,7 @@ public sealed class DrmStructuralVerifier(IDrmLicenseProvider provider)
             var token=timeout.Token;
             var inventory=await provider.FetchInventoryAsync(package,digest,token);
             DrmInventoryValidator.Check(inventory,package.TenantId,package.AssetId,package.ProviderPackageRef,package.Scheme,digest);
-            if(inventory.Artifacts.Length>(background?4096:128) || inventory.Artifacts.Sum(x=>(long)x.Length)>(background?8L*1024*1024*1024:128L*1024*1024))
-                throw new InvalidDataException("Structural verification budget exceeded.");
-            if((package.Widevine || package.PlayReady) && !inventory.Artifacts.Any(x=>string.Equals(x.Kind, "dash", StringComparison.Ordinal)) ||
-                package.FairPlay && !inventory.Artifacts.Any(x=>string.Equals(x.Kind, "hls", StringComparison.Ordinal)))
-                throw new InvalidDataException("Required manifest missing.");
+            ValidateInventoryBudget(package,inventory.Artifacts,background);
             int fetched=0;
             var bindings=new List<DrmInventoryValidator.ManifestBinding>();
             var init=new Dictionary<string,DrmInitValidator.BoundInitialization>(StringComparer.Ordinal);
@@ -78,5 +74,14 @@ public sealed class DrmStructuralVerifier(IDrmLicenseProvider provider)
             var bytes=await fetch(entry);
             DrmInitValidator.ValidateBoundFragment(bytes,track);
         }
+    }
+
+    private static void ValidateInventoryBudget(DrmPackage package,DrmArtifactEntry[] artifacts,bool background)
+    {
+        if(artifacts.Length>(background?4096:128) || artifacts.Sum(x=>(long)x.Length)>(background?8L*1024*1024*1024:128L*1024*1024))
+            throw new InvalidDataException("Structural verification budget exceeded.");
+        if((package.Widevine || package.PlayReady) && !artifacts.Any(x=>string.Equals(x.Kind, "dash", StringComparison.Ordinal)) ||
+            package.FairPlay && !artifacts.Any(x=>string.Equals(x.Kind, "hls", StringComparison.Ordinal)))
+            throw new InvalidDataException("Required manifest missing.");
     }
 }
