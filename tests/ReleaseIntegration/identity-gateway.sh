@@ -64,6 +64,8 @@ def call(path,method="GET",body=None,token=None):
 def expect(actual,wanted,label):
     if actual!=wanted: raise SystemExit(f"{label}: expected {wanted}, got {actual}")
 expect(call("/gateway/tenants/")[0],401,"anonymous tenant access")
+expect(call("/gateway/Auth/login","POST",{"username":"admin","password":"invalid-smoke-password"})[0],401,"wrong password is unauthorized, not a missing route")
+expect(call("/gateway/Auth/login","POST",{"username":"nonexistent-smoke-user","password":"invalid-smoke-password"})[0],401,"unknown user returns the same unauthorized status")
 status,login=call("/gateway/Auth/login","POST",{"username":"admin","password":os.environ["SMOKE_ADMIN_PASSWORD"]})
 expect(status,200,"real login")
 access=login["accessToken"]; refresh=login["refreshToken"]

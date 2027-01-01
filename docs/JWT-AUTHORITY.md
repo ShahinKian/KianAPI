@@ -51,3 +51,9 @@ Development defaults use http://localhost:5001 and audience vodcenter-api. Exist
 CI identity/gateway smoke checks public-only discovery, RS256 access/refresh, algorithm confusion, tampered signatures, refresh-token rejection, real login, tenant access, refresh revocation and logout.
 
 The separate JWT rotation fixture checks old-key overlap, new-key signing, expired-key removal and rejection of private PEMs in the public directory.
+
+## First local login and HTTP status
+
+Authorization seeds the initial admin only if the user table is empty (including soft-deleted users) and both BootstrapAdmin:Password (at least 16 characters) and BootstrapAdmin:PhoneNumber are provided. It never resets existing accounts. Use a private development configuration or process-scoped environment variables, remove the bootstrap settings after the initial seed, and never commit credentials. The username is admin.
+
+A POST to /gateway/Auth/login must return 401 for invalid credentials, including unknown, inactive or deleted users. A genuine unmapped route remains 404. The identity smoke checks both a wrong password and an unknown username before successful login.
