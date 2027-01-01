@@ -57,3 +57,9 @@ The separate JWT rotation fixture checks old-key overlap, new-key signing, expir
 Authorization seeds the initial admin only if the user table is empty (including soft-deleted users) and both BootstrapAdmin:Password (at least 16 characters) and BootstrapAdmin:PhoneNumber are provided. It never resets existing accounts. Use a private development configuration or process-scoped environment variables, remove the bootstrap settings after the initial seed, and never commit credentials. The username is admin.
 
 A POST to /gateway/Auth/login must return 401 for invalid credentials, including unknown, inactive or deleted users. A genuine unmapped route remains 404. The identity smoke checks both a wrong password and an unknown username before successful login.
+
+### Bootstrap startup diagnostics
+
+The blank BootstrapAdmin section in appsettings is intentional. Configure credentials through private process environment variables (BootstrapAdmin__Password and BootstrapAdmin__PhoneNumber). Both absent: startup warns when the users table is empty and does not seed a password. One missing, invalid or too short: startup rejects the incomplete configuration for an empty users table. Existing users (even soft-deleted) prevent bootstrap; startup reports whether an active admin exists and never changes existing credentials or escalates privileges. Missing default roles are created independently. New user and Admin membership commit in one retry-safe transaction.
+
+Windows PowerShell: set the two environment variables in the exact window that runs Authorization, not in the frontend or InternetRadio. Remove the bootstrap variables after initialization; return to a private account recovery procedure if an existing users table has no active admin.

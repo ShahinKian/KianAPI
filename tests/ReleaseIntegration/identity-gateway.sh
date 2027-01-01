@@ -29,14 +29,35 @@ export ASPNETCORE_ENVIRONMENT=Production DOTNET_ENVIRONMENT=Production
 export BearerTokens__Issuer="http://127.0.0.1:$authport" BearerTokens__Audience=kian-smoke
 export BearerTokens__AccessTokenExpirationMinutes=15 BearerTokens__RefreshTokenExpirationMinutes=60
 export BearerTokens__AllowMultipleLoginsFromTheSameUser=false BearerTokens__AllowSignoutAllUserActiveClients=false
-export BootstrapAdmin__Password="$admin" BootstrapAdmin__PhoneNumber=09120000000
+unset BootstrapAdmin__Password BootstrapAdmin__PhoneNumber
 connection="Server=127.0.0.1,$sqlport;User ID=sa;Password=$password;Encrypt=True;TrustServerCertificate=True;Connect Timeout=10"
 authdir="Kian.Microservices/Kian.Authorization/src/Kian.Authorization.Api"
 radiodir="Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api"
 start(){ local dir="$1" dll="$2" port="$3" db="$4"; (cd "$dir"; export ASPNETCORE_URLS="http://127.0.0.1:$port" ConnectionStrings__DefaultConnection="$connection;Database=$db"; if [[ "$dll" == Kian.Authorization.Api ]]; then export BearerTokens__SigningPrivateKeyPath="$work/signing.pem" BearerTokens__PreviousPublicKeyDirectory="$work/previous"; fi; exec dotnet "bin/Release/net10.0/$dll.dll") >"$work/$dll.log" 2>&1 & pids+=("$!"); }
 wait_http(){ local url="$1"; for i in $(seq 1 90); do if curl -sS --max-time 2 -o /dev/null "$url" 2>/dev/null; then return; fi; sleep 2; done; echo "Service did not start: $url"; exit 1; }
+# First start without configuration must not create an account or block startup.
 start "$authdir" Kian.Authorization.Api "$authport" KianSmokeAuth
 wait_http "http://127.0.0.1:$authport/internal/session/validate"
+docker exec -e SQLCMDPASSWORD="$password" "$name" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -d KianSmokeAuth -Q "IF EXISTS (SELECT 1 FROM dbo.[User]) THROW 51000, 'Unconfigured bootstrap created a user', 1;" >/dev/null
+kill "${pids[0]}"
+wait "${pids[0]}" || true
+pids=()
+# Simulate a partially seeded role table in this disposable database.
+docker exec -e SQLCMDPASSWORD="$password" "$name" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -d KianSmokeAuth -Q "DELETE FROM dbo.[Role] WHERE RoleName = 'Admin';" >/dev/null
+# A subsequent configured start on the same empty database must create admin.
+export BootstrapAdmin__Password="$admin" BootstrapAdmin__PhoneNumber=09120000000
+start "$authdir" Kian.Authorization.Api "$authport" KianSmokeAuth
+wait_http "http://127.0.0.1:$authport/internal/session/validate"
+docker exec -e SQLCMDPASSWORD="$password" "$name" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -d KianSmokeAuth -Q "IF (SELECT COUNT(*) FROM dbo.[User]) <> 1 OR NOT EXISTS (SELECT 1 FROM dbo.[User] u JOIN dbo.[UserRole] ur ON ur.UserId=u.Id JOIN dbo.[Role] r ON r.Id=ur.RoleId WHERE u.Username='admin' AND u.IsActive=1 AND r.RoleName='Admin') THROW 51000, 'Bootstrap user or role missing', 1;" >/dev/null
+unset BootstrapAdmin__Password BootstrapAdmin__PhoneNumber
+kill "${pids[0]}"
+wait "${pids[0]}" || true
+pids=()
+# Restart with different bootstrap credentials: never reset an existing admin.
+export BootstrapAdmin__Password="ignored-rotation-fixture" BootstrapAdmin__PhoneNumber=09120000001
+start "$authdir" Kian.Authorization.Api "$authport" KianSmokeAuth
+wait_http "http://127.0.0.1:$authport/internal/session/validate"
+docker exec -e SQLCMDPASSWORD="$password" "$name" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -d KianSmokeAuth -Q "IF (SELECT COUNT(*) FROM dbo.[User]) <> 1 THROW 51000, 'Bootstrap duplicated account', 1;" >/dev/null
 unset BootstrapAdmin__Password BootstrapAdmin__PhoneNumber
 unset BearerTokens__Issuer BearerTokens__Audience BearerTokens__AccessTokenExpirationMinutes BearerTokens__RefreshTokenExpirationMinutes BearerTokens__AllowMultipleLoginsFromTheSameUser BearerTokens__AllowSignoutAllUserActiveClients
 export Authorization__InternalBaseUrl="http://127.0.0.1:$authport/" Authorization__Authority="http://127.0.0.1:$authport" Authorization__Audience=kian-smoke

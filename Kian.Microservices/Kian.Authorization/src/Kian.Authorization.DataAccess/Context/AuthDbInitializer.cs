@@ -1,87 +1,127 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading.Tasks;
+using System.Data;
 using Kian.Authorization.Domain.Entities;
 using Kian.Core.DataAccess.Context;
 using Kian.Core.Extentions;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Kian.Authorization.DataAccess.Context;
 
 public class AuthDbInitializer : IApplicationDbInitializer
 {
     private readonly IServiceScopeFactory _serviceScopeFactory;
+    private readonly ILogger<AuthDbInitializer> _logger;
 
-    public AuthDbInitializer(IServiceScopeFactory serviceScopeFactory)
+    public AuthDbInitializer(IServiceScopeFactory serviceScopeFactory, ILogger<AuthDbInitializer> logger)
     {
         _serviceScopeFactory = serviceScopeFactory;
+        _logger = logger;
     }
 
     public void Initialize()
     {
-        _serviceScopeFactory.RunScopedService<AuthDbContext>(context=>
-        {
-            context.Database.Migrate();
-        });
+        _serviceScopeFactory.RunScopedService<AuthDbContext>(context => context.Database.Migrate());
     }
 
     public void SeedData()
     {
-        _serviceScopeFactory.RunScopedService<AuthDbContext>(context=>
+        using var strategyScope = _serviceScopeFactory.CreateScope();
+        var strategy = strategyScope.ServiceProvider.GetRequiredService<AuthDbContext>().Database.CreateExecutionStrategy();
+        // A fresh context for every retry, and a serializable transaction to prevent
+        // competing first-start instances from creating separate initial admins.
+        var outcome = strategy.Execute(SeedOnce);
+        switch (outcome)
         {
-            //Seed Roles
-            var roles=new List<Role>();
-            roles.Add(new Role{RoleName="Admin",Description="مدیریت سایت",PublicId=Guid.NewGuid()});
-            roles.Add(new Role{RoleName="ManualUser",Description="کاربر سایت",PublicId=Guid.NewGuid()});
+            case BootstrapOutcome.Created:
+                _logger.LogInformation("Authorization bootstrap: initial admin created with Admin role.");
+                break;
+            case BootstrapOutcome.MissingConfiguration:
+                _logger.LogWarning("Authorization bootstrap skipped: user database is empty. Set BootstrapAdmin:Password (16-1024 characters) and BootstrapAdmin:PhoneNumber before starting Authorization.");
+                break;
+            case BootstrapOutcome.ExistingWithoutAdmin:
+                _logger.LogWarning("Authorization bootstrap skipped: users already exist but no active Admin was found. An authorized recovery procedure is required; existing accounts are not modified.");
+                break;
+            default:
+                _logger.LogInformation("Authorization bootstrap skipped: user database already contains an active Admin.");
+                break;
+        }
+    }
 
-             if(!context.Roles.Any())
-             {
-                context.Roles.AddRange(roles);
-                context.SaveChanges();
-             }
+    private BootstrapOutcome SeedOnce()
+    {
+        using var scope = _serviceScopeFactory.CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<AuthDbContext>();
+        var configuration = scope.ServiceProvider.GetRequiredService<IConfiguration>();
+        using var transaction = context.Database.BeginTransaction(IsolationLevel.Serializable);
 
-             // Bootstrap only an empty user database, with explicitly supplied credentials.
-             if (context.Users.IgnoreQueryFilters().Any()) return;
-             using var scope = _serviceScopeFactory.CreateScope();
-             var configuration = scope.ServiceProvider.GetRequiredService<IConfiguration>();
-             var password = configuration["BootstrapAdmin:Password"];
-             var phone = configuration["BootstrapAdmin:PhoneNumber"];
-             if (string.IsNullOrWhiteSpace(password) || password.Length < 16 || string.IsNullOrWhiteSpace(phone))
-                 return;
-             var passwordHasher = new PasswordHasher<object>();
-             var hashedPassword=passwordHasher.HashPassword(new object(), password);
-             var addUser=new User{
-                PublicId=Guid.NewGuid(),
-                Username ="admin",
-                SerialNumber = Guid.NewGuid().ToString(format: "N"),
-                PasswordHashed=hashedPassword,
-                FisrtName="مدیریت",
-                LastName="سایت",
-                PhoneNumberConfirmed=false,
-                Email=null,
-                PhoneNumber=phone,
-                EmailConfirmed=false,
-                IsActive=true                
-             };
+        var adminRole = EnsureRole(context, "Admin", "مدیریت سایت");
+        EnsureRole(context, "ManualUser", "کاربر سایت");
 
-             if(!context.Users.Any())
-             {
-                var user=context.Users.Add(addUser);
-                context.SaveChanges();
-                
-                var role=context.Roles.FirstOrDefault(x=>x.RoleName=="Admin");
-                if(role != null)
-                {
-                    context.UserRoles.Add(new UserRole{UserId=user.Entity.Id,RoleId=role.Id});
-                    context.SaveChanges();
-                }
-                
-             }
-        });
-       
+        // Includes soft-deleted users. Never create or promote another admin in
+        // an initialized identity database merely by setting startup credentials.
+        BootstrapOutcome outcome;
+        if (context.Users.IgnoreQueryFilters().Any())
+        {
+            outcome = context.UserRoles.Any(x => x.Role.RoleName == "Admin" && x.User.IsActive && !x.User.IsDeleted)
+                ? BootstrapOutcome.ExistingAdmin : BootstrapOutcome.ExistingWithoutAdmin;
+        }
+        else
+        {
+            outcome = CreateInitialAdmin(context, configuration, adminRole);
+        }
+
+        context.SaveChanges();
+        transaction.Commit();
+        return outcome;
+    }
+
+    private static Role EnsureRole(AuthDbContext context, string name, string description)
+    {
+        var role = context.Roles.FirstOrDefault(x => x.RoleName == name);
+        if (role is not null)
+            return role;
+        role = new Role { RoleName = name, Description = description, PublicId = Guid.NewGuid() };
+        context.Roles.Add(role);
+        return role;
+    }
+
+    private static BootstrapOutcome CreateInitialAdmin(AuthDbContext context, IConfiguration configuration, Role adminRole)
+    {
+        var password = configuration["BootstrapAdmin:Password"];
+        var phone = configuration["BootstrapAdmin:PhoneNumber"]?.Trim();
+        if (string.IsNullOrWhiteSpace(password) && string.IsNullOrWhiteSpace(phone))
+            return BootstrapOutcome.MissingConfiguration;
+        if (string.IsNullOrWhiteSpace(password) || password.Length is < 16 or > 1024 ||
+            string.IsNullOrWhiteSpace(phone) || phone.Length > 20)
+            throw new InvalidOperationException("Invalid BootstrapAdmin configuration: specify a 16-1024 character password and a non-empty phone number of at most 20 characters.");
+
+        var user = new User
+        {
+            PublicId = Guid.NewGuid(),
+            Username = "admin",
+            SerialNumber = Guid.NewGuid().ToString("N"),
+            FisrtName = "مدیریت",
+            LastName = "سایت",
+            PhoneNumberConfirmed = false,
+            EmailConfirmed = false,
+            PhoneNumber = phone,
+            IsActive = true
+        };
+        user.PasswordHashed = new PasswordHasher<User>().HashPassword(user, password);
+        // EF fixes the generated foreign keys for both entities in the same save.
+        user.UserRoles.Add(new UserRole { User = user, Role = adminRole });
+        context.Users.Add(user);
+        return BootstrapOutcome.Created;
+    }
+
+    private enum BootstrapOutcome
+    {
+        Created,
+        MissingConfiguration,
+        ExistingAdmin,
+        ExistingWithoutAdmin
     }
 }
