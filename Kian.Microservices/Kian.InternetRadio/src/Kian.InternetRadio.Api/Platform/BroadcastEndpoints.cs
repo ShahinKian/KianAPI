@@ -179,7 +179,7 @@ public static class BroadcastEndpoints
         {
             await db.SaveChangesAsync(ct);
             await db.BroadcastSlots.Where(x => x.PlanId == plan).ExecuteDeleteAsync(ct);
-            db.BroadcastSlots.AddRange(slots); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+            await db.BroadcastSlots.AddRangeAsync(slots,ct); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         }
         catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
         return Results.Ok(new { row.RowVersion });

@@ -67,7 +67,7 @@ internal static class LiveDvrAggregate
     {
         http.Response.Headers.CacheControl="private, no-store";
         if(!config.GetValue<bool>("LiveStreaming:Recording:AggregateReplayEnabled") ||
-            !System.Text.RegularExpressions.Regex.IsMatch(resource,@"\A[av]0_seg[0-9]{6}\.ts\z",System.Text.RegularExpressions.RegexOptions.CultureInvariant))
+            !System.Text.RegularExpressions.Regex.IsMatch(resource,@"\A[av]0_seg[0-9]{6}\.ts\z",System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))
             return Task.FromResult<IResult>(Results.NotFound());
         return LiveAudienceReplay.Read(tenant,channel,recording,resource,db,access,user,http,config,ct);
     }

@@ -79,8 +79,8 @@ public sealed class WatermarkJobWorker(ConnectionFactory factory,IServiceScopeFa
         if(job.DeadlineUtc<=now || job.DeadlineUtc>now.AddSeconds(45) || job.TenantId==Guid.Empty ||
             job.SessionId==Guid.Empty || job.AssetId==Guid.Empty || job.VariantId==Guid.Empty ||
             job.SourceHash is not {Length:64} || !job.SourceHash.All(char.IsAsciiHexDigit) ||
-            job.Segment is null || !Regex.IsMatch(job.Segment,@"^seg[0-9]{6}\.ts$") ||
-            (job.Rendition is not null && !Regex.IsMatch(job.Rendition,@"^v[0-9]{1,4}$"))) return 0;
+            job.Segment is null || !Regex.IsMatch(job.Segment,@"^seg[0-9]{6}\.ts$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)) ||
+            (job.Rendition is not null && !Regex.IsMatch(job.Rendition,@"^v[0-9]{1,4}$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)))) return 0;
         await using var scope=scopes.CreateAsyncScope();
         var library=scope.ServiceProvider.GetRequiredService<LibraryDbContext>();
         var media=scope.ServiceProvider.GetRequiredService<MediaAssetDbContext>();

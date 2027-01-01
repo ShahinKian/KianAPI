@@ -49,7 +49,7 @@ public static partial class MediaReplicaDisposalEndpoints
         }
     }
     private static bool AllowedHlsName(string name)=>System.Text.RegularExpressions.Regex.IsMatch(name,
-        @"^(master\.m3u8|((v[0-9]{1,4}|[as][0-7])/)?(index\.m3u8|seg[0-9]{6}\.(ts|vtt)))$");
+        @"^(master\.m3u8|((v[0-9]{1,4}|[as][0-7])/)?(index\.m3u8|seg[0-9]{6}\.(ts|vtt)))$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1));
 
     private static async Task<IResult> DeleteObjects(Guid tenant,Guid id,Request input,MediaAssetDbContext db,LibraryDbContext library,
         MediaStorageRouter router,TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)

@@ -68,8 +68,8 @@ public static class ContentStructureEndpoints
             return Results.Conflict("A structural parent already exists.");
         db.Entry(row).Property(x => x.Title).IsModified = true;
         await db.Relations.Where(x => x.TenantId == tenant && x.ParentId == parent).ExecuteDeleteAsync(ct);
-        db.Relations.AddRange(input.Items.Select(x => new LibraryRelation
-        { TenantId = tenant, ParentId = parent, ChildId = x.ContentId, Position = x.Position }));
+        await db.Relations.AddRangeAsync(input.Items.Select(x => new LibraryRelation
+        { TenantId = tenant, ParentId = parent, ChildId = x.ContentId, Position = x.Position }),ct);
         try { await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); }
         catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
         return Results.Ok(new { row.RowVersion });

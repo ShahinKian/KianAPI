@@ -83,8 +83,8 @@ public static class PersonalPlaylistEndpoints
         try
         {
             await Items(db,tenant,center,actor,id).ExecuteDeleteAsync(ct);
-            db.PersonalPlaylistItems.AddRange(ids.Select((content,index)=>new PersonalPlaylistItem
-                {TenantId=tenant,CenterId=center,UserId=actor,PlaylistId=id,ContentId=content,Position=index+1}));
+            await db.PersonalPlaylistItems.AddRangeAsync(ids.Select((content,index)=>new PersonalPlaylistItem
+                {TenantId=tenant,CenterId=center,UserId=actor,PlaylistId=id,ContentId=content,Position=index+1}),ct);
             await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         }
         catch(DbUpdateException) { return Results.Conflict("Playlist changed or could not be saved."); }

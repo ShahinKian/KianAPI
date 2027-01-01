@@ -12,7 +12,7 @@ public sealed class SessionSegmentWatermark(IConfiguration config) : IDisposable
         if(session.WatermarkCode is not {Length:32} code || !code.All(char.IsAsciiHexDigit) ||
             session.WatermarkOpacityPercent is not (>=15 and <=70) ||
             session.WatermarkMoveIntervalSeconds is not (>=10 and <=60) ||
-            input.Length is <=0 or >33554432 || !Regex.IsMatch(segment,@"^seg[0-9]{6}\.ts$"))
+            input.Length is <=0 or >33554432 || !Regex.IsMatch(segment,@"^seg[0-9]{6}\.ts$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)))
             throw new InvalidDataException("Invalid watermark input.");
         if(!await slots.WaitAsync(0,ct)) return null;
         string? directory=null;

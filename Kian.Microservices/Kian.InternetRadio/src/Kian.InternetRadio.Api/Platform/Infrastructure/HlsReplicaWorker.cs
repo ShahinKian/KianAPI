@@ -133,7 +133,7 @@ public sealed class HlsReplicaWorker(IServiceScopeFactory scopes,MediaStorageRou
                 string child;
                 if(line.Contains("URI=",StringComparison.OrdinalIgnoreCase))
                 {
-                    var match=Regex.Match(line,",URI=\"([as][0-7]/index\\.m3u8)\"$");
+                    var match=Regex.Match(line,",URI=\"([as][0-7]/index\\.m3u8)\"$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1));
                     if(!master || !line.StartsWith("#EXT-X-MEDIA:",StringComparison.Ordinal) || !match.Success ||
                         line.IndexOf("URI=",StringComparison.OrdinalIgnoreCase)!=match.Index+1)
                         throw new InvalidDataException("Invalid playlist URI.");
@@ -141,8 +141,8 @@ public sealed class HlsReplicaWorker(IServiceScopeFactory scopes,MediaStorageRou
                 }
                 else if(line.StartsWith('#')) continue;
                 else child=line;
-                if(master ? !Regex.IsMatch(child,@"^(v[0-9]{1,4}|[as][0-7])/index\.m3u8$") :
-                    !Regex.IsMatch(child,@"^seg[0-9]{6}\.(ts|vtt)$")) throw new InvalidDataException("Invalid playlist reference.");
+                if(master ? !Regex.IsMatch(child,@"^(v[0-9]{1,4}|[as][0-7])/index\.m3u8$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)) :
+                    !Regex.IsMatch(child,@"^seg[0-9]{6}\.(ts|vtt)$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1))) throw new InvalidDataException("Invalid playlist reference.");
                 references++;
                 await VisitAsync(folder+child);
             }
@@ -163,7 +163,7 @@ public sealed class HlsReplicaWorker(IServiceScopeFactory scopes,MediaStorageRou
                 if(!item.Key.StartsWith(prefix,StringComparison.Ordinal)) throw new InvalidDataException("Invalid object prefix.");
                 var relative=item.Key[prefix.Length..];
                 var size=item.Size.GetValueOrDefault();
-                if(size<=0 || size>MaxObjectBytes || !Regex.IsMatch(relative,@"^(master\.m3u8|((v[0-9]{1,4}|[as][0-7])/)?(index\.m3u8|seg[0-9]{6}\.(ts|vtt)))$") ||
+                if(size<=0 || size>MaxObjectBytes || !Regex.IsMatch(relative,@"^(master\.m3u8|((v[0-9]{1,4}|[as][0-7])/)?(index\.m3u8|seg[0-9]{6}\.(ts|vtt)))$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)) ||
                     !objects.TryAdd(relative,size)) throw new InvalidDataException("Invalid HLS object.");
                 total=checked(total+size);
                 if(total>expected || objects.Count>MaxObjects) throw new InvalidDataException("Replica budget exceeded.");

@@ -9,9 +9,9 @@ namespace Kian.InternetRadio.Api.Platform;
 
 internal static partial class LiveHlsEndpoints
 {
-    [GeneratedRegex(@"^[A-Za-z0-9_-]{1,100}\.(m3u8|ts|mp4|m4s)$",RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[A-Za-z0-9_-]{1,100}\.(m3u8|ts|mp4|m4s)$",RegexOptions.CultureInvariant, 1000)]
     private static partial Regex ResourceName();
-    [GeneratedRegex("URI=\"([A-Za-z0-9_-]{1,100}\\.(?:m3u8|ts|mp4|m4s))\"",RegexOptions.CultureInvariant)]
+    [GeneratedRegex("URI=\"([A-Za-z0-9_-]{1,100}\\.(?:m3u8|ts|mp4|m4s))\"",RegexOptions.CultureInvariant, 1000)]
     private static partial Regex UriAttribute();
     internal static bool ValidName(string name)=>ResourceName().IsMatch(name);
     internal static void Map(RouteGroupBuilder group)
@@ -183,7 +183,7 @@ internal static partial class LiveHlsEndpoints
             while((read=await stream.ReadAsync(chunk.AsMemory(),timeout.Token))!=0)
             {
                 if(buffer.Length+read>limit)return Results.StatusCode(502);
-                buffer.Write(chunk,0,read);
+                await buffer.WriteAsync(chunk.AsMemory(0,read),timeout.Token);
             }
             if(buffer.Length==0)return Results.StatusCode(502);
             var final=await LiveAudienceEndpoints.AuthorizeAsync(tenant,channel,session,db,access,user,http,ct);

@@ -39,7 +39,7 @@ public static class RegionalRightsEndpoints
         if(item.Status!="Draft" || !item.RowVersion.SequenceEqual(input.RowVersion))return Results.Conflict();
         if(!await db.Rights.AnyAsync(x=>x.TenantId==tenant && x.ContentId==content,ct))return Results.Conflict("Configure content rights first.");
         await db.RegionalRights.Where(x=>x.TenantId==tenant && x.ContentId==content).ExecuteDeleteAsync(ct);
-        db.RegionalRights.AddRange(input.Countries.Select(x=>new ContentRegionalRight{TenantId=tenant,ContentId=content,Country=x}));
+        await db.RegionalRights.AddRangeAsync(input.Countries.Select(x=>new ContentRegionalRight{TenantId=tenant,ContentId=content,Country=x}),ct);
         db.Entry(item).Property(x=>x.Title).IsModified=true;
         try{await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);}catch(DbUpdateException){return Results.Conflict();}
         return Results.Ok(new {item.RowVersion});

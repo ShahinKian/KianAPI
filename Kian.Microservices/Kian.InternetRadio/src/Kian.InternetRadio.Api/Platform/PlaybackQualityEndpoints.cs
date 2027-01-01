@@ -54,9 +54,9 @@ internal static class PlaybackQualityEndpoints
                 if(await own.CountAsync(ct)+fresh.Length>500)return Results.Conflict("Session quality event limit reached.");
                 if(fresh.Count(x=>x.Kind=="Startup")>1 || (fresh.Any(x=>x.Kind=="Startup") && await own.AnyAsync(x=>x.Kind=="Startup",ct)))
                     return Results.Conflict("Startup already recorded.");
-                db.PlaybackQualityEvents.AddRange(fresh.Select(x=>new PlaybackQualityEvent
+                await db.PlaybackQualityEvents.AddRangeAsync(fresh.Select(x=>new PlaybackQualityEvent
                 {TenantId=tenant,SessionId=session,EventId=x.EventId,Kind=x.Kind,DurationMilliseconds=x.DurationMilliseconds,
-                    BitrateKbps=x.BitrateKbps,Height=x.Height,ErrorCode=x.ErrorCode,ReceivedUtc=now}));
+                    BitrateKbps=x.BitrateKbps,Height=x.Height,ErrorCode=x.ErrorCode,ReceivedUtc=now}),ct);
                 await db.SaveChangesAsync(ct);
             }
             await tx.CommitAsync(ct);

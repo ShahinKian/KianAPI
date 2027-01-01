@@ -117,7 +117,7 @@ public static class HlsKeyServiceHost
             Guid.TryParseExact(p[7],"D",out var session) && session!=Guid.Empty &&
             Guid.TryParseExact(p[8],"D",out var asset) && asset!=Guid.Empty &&
             Guid.TryParseExact(p[9],"D",out var variant) && variant!=Guid.Empty &&
-            System.Text.RegularExpressions.Regex.IsMatch(p[10],@"^(root|[vas][0-9]{1,4})$") &&
+            System.Text.RegularExpressions.Regex.IsMatch(p[10],@"^(root|[vas][0-9]{1,4})$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)) &&
             int.TryParse(p[11],out var group) && group is >=0 and <=99999;
     }
 

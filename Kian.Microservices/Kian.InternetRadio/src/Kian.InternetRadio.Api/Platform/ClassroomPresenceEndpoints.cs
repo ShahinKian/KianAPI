@@ -62,7 +62,7 @@ internal static class ClassroomPresenceEndpoints
         while((n=await http.Request.Body.ReadAsync(chunk.AsMemory(),ct))!=0)
         {
             if(buffer.Length+n>MaxBody)return Results.StatusCode(413);
-            buffer.Write(chunk,0,n);
+            await buffer.WriteAsync(chunk.AsMemory(0,n),ct);
         }
         var body=buffer.ToArray();
         if(!await Authenticate(token,body,key,secret))return Results.Unauthorized();

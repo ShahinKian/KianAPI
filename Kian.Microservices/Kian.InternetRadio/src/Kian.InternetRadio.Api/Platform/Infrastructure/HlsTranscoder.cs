@@ -177,7 +177,7 @@ public sealed class HlsTranscoder(MediaStorageRouter router, IConfiguration conf
         foreach (var file in files)
         {
             var name = Path.GetFileName(file);
-            if (name != "index.m3u8" && !Regex.IsMatch(name,@"^seg[0-9]{6}\.(ts|vtt)$"))
+            if (name != "index.m3u8" && !Regex.IsMatch(name,@"^seg[0-9]{6}\.(ts|vtt)$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)))
                 throw new InvalidDataException("Unexpected HLS file.");
             await UploadFileAsync(file,relative+name,variant,uploaded,ct,byteBudget);
         }

@@ -164,7 +164,7 @@ public static class MediaVariantRelocationEndpoints
                 if(!item.Key.StartsWith(prefix,StringComparison.Ordinal)) return null;
                 var name=item.Key[prefix.Length..]; var size=item.Size.GetValueOrDefault();
                 if(size<=0 || size>64*1024*1024 || !System.Text.RegularExpressions.Regex.IsMatch(name,
-                    @"^(master\.m3u8|((v[0-9]{1,4}|[as][0-7])/)?(index\.m3u8|seg[0-9]{6}\.(ts|vtt)))$") ||
+                    @"^(master\.m3u8|((v[0-9]{1,4}|[as][0-7])/)?(index\.m3u8|seg[0-9]{6}\.(ts|vtt)))$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)) ||
                     !result.TryAdd(name,size)) return null;
                 sum=checked(sum+size); if(sum>expected || result.Count>count || result.Count>250000) return null;
             }

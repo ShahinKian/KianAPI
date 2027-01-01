@@ -30,7 +30,7 @@ internal static class LiveRecordingConversion
         var policy=await LiveRecordingEndpoints.Allowed(tenant,channel,db,access,user,ct);
         if(policy is not {Enabled:true,RecordingEnabled:true} ||
             !await permissions.AllowsAsync(user,tenant,TenantPermissions.MediaUpload,null,ct))return Results.NotFound();
-        if(!Slots.Wait(0))return Results.StatusCode(429);
+        if(!await Slots.WaitAsync(0,ct))return Results.StatusCode(429);
         try
         {
             var row=await LiveRecordingPlayback.Eligible(db,tenant,channel,recording,DateTimeOffset.UtcNow).SingleOrDefaultAsync(ct);

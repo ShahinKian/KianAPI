@@ -64,7 +64,7 @@ internal static class ClassroomCaptureImport
         if(!await library.Contents.AnyAsync(x=>x.TenantId==tenant&&x.Id==row.ContentId&&x.ClassroomPrivate&&x.Status=="Draft"&&x.MediaKind=="Video",ct))return Results.NotFound();
         var assets=http.RequestServices.GetService<MediaAssetDbContext>();var router=http.RequestServices.GetService<MediaStorageRouter>();var quota=http.RequestServices.GetService<MediaStorageQuota>();
         if(assets is null||router is null||quota is null)return Results.StatusCode(503);
-        if(!Slots.Wait(0))return Results.StatusCode(429);
+        if(!await Slots.WaitAsync(0,ct))return Results.StatusCode(429);
         try
         {
             if(capture.ImportRecordingId.HasValue&&capture.ImportRecordingId!=recording)return Results.Conflict();

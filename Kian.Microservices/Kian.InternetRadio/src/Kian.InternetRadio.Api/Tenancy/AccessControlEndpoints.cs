@@ -56,8 +56,8 @@ public static class AccessControlEndpoints
         if (await db.Roles.AnyAsync(x => x.TenantId == tenant && x.NormalizedName == normalized,ct)) return Results.Conflict();
         var role = new TenantAccessRole { TenantId = tenant, Name = name, NormalizedName = normalized };
         db.Roles.Add(role);
-        db.Permissions.AddRange(input.Permissions.Distinct(StringComparer.Ordinal).Select(p =>
-            new TenantRolePermission { TenantId = tenant, RoleId = role.Id, Permission = p }));
+        await db.Permissions.AddRangeAsync(input.Permissions.Distinct(StringComparer.Ordinal).Select(p =>
+            new TenantRolePermission { TenantId = tenant, RoleId = role.Id, Permission = p }),ct);
         Log(db,tenant,user,"RoleCreated",role.Id);
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return Results.Ok(new { role.Id });
@@ -72,8 +72,8 @@ public static class AccessControlEndpoints
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
         if (!await db.Roles.AnyAsync(x => x.TenantId == tenant && x.Id == role,ct)) return Results.NotFound();
         await db.Permissions.Where(x => x.TenantId == tenant && x.RoleId == role).ExecuteDeleteAsync(ct);
-        db.Permissions.AddRange(input.Permissions.Distinct(StringComparer.Ordinal).Select(p =>
-            new TenantRolePermission { TenantId = tenant, RoleId = role, Permission = p }));
+        await db.Permissions.AddRangeAsync(input.Permissions.Distinct(StringComparer.Ordinal).Select(p =>
+            new TenantRolePermission { TenantId = tenant, RoleId = role, Permission = p }),ct);
         Log(db,tenant,user,"PermissionsChanged",role);
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return Results.NoContent();

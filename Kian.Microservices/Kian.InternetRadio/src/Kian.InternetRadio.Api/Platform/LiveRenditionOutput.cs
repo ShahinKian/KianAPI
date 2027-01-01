@@ -19,7 +19,7 @@ internal sealed partial class LiveRenditionOutput : IDisposable
         return new LiveRenditionOutput(directory);
     }
 
-    [GeneratedRegex(@"^[av][01]_(?:index\.m3u8|seg[0-9]{6}\.ts)$",RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[av][01]_(?:index\.m3u8|seg[0-9]{6}\.ts)$",RegexOptions.CultureInvariant, 1000)]
     private static partial Regex Resource();
 
     internal static bool ValidResource(string name)=>Resource().IsMatch(name);

@@ -66,7 +66,7 @@ public static class TenantLocalizationEndpoints
         try
         {
             await db.Locales.Where(x=>x.TenantId==tenant).ExecuteDeleteAsync(ct);
-            db.Locales.AddRange(cultures.Select(x=>new TenantLocale{TenantId=tenant,Culture=x!}));
+            await db.Locales.AddRangeAsync(cultures.Select(x=>new TenantLocale{TenantId=tenant,Culture=x!}),ct);
             await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         }
         catch(DbUpdateException) { return LocalizedProblem.Error("conflict",Results.Conflict()); }

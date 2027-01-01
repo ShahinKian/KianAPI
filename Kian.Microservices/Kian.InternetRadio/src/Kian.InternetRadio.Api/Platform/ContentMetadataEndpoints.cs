@@ -102,9 +102,9 @@ public static class ContentMetadataEndpoints
         await db.CategoryLinks.Where(x => x.TenantId == tenant && x.ContentId == content).ExecuteDeleteAsync(ct);
         await db.Credits.Where(x => x.TenantId == tenant && x.ContentId == content).ExecuteDeleteAsync(ct);
         await db.Keywords.Where(x => x.TenantId == tenant && x.ContentId == content).ExecuteDeleteAsync(ct);
-        db.CategoryLinks.AddRange(categories.Select(x => new ContentCategoryLink { TenantId = tenant, ContentId = content, CategoryId = x }));
-        db.Credits.AddRange(credits.Select(x => new ContentCredit { TenantId = tenant, ContentId = content, PersonId = x.PersonId, Role = x.Role }));
-        db.Keywords.AddRange(keywords.Select(x => new ContentKeyword { TenantId = tenant, ContentId = content, Value = x }));
+        await db.CategoryLinks.AddRangeAsync(categories.Select(x => new ContentCategoryLink { TenantId = tenant, ContentId = content, CategoryId = x }),ct);
+        await db.Credits.AddRangeAsync(credits.Select(x => new ContentCredit { TenantId = tenant, ContentId = content, PersonId = x.PersonId, Role = x.Role }),ct);
+        await db.Keywords.AddRangeAsync(keywords.Select(x => new ContentKeyword { TenantId = tenant, ContentId = content, Value = x }),ct);
         try { await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); }
         catch (DbUpdateConcurrencyException) { return Results.Conflict(); }
         return Results.Ok(new { row.RowVersion });

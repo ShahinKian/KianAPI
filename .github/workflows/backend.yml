@@ -80,9 +80,9 @@ jobs:
             throw "Legacy heap-allocation analyzer must be opt-in"
           }
       - name: Build InternetRadio API with default Debug analyzers
-        run: dotnet build Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Kian.InternetRadio.Api.csproj -c Debug
+        run: dotnet build Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Kian.InternetRadio.Api.csproj -c Debug '-clp:ErrorsOnly;Summary'
       - name: Build Authorization API with default Debug analyzers
-        run: dotnet build Kian.Microservices/Kian.Authorization/src/Kian.Authorization.Api/Kian.Authorization.Api.csproj -c Debug
+        run: dotnet build Kian.Microservices/Kian.Authorization/src/Kian.Authorization.Api/Kian.Authorization.Api.csproj -c Debug '-clp:ErrorsOnly;Summary'
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 3

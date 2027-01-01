@@ -69,7 +69,7 @@ public static class AudiencePackageEndpoints
         try
         {
             await db.AudiencePackageContents.Where(x=>x.TenantId==tenant && x.PackageId==id).ExecuteDeleteAsync(ct);
-            db.AudiencePackageContents.AddRange(ids.Select(x=>new AudiencePackageContent{TenantId=tenant,PackageId=id,ContentId=x}));
+            await db.AudiencePackageContents.AddRangeAsync(ids.Select(x=>new AudiencePackageContent{TenantId=tenant,PackageId=id,ContentId=x}),ct);
             db.AudiencePackageAudits.Add(new AudiencePackageAudit{TenantId=tenant,PackageId=id,ActorId=issuer,
                 Action=before is null?"Create":"Update",BeforeJson=before,AfterJson=JsonSerializer.Serialize(new {row.Name,row.Enabled,ContentIds=ids.OrderBy(x=>x).ToArray()}),CreatedUtc=DateTimeOffset.UtcNow});
             await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);

@@ -103,7 +103,7 @@ public static class MediaVariantDisposalEndpoints
         {
             if(!item.Key.StartsWith(hold.ObjectPrefix,StringComparison.Ordinal) ||
                 !System.Text.RegularExpressions.Regex.IsMatch(item.Key[hold.ObjectPrefix.Length..],
-                    @"^(master\.m3u8|((v[0-9]{1,4}|[as][0-7])/)?(index\.m3u8|seg[0-9]{6}\.(ts|vtt)))$"))
+                    @"^(master\.m3u8|((v[0-9]{1,4}|[as][0-7])/)?(index\.m3u8|seg[0-9]{6}\.(ts|vtt)))$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)))
                 return Results.Conflict("Unexpected object; manual review required.");
         }
         // Persist irreversible intent before issuing any destructive storage call.

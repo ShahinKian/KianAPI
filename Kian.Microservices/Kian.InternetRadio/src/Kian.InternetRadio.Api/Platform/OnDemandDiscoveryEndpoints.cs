@@ -91,7 +91,7 @@ public static class OnDemandDiscoveryEndpoints
         try
         {
             await db.DiscoverySelections.Where(x=>x.TenantId==tenant && x.CenterId==center).ExecuteDeleteAsync(ct);
-            db.DiscoverySelections.AddRange(ids.Select((id,i)=>new DiscoverySelection {TenantId=tenant,CenterId=center,ContentId=id,Position=i+1}));
+            await db.DiscoverySelections.AddRangeAsync(ids.Select((id,i)=>new DiscoverySelection {TenantId=tenant,CenterId=center,ContentId=id,Position=i+1}),ct);
             await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         }
         catch(DbUpdateException) { return Results.Conflict(); }

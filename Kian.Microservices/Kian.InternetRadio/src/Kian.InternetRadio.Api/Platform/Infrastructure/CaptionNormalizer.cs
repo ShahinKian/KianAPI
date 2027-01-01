@@ -7,7 +7,7 @@ namespace Kian.InternetRadio.Api.Platform.Infrastructure;
 public static partial class CaptionNormalizer
 {
     public const int MaxBytes=1024*1024;
-    [GeneratedRegex(@"^(?:(?<h>[0-9]{2,3}):)?(?<m>[0-5][0-9]):(?<s>[0-5][0-9])[.,](?<ms>[0-9]{3})$")]
+    [GeneratedRegex(@"^(?:(?<h>[0-9]{2,3}):)?(?<m>[0-5][0-9]):(?<s>[0-5][0-9])[.,](?<ms>[0-9]{3})$", System.Text.RegularExpressions.RegexOptions.None, 1000)]
     private static partial Regex Timestamp();
     private static long Parse(string value)
     {
@@ -30,7 +30,7 @@ public static partial class CaptionNormalizer
         var result=new StringBuilder("WEBVTT\n\n");
         long previous=-1;
         var count=0;
-        foreach(var block in Regex.Split(normalized,@"\n[ \t]*\n"))
+        foreach(var block in Regex.Split(normalized,@"\n[ \t]*\n", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)))
         {
             var lines=block.Split('\n');
             var timing=lines[0].Contains("-->",StringComparison.Ordinal)?0:1;

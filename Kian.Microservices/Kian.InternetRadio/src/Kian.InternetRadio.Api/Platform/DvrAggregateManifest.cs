@@ -30,10 +30,10 @@ internal static class DvrAggregateManifest
             {
                 if(duration!=null)return null;
                 if(line=="#EXT-X-INDEPENDENT-SEGMENTS" || line=="#EXT-X-PLAYLIST-TYPE:VOD" || line=="#EXT-X-PLAYLIST-TYPE:EVENT" ||
-                    Regex.IsMatch(line,@"\A#EXT-X-(VERSION|TARGETDURATION|MEDIA-SEQUENCE):[0-9]{1,9}\z",RegexOptions.CultureInvariant))continue;
+                    Regex.IsMatch(line,@"\A#EXT-X-(VERSION|TARGETDURATION|MEDIA-SEQUENCE):[0-9]{1,9}\z",RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))continue;
                 return null;
             }
-            if(duration==null || !Regex.IsMatch(line,"\\A"+prefix+@"_seg[0-9]{6}\.ts\z",RegexOptions.CultureInvariant) ||
+            if(duration==null || !Regex.IsMatch(line,"\\A"+prefix+@"_seg[0-9]{6}\.ts\z",RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)) ||
                 !seen.Add(line) || segments.Count>=6)return null;
             segments.Add(new Segment(line,duration.Value));duration=null;
         }
@@ -44,7 +44,7 @@ internal static class DvrAggregateManifest
         if(recordings.Count is <1 or >MaxRecordings || recordings.Select(x=>x.Id).Distinct().Count()!=recordings.Count ||
             recordings.Any(x=>x.Id==Guid.Empty || x.Segments.Count is <3 or >6 ||
                 x.Segments.Select(s=>s.Name).Distinct(StringComparer.Ordinal).Count()!=x.Segments.Count ||
-                x.Segments.Any(s=>s.Duration<=0 || s.Duration>10 || !Regex.IsMatch(s.Name,@"\A[av]0_seg[0-9]{6}\.ts\z",RegexOptions.CultureInvariant))))return null;
+                x.Segments.Any(s=>s.Duration<=0 || s.Duration>10 || !Regex.IsMatch(s.Name,@"\A[av]0_seg[0-9]{6}\.ts\z",RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))))return null;
         var ordered=recordings.OrderBy(x=>x.StartedUtc).ThenBy(x=>x.Id).ToArray();
         var maximum=ordered.SelectMany(x=>x.Segments).Max(x=>x.Duration);
         var result=new StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-MEDIA-SEQUENCE:0\n");
