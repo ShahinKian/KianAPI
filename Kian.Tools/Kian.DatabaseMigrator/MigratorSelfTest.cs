@@ -10,6 +10,9 @@ internal static class MigratorSelfTest
         Check(SqlBatches.Split("SELECT N'a\nGO\nb';\nGO\nSELECT 2;").Count == 2, "GO inside string");
         Check(SqlBatches.Split("/*\nGO\n/* nested */\n*/\nSELECT 1;\nGO").Count == 1, "GO inside comment");
         Check(SqlBatches.Split("SELECT [a]]b], N'a''b';\nGO").Count == 1, "escaped quote");
+        Check(SqlBatches.Split("SELECT 1; -- /* ' [\nGO\nSELECT 2;").Count == 2, "line comment");
+        Check(SqlBatches.Split("/* outer /* inner */ */\nSELECT \"a\"\"b\";\nGO").Count == 1, "nested comment and double quote");
+        Check(SqlBatches.Split("SELECT N'a''\nGO\nb';\nGO\nSELECT 2;").Count == 2, "escaped multiline string");
         Reject(() => SqlBatches.Split("GO 5"), "GO repeat");
         Reject(() => SqlBatches.Split(":r other.sql"), "SQLCMD include");
         Reject(() => SqlBatches.Split("USE master"), "database switch");

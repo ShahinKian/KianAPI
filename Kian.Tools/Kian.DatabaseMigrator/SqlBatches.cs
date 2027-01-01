@@ -1,3 +1,4 @@
+#nullable enable
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -7,10 +8,10 @@ namespace Kian.DatabaseMigrator;
 // GO is a client batch separator; it is not a T-SQL statement.
 internal static partial class SqlBatches
 {
-    [GeneratedRegex(@"^\s*GO\s*(?:--.*)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^\s*GO\s*(?:--.*)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex Separator();
 
-    [GeneratedRegex(@"^\s*(?:GO\b|USE\b|:|!!)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^\s*(?:GO\b|USE\b|:|!!)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex Unsupported();
 
     internal static IReadOnlyList<string> Split(string script)
@@ -53,10 +54,11 @@ internal static partial class SqlBatches
 
         internal void Scan(string line)
         {
-            for (var i = 0; i < line.Length; i++)
+            var i = 0;
+            while (i < line.Length)
             {
-                var current = line[i];
-                var next = i + 1 < line.Length ? line[i + 1] : '\0';
+                var current = line[i++];
+                var next = i < line.Length ? line[i] : '\0';
                 if (_commentDepth > 0)
                 {
                     if (current == '/' && next == '*') { _commentDepth++; i++; }

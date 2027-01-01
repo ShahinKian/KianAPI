@@ -1,3 +1,4 @@
+#nullable enable
 using System.Text.RegularExpressions;
 using Microsoft.Data.SqlClient;
 
@@ -43,7 +44,7 @@ internal sealed partial record MigratorOptions(string Prefix, bool Apply, bool A
         return args[index];
     }
 
-    [GeneratedRegex(@"^(?:tcp:)?(?:localhost|127\.0\.0\.1|\.|\(local\)|\(localdb\))(?:\\[A-Za-z0-9_]+|,\d+)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?:tcp:)?(?:localhost|127\.0\.0\.1|\.|\(local\)|\(localdb\))(?:\\[A-Za-z0-9_]+|,\d+)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
     private static partial Regex LocalServerPattern();
 
     internal SqlConnectionStringBuilder CreateConnection()

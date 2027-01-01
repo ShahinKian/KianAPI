@@ -1,3 +1,4 @@
+#nullable enable
 using System.Globalization;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -17,10 +18,10 @@ internal static partial class MigrationCatalog
         "Media", "Notifications", "Portal", "Streaming", "TenantProfile"
     ];
 
-    [GeneratedRegex(@"\AKianStaging[A-Za-z0-9_]{0,40}\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\AKianStaging[A-Za-z0-9_]{0,40}\z", RegexOptions.CultureInvariant, 1000)]
     private static partial Regex PrefixPattern();
 
-    [GeneratedRegex(@"\A[0-9]{3}_[A-Za-z0-9_-]+\.sql\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A[0-9]{3}_[A-Za-z0-9_-]+\.sql\z", RegexOptions.CultureInvariant, 1000)]
     private static partial Regex FilePattern();
 
     internal static IReadOnlyList<ModulePlan> Read(string prefix)
