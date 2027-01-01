@@ -174,29 +174,40 @@ internal static partial class LiveHlsEndpoints
             var response=negotiated??initial;
             if(!response.IsSuccessStatusCode || response.StatusCode!=System.Net.HttpStatusCode.OK)return Results.StatusCode(503);
             var manifest=resource.EndsWith(".m3u8",StringComparison.Ordinal);
-            var limit=manifest?262144:16*1024*1024;
-            if(response.Content.Headers.ContentLength>limit)return Results.StatusCode(502);
-            using var stream=await response.Content.ReadAsStreamAsync(timeout.Token);
-            using var buffer=new MemoryStream(response.Content.Headers.ContentLength is long length && length>0?(int)length:32768);
-            var chunk=new byte[32768];
-            int read;
-            while((read=await stream.ReadAsync(chunk.AsMemory(),timeout.Token))!=0)
-            {
-                if(buffer.Length+read>limit)return Results.StatusCode(502);
-                await buffer.WriteAsync(chunk.AsMemory(0,read),timeout.Token);
-            }
-            if(buffer.Length==0)return Results.StatusCode(502);
+            var bytes=await ReadBoundedAsync(response,manifest,timeout.Token);
+            if(bytes is null)return Results.StatusCode(502);
             var final=await LiveAudienceEndpoints.AuthorizeAsync(tenant,channel,session,db,access,user,http,ct);
             if(final is null || final.PublisherId!=grant.PublisherId || final.SourceId!=grant.SourceId)return Results.NotFound();
-            var bytes=buffer.ToArray();
-            if(manifest)
-            {
-                var rewritten=Rewrite(new UTF8Encoding(false,true).GetString(bytes),lowLatency,blocking);
-                return rewritten is null?Results.StatusCode(502):Results.Text(rewritten,"application/vnd.apple.mpegurl");
-            }
-            return Results.Bytes(bytes,resource.EndsWith(".ts",StringComparison.Ordinal)?"video/mp2t":"video/mp4");
+            return Deliver(bytes,resource,manifest,lowLatency,blocking);
         }
         catch(Exception ex) when(!ct.IsCancellationRequested && ex is HttpRequestException or OperationCanceledException or IOException or DecoderFallbackException)
         {return Results.StatusCode(503);}
+    }
+
+    private static IResult Deliver(byte[] bytes,string resource,bool manifest,bool lowLatency,bool blocking)
+    {
+        if(manifest)
+        {
+            var rewritten=Rewrite(new UTF8Encoding(false,true).GetString(bytes),lowLatency,blocking);
+            return rewritten is null?Results.StatusCode(502):Results.Text(rewritten,"application/vnd.apple.mpegurl");
+        }
+        return Results.Bytes(bytes,resource.EndsWith(".ts",StringComparison.Ordinal)?"video/mp2t":"video/mp4");
+    }
+
+    private static async Task<byte[]?> ReadBoundedAsync(HttpResponseMessage response,bool manifest,CancellationToken ct)
+    {
+        var limit=manifest?262144:16*1024*1024;
+        if(response.Content.Headers.ContentLength>limit)return null;
+        using var stream=await response.Content.ReadAsStreamAsync(ct);
+        using var buffer=new MemoryStream(response.Content.Headers.ContentLength is long length && length>0?(int)length:32768);
+        var chunk=new byte[32768];
+        int read;
+        while((read=await stream.ReadAsync(chunk.AsMemory(),ct))!=0)
+        {
+            if(buffer.Length+read>limit)return null;
+            await buffer.WriteAsync(chunk.AsMemory(0,read),ct);
+        }
+        if(buffer.Length==0)return null;
+        return buffer.ToArray();
     }
 }

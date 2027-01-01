@@ -92,10 +92,7 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
         try
         {
             var deadline=await admission.RenewAsync(tenant,channel,publisher,lease,worker,source,stop.Token,rollingProbe||videoProbe||capture?25:10);
-            if(deadline is null){reason="LeaseLost";return;}
-            var initialRemaining=deadline.Value-DateTimeOffset.UtcNow;
-            if(initialRemaining<=TimeSpan.FromSeconds(1)){reason="LeaseLost";return;}
-            watchdog.CancelAfter(initialRemaining<TimeSpan.FromSeconds(6)?initialRemaining-TimeSpan.FromMilliseconds(500):TimeSpan.FromSeconds(6));
+            if(!TrySetWatchdog(watchdog,deadline)){reason="LeaseLost";return;}
             task=outputProbe
                 ? OutputProbeAsync(tenant,channel,source,lease,worker,relaySecret!,watchdog.Token,rollingProbe,snapshotRoot,publisher,videoProbe,capture)
                 : ProbeAsync(tenant,channel,source,profile,directory,watchdog.Token,relaySecret,lease,worker);
@@ -110,10 +107,7 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
                 if(timer.Elapsed>=TimeSpan.FromSeconds(2))
                 {
                     deadline=await admission.RenewAsync(tenant,channel,publisher,lease,worker,source,watchdog.Token,rollingProbe||videoProbe?25:10);
-                    if(deadline is null){reason="LeaseLost";break;}
-                    var remaining=deadline.Value-DateTimeOffset.UtcNow;
-                    if(remaining<=TimeSpan.FromSeconds(1)){reason="LeaseLost";break;}
-                    watchdog.CancelAfter(remaining<TimeSpan.FromSeconds(6)?remaining-TimeSpan.FromMilliseconds(500):TimeSpan.FromSeconds(6));
+                    if(!TrySetWatchdog(watchdog,deadline)){reason="LeaseLost";break;}
                     timer.Restart();
                 }
             }
@@ -125,13 +119,27 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
         catch(OperationCanceledException){reason="Cancelled";throw;}
         finally
         {
-            await stop.CancelAsync();
-            try{if(task is not null)await task;}
-            catch(OperationCanceledException) when(stop.IsCancellationRequested){ /* Cancellation is expected on this shutdown/timeout path. */ }
-            finally
-            {
-                await ReleaseProbeAsync(admission,tenant,lease,worker,reason,elapsed);
-            }
+            await CompleteProbeAsync(stop,task,admission,tenant,lease,worker,reason,elapsed);
+        }
+    }
+
+    private static bool TrySetWatchdog(CancellationTokenSource watchdog,DateTimeOffset? deadline)
+    {
+        if(deadline is null)return false;
+        var remaining=deadline.Value-DateTimeOffset.UtcNow;
+        if(remaining<=TimeSpan.FromSeconds(1))return false;
+        watchdog.CancelAfter(remaining<TimeSpan.FromSeconds(6)?remaining-TimeSpan.FromMilliseconds(500):TimeSpan.FromSeconds(6));
+        return true;
+    }
+
+    private static async Task CompleteProbeAsync(CancellationTokenSource stop,Task<bool>? task,LiveTranscodingAdmission admission,Guid tenant,Guid lease,Guid worker,string reason,Stopwatch elapsed)
+    {
+        await stop.CancelAsync();
+        try{if(task is not null)await task;}
+        catch(OperationCanceledException) when(stop.IsCancellationRequested){ /* Cancellation is expected on this shutdown/timeout path. */ }
+        finally
+        {
+            await ReleaseProbeAsync(admission,tenant,lease,worker,reason,elapsed);
         }
     }
 

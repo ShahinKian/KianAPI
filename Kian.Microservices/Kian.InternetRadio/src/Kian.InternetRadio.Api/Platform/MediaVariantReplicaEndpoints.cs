@@ -40,15 +40,9 @@ public static class MediaVariantReplicaEndpoints
         if(await db.VariantRelocations.AnyAsync(x=>x.TenantId==tenant && x.VariantId==variant && x.Status!="Released",ct)) return Results.Conflict("Relocation pending.");
         var target=await db.StorageLocations.AsNoTracking().SingleOrDefaultAsync(x=>x.Code==input.DestinationCode && x.Enabled,ct);
         if(target is null || target.IsArchive!=(string.Equals(input.Purpose, "Archive", StringComparison.Ordinal))) return Results.Conflict("Invalid destination storage class.");
-        var sourceCode=row.StorageLocationCode;
-        if(string.Equals(input.Purpose, "Archive", StringComparison.Ordinal) && !await ArchiveEligibleAsync(db,library,tenant,row.AssetId,ct))return Results.Conflict("Archive eligibility failed.");
-        if(string.Equals(input.Purpose, "Restore", StringComparison.Ordinal))
-        {
-            var (archiveCode,restoreError)=await ResolveRestoreSourceAsync(db,router,config,tenant,variant,input,row,ct);
-            if(restoreError is not null)return restoreError;
-            sourceCode=archiveCode!;
-        }
-        if(!await StorageRegionPolicy.AllowsAsync(db,tenant,sourceCode,ct))return Results.Conflict("Storage country not permitted.");
+        var (sourceCode,sourceError)=await ResolveSourceAsync(db,router,library,config,tenant,variant,input,row,ct);
+        if(sourceError is not null)return sourceError;
+        if(!await StorageRegionPolicy.AllowsAsync(db,tenant,sourceCode!,ct))return Results.Conflict("Storage country not permitted.");
         if(string.Equals(sourceCode, input.DestinationCode, StringComparison.Ordinal)) return Results.Conflict();
         var existing=await db.VariantReplicas.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.VariantId==variant && x.DestinationCode==input.DestinationCode,ct);
         if(existing is not null) return string.Equals(existing.Purpose, input.Purpose, StringComparison.Ordinal) && existing.ArchiveSourceReplicaId==input.ArchiveSourceReplicaId ? Results.Ok(existing) : Results.Conflict("Destination already reserved.");
@@ -56,7 +50,7 @@ public static class MediaVariantReplicaEndpoints
             !await StorageRegionPolicy.AllowsAsync(db,tenant,input.DestinationCode,ct) ||
             !await StorageAdmission.FitsAsync(db,input.DestinationCode,row.SizeBytes,ct)) return Results.Conflict("Insufficient capacity.");
         var copy=new MediaVariantReplica { TenantId=tenant,AssetId=row.AssetId,VariantId=row.Id,
-            SourceCode=sourceCode,DestinationCode=input.DestinationCode,Purpose=input.Purpose,ArchiveSourceReplicaId=input.ArchiveSourceReplicaId,SizeBytes=row.SizeBytes,CreatedUtc=DateTimeOffset.UtcNow };
+            SourceCode=sourceCode!,DestinationCode=input.DestinationCode,Purpose=input.Purpose,ArchiveSourceReplicaId=input.ArchiveSourceReplicaId,SizeBytes=row.SizeBytes,CreatedUtc=DateTimeOffset.UtcNow };
         db.VariantReplicas.Add(copy); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return Results.Accepted(value:copy);
     }
@@ -92,6 +86,19 @@ public static class MediaVariantReplicaEndpoints
         row.Status="Queued"; row.Attempts=0; row.Error=null;
         try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { return Results.Conflict(); }
         return Results.Accepted(value:row);
+    }
+
+    private static async Task<(string? Code,IResult? Error)> ResolveSourceAsync(MediaAssetDbContext db,MediaStorageRouter router,LibraryDbContext library,IConfiguration config,Guid tenant,Guid variant,Request input,MediaVariant row,CancellationToken ct)
+    {
+        var sourceCode=row.StorageLocationCode;
+        if(string.Equals(input.Purpose, "Archive", StringComparison.Ordinal) && !await ArchiveEligibleAsync(db,library,tenant,row.AssetId,ct))return (null,Results.Conflict("Archive eligibility failed."));
+        if(string.Equals(input.Purpose, "Restore", StringComparison.Ordinal))
+        {
+            var (archiveCode,restoreError)=await ResolveRestoreSourceAsync(db,router,config,tenant,variant,input,row,ct);
+            if(restoreError is not null)return (null,restoreError);
+            sourceCode=archiveCode!;
+        }
+        return (sourceCode,null);
     }
 
     private static async Task<bool> ArchiveEligibleAsync(MediaAssetDbContext db,LibraryDbContext library,Guid tenant,Guid assetId,CancellationToken ct)

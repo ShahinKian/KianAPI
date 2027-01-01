@@ -49,10 +49,7 @@ internal sealed class LiveTranscodingScheduler(IServiceScopeFactory scopes,LiveT
         var tenantBytes=config.GetValue<long>("LiveStreaming:Recording:TenantBytes",67108864);
         if(capture)
         {
-            if(archiveRoot is null || snapshotRoot is null || !config.GetValue<bool>("LiveStreaming:Transcoding:OutputProbeEnabled"))return;
-            var minimum=config.GetValue<long>("LiveStreaming:Recording:MinimumFreeBytes",268435456);
-            if(!DvrCapturePolicy.ValidLimits(tenantBytes,new DriveInfo(Path.GetPathRoot(Path.GetFullPath(archiveRoot))!).AvailableFreeSpace,minimum) ||
-                !DvrCapturePolicy.ValidLimits(tenantBytes,new DriveInfo(Path.GetPathRoot(Path.GetFullPath(snapshotRoot))!).AvailableFreeSpace,minimum))return;
+            if(!CanCapture(archiveRoot,snapshotRoot,tenantBytes))return;
             rolling=false;
         }
         var requiredUntil=now.AddSeconds(rolling||videoEnabled||capture?28:12);
@@ -69,11 +66,7 @@ internal sealed class LiveTranscodingScheduler(IServiceScopeFactory scopes,LiveT
             orderby (db.LiveTranscodingLeases.Where(x=>x.PublisherLeaseId==lease.Id).Max(x=>(DateTimeOffset?)x.StartedUtc)??lease.StartedUtc),lease.Id
             select new {lease.TenantId,lease.ChannelId,lease.SourceId,lease.Id,channel.MediaKind}).FirstOrDefaultAsync(ct);
         if(candidate is null)return;
-        if(capture)
-        {
-            var used=await db.LiveRecordingRows.Where(x=>x.TenantId==candidate.TenantId && x.Status!="Deleted").SumAsync(x=>(long?)x.SizeBytes,ct)??0;
-            if(!DvrCapturePolicy.HasCapacity(used,tenantBytes))return;
-        }
+        if(capture && !await HasCaptureCapacityAsync(db,candidate.TenantId,tenantBytes,ct))return;
         var admission=new LiveTranscodingAdmission(db);
         var profile=LiveTranscodingProfiles.Select("Audio",null,null,720,1)[0];
         var outputProbe=config.GetValue<bool>("LiveStreaming:Transcoding:OutputProbeEnabled");
@@ -88,25 +81,45 @@ internal sealed class LiveTranscodingScheduler(IServiceScopeFactory scopes,LiveT
         if(claim is null)return;
         await worker.RunReservedProbeAsync(admission,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value,
             workerId,candidate.SourceId,profile,Path.GetTempPath(),ct,relaySecret,outputProbe,rolling,snapshotRoot,video,capture);
+        await ArchiveAsync(db,archiveRoot,snapshotRoot,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value,tenantBytes,rolling,video,ct);
+    }
+
+    private static async Task<bool> HasCaptureCapacityAsync(StreamingDbContext db,Guid tenantId,long tenantBytes,CancellationToken ct)
+    {
+        var used=await db.LiveRecordingRows.Where(x=>x.TenantId==tenantId && x.Status!="Deleted").SumAsync(x=>(long?)x.SizeBytes,ct)??0;
+        return DvrCapturePolicy.HasCapacity(used,tenantBytes);
+    }
+
+    private bool CanCapture(string? archiveRoot,string? snapshotRoot,long tenantBytes)
+    {
+        if(archiveRoot is null || snapshotRoot is null || !config.GetValue<bool>("LiveStreaming:Transcoding:OutputProbeEnabled"))return false;
+        var minimum=config.GetValue<long>("LiveStreaming:Recording:MinimumFreeBytes",268435456);
+        if(!DvrCapturePolicy.ValidLimits(tenantBytes,new DriveInfo(Path.GetPathRoot(Path.GetFullPath(archiveRoot))!).AvailableFreeSpace,minimum) ||
+            !DvrCapturePolicy.ValidLimits(tenantBytes,new DriveInfo(Path.GetPathRoot(Path.GetFullPath(snapshotRoot))!).AvailableFreeSpace,minimum))return false;
+        return true;
+    }
+
+    private static async Task ArchiveAsync(StreamingDbContext db,string? archiveRoot,string? snapshotRoot,Guid tenantId,Guid channelId,Guid publisherId,Guid generationId,long tenantBytes,bool rolling,bool video,CancellationToken ct)
+    {
         if(archiveRoot is not null && snapshotRoot is not null &&
-            await db.LiveChannelRows.AsNoTracking().AnyAsync(x=>x.TenantId==candidate.TenantId && x.Id==candidate.ChannelId && x.RecordingEnabled,ct))
+            await db.LiveChannelRows.AsNoTracking().AnyAsync(x=>x.TenantId==tenantId && x.Id==channelId && x.RecordingEnabled,ct))
         {
-            var sourcePath=LiveRenditionSnapshot.DirectoryFor(snapshotRoot,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value);
+            var sourcePath=LiveRenditionSnapshot.DirectoryFor(snapshotRoot,tenantId,channelId,publisherId,generationId);
             if(sourcePath is not null && LiveRenditionSnapshot.SafeDirectory(sourcePath))
             {
-                var target=LiveRenditionSnapshot.Provision(archiveRoot,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value);
+                var target=LiveRenditionSnapshot.Provision(archiveRoot,tenantId,channelId,publisherId,generationId);
                 if(target is not null && !Directory.Exists(target))
                 {
-                    using var copy=LiveRenditionOutput.Create(claim.Value);
+                    using var copy=LiveRenditionOutput.Create(generationId);
                     foreach(var name in new DirectoryInfo(sourcePath).EnumerateFiles().Take(41).Select(file=>file.Name))
                     {
                         var bytes=await LiveRenditionSnapshot.ReadAsync(sourcePath,name,ct);
                         if(bytes is null)break;
                         await File.WriteAllBytesAsync(Path.Combine(copy.DirectoryPath,name),bytes,ct);
                     }
-                    if(await LiveRenditionSnapshot.PublishAsync(copy,archiveRoot,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value,rolling,ct,video) &&
-                        !await LiveRecordingArchive.RegisterAsync(db,archiveRoot,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value,tenantBytes,ct))
-                        LiveRenditionSnapshot.DeleteGeneration(archiveRoot,candidate.TenantId,candidate.ChannelId,candidate.Id,claim.Value);
+                    if(await LiveRenditionSnapshot.PublishAsync(copy,archiveRoot,tenantId,channelId,publisherId,generationId,rolling,ct,video) &&
+                        !await LiveRecordingArchive.RegisterAsync(db,archiveRoot,tenantId,channelId,publisherId,generationId,tenantBytes,ct))
+                        LiveRenditionSnapshot.DeleteGeneration(archiveRoot,tenantId,channelId,publisherId,generationId);
                 }
             }
         }

@@ -107,8 +107,7 @@ public static class DrmInventoryValidator
     {
         if(bytes.Length is <1 or >524288 || !string.Equals(inventory.Scheme, "cbcs", StringComparison.Ordinal)) throw new InvalidDataException("Unsupported HLS.");
         var entries=inventory.Artifacts.ToDictionary(x=>x.Id,StringComparer.Ordinal);
-        var lines=new UTF8Encoding(false,true).GetString(bytes).Replace("\r\n","\n").Split('\n');
-        if(lines.Length>10000 || !string.Equals(lines[0], "#EXTM3U", StringComparison.Ordinal)) throw new InvalidDataException("Invalid playlist.");
+        var lines=ReadHlsLines(bytes);
         var used=new HashSet<string>(StringComparer.Ordinal);
         bool key=false,map=false,pending=false,ended=false; int segments=0;
         string? keyId=null,initId=null;
@@ -122,8 +121,7 @@ public static class DrmInventoryValidator
             }
             else if(line.StartsWith("#EXT-X-MAP:URI=\"",StringComparison.Ordinal) && line.EndsWith('"'))
             {
-                if(pending || !key || line.Length<=16) throw new InvalidDataException("Invalid map.");
-                initId=line[16..^1]; Reference(entries,initId,"init",used); map=true;
+                initId=ReadHlsMap(line,pending,key,entries,used); map=true;
             }
             else if(line.StartsWith("#EXTINF:",StringComparison.Ordinal))
             {
@@ -139,18 +137,24 @@ public static class DrmInventoryValidator
                 line.StartsWith("#EXT-X-TARGETDURATION:",StringComparison.Ordinal) ||
                 line.StartsWith("#EXT-X-MEDIA-SEQUENCE:",StringComparison.Ordinal))
             {
-                if(pending || !uint.TryParse(line[(line.IndexOf(':')+1)..],out _)) throw new InvalidDataException("Invalid playlist metadata.");
+                ValidateHlsMetadata(line,pending);
             }
             else if(string.Equals(line, "#EXT-X-PLAYLIST-TYPE:VOD", StringComparison.Ordinal) || string.Equals(line, "#EXT-X-INDEPENDENT-SEGMENTS", StringComparison.Ordinal))
             { if(pending) throw new InvalidDataException("Invalid playlist metadata."); }
             else
             {
-                if(!pending) throw new InvalidDataException("Unsupported playlist construct.");
-                Reference(entries,line,"fragment",used); bindings?.Add(new ManifestBinding(initId!,line,keyId)); pending=false; segments++;
+                AddHlsSegment(line,pending,entries,used,bindings,initId,keyId); pending=false; segments++;
             }
         }
         if(!ended) throw new InvalidDataException("Missing endlist.");
         return used;
+    }
+
+    private static string[] ReadHlsLines(byte[] bytes)
+    {
+        var lines=new UTF8Encoding(false,true).GetString(bytes).Replace("\r\n","\n").Split('\n');
+        if(lines.Length>10000 || !string.Equals(lines[0], "#EXTM3U", StringComparison.Ordinal)) throw new InvalidDataException("Invalid playlist.");
+        return lines;
     }
 
     private static XElement ReadDashRoot(byte[] bytes)
@@ -177,6 +181,26 @@ public static class DrmInventoryValidator
                     x.Name.LocalName is "href" or "mediaRange" or "range" or "index" or "indexRange")))
                 throw new InvalidDataException("Unsupported MPD construct.");
         }
+    }
+
+    private static void ValidateHlsMetadata(string line,bool pending)
+    {
+        if(pending || !uint.TryParse(line[(line.IndexOf(':')+1)..],out _)) throw new InvalidDataException("Invalid playlist metadata.");
+    }
+
+    private static string ReadHlsMap(string line,bool pending,bool key,Dictionary<string,DrmArtifactEntry> entries,HashSet<string> used)
+    {
+        if(pending || !key || line.Length<=16) throw new InvalidDataException("Invalid map.");
+        var initId=line[16..^1];
+        Reference(entries,initId,"init",used);
+        return initId;
+    }
+
+    private static void AddHlsSegment(string line,bool pending,Dictionary<string,DrmArtifactEntry> entries,HashSet<string> used,ICollection<ManifestBinding>? bindings,string? initId,string? keyId)
+    {
+        if(!pending) throw new InvalidDataException("Unsupported playlist construct.");
+        Reference(entries,line,"fragment",used);
+        bindings?.Add(new ManifestBinding(initId!,line,keyId));
     }
 
     private static string ReadHlsKey(string line,bool pending)

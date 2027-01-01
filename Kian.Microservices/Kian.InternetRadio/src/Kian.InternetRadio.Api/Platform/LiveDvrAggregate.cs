@@ -37,31 +37,38 @@ internal static class LiveDvrAggregate
             for(var i=1;i<rows.Count;i++)if(rows[i-1].EndedUtc>rows[i].StartedUtc)return Results.Conflict();
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(5));
-            var recordings=new List<DvrAggregateManifest.Recording>();
-            var prefix=string.Equals(policy.MediaKind, "Audio", StringComparison.Ordinal)?"a0":"v0";
-            foreach(var row in rows)
-            {
-                var path=LiveRenditionSnapshot.DirectoryFor(config["LiveStreaming:Recording:Root"],tenant,channel,row.PublisherLeaseId!.Value,row.GenerationId!.Value);
-                if(path is null)return Results.StatusCode(503);
-                var bytes=await LiveRenditionSnapshot.ReadAsync(path,prefix+"_index.m3u8",timeout.Token);
-                var segments=bytes is null?null:DvrAggregateManifest.Parse(new UTF8Encoding(false,true).GetString(bytes),policy.MediaKind);
-                if(segments is null)return Results.StatusCode(502);
-                recordings.Add(new(row.Id,row.StartedUtc,segments));
-            }
+            var (recordings,readError)=await ReadRecordingsAsync(rows,tenant,channel,policy.MediaKind,config,timeout.Token);
+            if(readError is not null)return readError;
             var final=await LiveAudienceReplay.Allowed(tenant,channel,db,access,user,http,config,ct);
             if(final is null || !string.Equals(final.MediaKind, policy.MediaKind, StringComparison.Ordinal) || !config.GetValue<bool>("LiveStreaming:Recording:AggregateReplayEnabled"))return Results.NotFound();
             var current=await LiveAudienceReplay.Eligible(db,tenant,channel,final.DvrSeconds,DateTimeOffset.UtcNow,LiveAudienceReplay.Approved(config))
                 .Where(x=>ids.Contains(x.Id)).Select(x=>new{x.Id,x.GenerationId,x.PublisherLeaseId}).ToListAsync(ct);
             if(current.Count!=rows.Count || rows.Any(r=>!current.Any(x=>x.Id==r.Id && x.GenerationId==r.GenerationId && x.PublisherLeaseId==r.PublisherLeaseId)))return Results.NotFound();
-            var manifest=DvrAggregateManifest.Build(recordings);
+            var manifest=DvrAggregateManifest.Build(recordings!);
             if(manifest is null)return Results.StatusCode(502);
-            return Results.Ok(new{manifest,recordingIds=recordings.Select(x=>x.Id),durationSeconds=recordings.SelectMany(x=>x.Segments).Sum(x=>x.Duration),
+            return Results.Ok(new{manifest,recordingIds=recordings!.Select(x=>x.Id),durationSeconds=recordings!.SelectMany(x=>x.Segments).Sum(x=>x.Duration),
                 continuous=false,frameAccurate=false,programmeComplete=false,mediaKind=policy.MediaKind});
         }
         catch(Exception ex) when(!ct.IsCancellationRequested && ex is IOException or UnauthorizedAccessException or DecoderFallbackException or OperationCanceledException)
         {return Results.StatusCode(503);}
         finally{budget.Exit();}
     }
+    private static async Task<(List<DvrAggregateManifest.Recording>? Recordings,IResult? Error)> ReadRecordingsAsync(IReadOnlyList<LiveRecording> rows,Guid tenant,Guid channel,string mediaKind,IConfiguration config,CancellationToken ct)
+    {
+        var recordings=new List<DvrAggregateManifest.Recording>();
+        var prefix=string.Equals(mediaKind, "Audio", StringComparison.Ordinal)?"a0":"v0";
+        foreach(var row in rows)
+        {
+            var path=LiveRenditionSnapshot.DirectoryFor(config["LiveStreaming:Recording:Root"],tenant,channel,row.PublisherLeaseId!.Value,row.GenerationId!.Value);
+            if(path is null)return (null,Results.StatusCode(503));
+            var bytes=await LiveRenditionSnapshot.ReadAsync(path,prefix+"_index.m3u8",ct);
+            var segments=bytes is null?null:DvrAggregateManifest.Parse(new UTF8Encoding(false,true).GetString(bytes),mediaKind);
+            if(segments is null)return (null,Results.StatusCode(502));
+            recordings.Add(new(row.Id,row.StartedUtc,segments));
+        }
+        return (recordings,null);
+    }
+
     private static Task<IResult> Segment(Guid tenant,Guid channel,Guid recording,string resource,StreamingDbContext db,TenantAccess access,
         ClaimsPrincipal user,HttpContext http,IConfiguration config,CancellationToken ct)
     {

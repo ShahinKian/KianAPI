@@ -33,7 +33,7 @@ public static class TenantSecurity
         {
             options.Authority = issuer;
             options.MetadataAddress = issuer + "/.well-known/oauth-authorization-server";
-            options.RequireHttpsMetadata = authority.Scheme == Uri.UriSchemeHttps;
+            options.RequireHttpsMetadata = string.Equals(authority.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal);
             options.BackchannelHttpHandler = new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false };
             options.BackchannelTimeout = TimeSpan.FromSeconds(5);
             options.TokenValidationParameters = new TokenValidationParameters
@@ -50,25 +50,27 @@ public static class TenantSecurity
             };
             options.Events = new JwtBearerEvents
             {
-                OnTokenValidated = async context =>
-                {
-                    if (!string.Equals(context.Principal?.FindFirst("token_use")?.Value, "access", StringComparison.Ordinal) ||
-                        !long.TryParse(context.Principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture, out var id) || id <= 0)
-                    {
-                        context.Fail("Invalid access token.");
-                        return;
-                    }
-                    var token = (context.SecurityToken as Microsoft.IdentityModel.JsonWebTokens.JsonWebToken)?.EncodedToken;
-                    if (string.IsNullOrEmpty(token) ||
-                        !await context.HttpContext.RequestServices.GetRequiredService<CentralSessionValidator>()
-                            .IsValidAsync(token, context.Request.Headers.UserAgent.ToString(), context.HttpContext.RequestAborted))
-                        context.Fail("Session invalid or authorization unavailable.");
-                }
+                OnTokenValidated = ValidateSessionAsync
             };
         });
         services.AddAuthorization(options =>
         {
             options.AddPolicy("PlatformAdmin", policy => policy.RequireAuthenticatedUser().RequireRole("Admin"));
         });
+    }
+
+    private static async Task ValidateSessionAsync(TokenValidatedContext context)
+    {
+        if (!string.Equals(context.Principal?.FindFirst("token_use")?.Value, "access", StringComparison.Ordinal) ||
+            !long.TryParse(context.Principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value, System.Globalization.CultureInfo.InvariantCulture, out var id) || id <= 0)
+        {
+            context.Fail("Invalid access token.");
+            return;
+        }
+        var token = (context.SecurityToken as Microsoft.IdentityModel.JsonWebTokens.JsonWebToken)?.EncodedToken;
+        if (string.IsNullOrEmpty(token) ||
+            !await context.HttpContext.RequestServices.GetRequiredService<CentralSessionValidator>()
+                .IsValidAsync(token, context.Request.Headers.UserAgent.ToString(), context.HttpContext.RequestAborted))
+            context.Fail("Session invalid or authorization unavailable.");
     }
 }

@@ -47,39 +47,13 @@ internal static class DurableCaptureMultipart
             if(row.TenantId!=tenant || row.ContentId!=content || row.SizeBytes!=length || !string.Equals(row.StorageKey, MultipartMediaStore.Key(tenant,asset), StringComparison.Ordinal) ||
                 !string.Equals(row.Status, "Pending", StringComparison.Ordinal) || journal is null || !string.Equals(journal.ServerSourceSha256, digest, StringComparison.Ordinal))return Results.Conflict("Capture journal mismatch.");
             if(journal.ExpiresUtc<=DateTimeOffset.UtcNow)return Results.StatusCode(410);
-            if(recoveryOnly)
-            {
-                if(journal.RecoveryAttempts>=8 || journal.NextRecoveryUtc>DateTimeOffset.UtcNow)return Results.Conflict();
-                journal.RecoveryAttempts++;
-                journal.NextRecoveryUtc=DateTimeOffset.UtcNow.AddMinutes(15);
-                await db.SaveChangesAsync(ct);
-            }
+            if(recoveryOnly && !await TryScheduleRecoveryAsync(db,journal,ct))return Results.Conflict();
             if(stillAllowed is not null && !await stillAllowed(ct))return Results.NotFound();
             if(!await StorageRegionPolicy.AllowsAsync(db,tenant,row.StorageLocationCode,ct))return Results.Conflict("Storage region denied.");
-            var target=router.Resolve(row.StorageLocationCode);
-            var store=new MultipartMediaStore(target.Client,target.Options);
-            var verifier=new S3MediaStore(target.Client,target.Options);
-            if(await store.ObjectSizeAsync(tenant,asset,ct) is null)
-            {
-                if(journal.UploadId.Length==0)
-                {
-                    journal.UploadId=await store.StartAsync(tenant,asset,type,ct);
-                    await db.SaveChangesAsync(ct);
-                }
-                await store.ResumeServerAsync(tenant,asset,journal.UploadId,source,length,ct);
-            }
-            if(!await verifier.VerifyAsync(tenant,asset,length,digest,ct))return Results.Conflict("Stored capture hash mismatch.");
+            if(!await UploadAndVerifyAsync(db,router,row,journal,tenant,asset,type,source,length,digest,ct))return Results.Conflict("Stored capture hash mismatch.");
             if(!await library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==content && x.ClassroomPrivate && x.Status=="Draft",ct))return Results.Conflict();
             if(stillAllowed is not null && !await stillAllowed(ct))return Results.NotFound();
-            await using(var tx=await db.Database.BeginTransactionAsync(ct))
-            {
-                row.Status="Uploaded";
-                var now=DateTimeOffset.UtcNow;
-                db.Outbox.Add(new MediaOutbox{TenantId=tenant,Type="media.uploaded",CreatedUtc=now,NextAttemptUtc=now,
-                    Payload=JsonSerializer.Serialize(new{assetId=asset,contentId=content,row.StorageKey})});
-                db.MultipartUploads.Remove(journal);
-                await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);
-            }
+            await FinalizeAsync(db,row,journal,tenant,asset,content,ct);
             return Results.Ok(new{row.Id,row.Status});
         }
         finally
@@ -88,14 +62,58 @@ internal static class DurableCaptureMultipart
             {
                 if(acquired)
                 {
-                    await using var cmd=db.Database.GetDbConnection().CreateCommand();
-                    cmd.CommandText="EXEC sp_releaseapplock @Resource=@key,@LockOwner='Session';";
-                    var p=cmd.CreateParameter();p.ParameterName="@key";p.Value=key;cmd.Parameters.Add(p);
-                    using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                    await cmd.ExecuteNonQueryAsync(timeout.Token);
+                    await ReleaseAsync(db,key);
                 }
             }
             finally{await db.Database.CloseConnectionAsync();}
         }
+    }
+
+    private static async Task<bool> TryScheduleRecoveryAsync(MediaAssetDbContext db,MediaMultipartUpload journal,CancellationToken ct)
+    {
+        if(journal.RecoveryAttempts>=8 || journal.NextRecoveryUtc>DateTimeOffset.UtcNow)return false;
+        journal.RecoveryAttempts++;
+        journal.NextRecoveryUtc=DateTimeOffset.UtcNow.AddMinutes(15);
+        await db.SaveChangesAsync(ct);
+        return true;
+    }
+
+    private static async Task FinalizeAsync(MediaAssetDbContext db,MediaAsset row,MediaMultipartUpload journal,Guid tenant,Guid asset,Guid content,CancellationToken ct)
+    {
+        await using(var tx=await db.Database.BeginTransactionAsync(ct))
+        {
+            row.Status="Uploaded";
+            var now=DateTimeOffset.UtcNow;
+            db.Outbox.Add(new MediaOutbox{TenantId=tenant,Type="media.uploaded",CreatedUtc=now,NextAttemptUtc=now,
+                Payload=JsonSerializer.Serialize(new{assetId=asset,contentId=content,row.StorageKey})});
+            db.MultipartUploads.Remove(journal);
+            await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);
+        }
+    }
+
+    private static async Task ReleaseAsync(MediaAssetDbContext db,string key)
+    {
+        await using var cmd=db.Database.GetDbConnection().CreateCommand();
+        cmd.CommandText="EXEC sp_releaseapplock @Resource=@key,@LockOwner='Session';";
+        var p=cmd.CreateParameter();p.ParameterName="@key";p.Value=key;cmd.Parameters.Add(p);
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await cmd.ExecuteNonQueryAsync(timeout.Token);
+    }
+
+    private static async Task<bool> UploadAndVerifyAsync(MediaAssetDbContext db,MediaStorageRouter router,MediaAsset row,MediaMultipartUpload journal,Guid tenant,Guid asset,string type,Stream source,long length,string digest,CancellationToken ct)
+    {
+        var target=router.Resolve(row.StorageLocationCode);
+        var store=new MultipartMediaStore(target.Client,target.Options);
+        var verifier=new S3MediaStore(target.Client,target.Options);
+        if(await store.ObjectSizeAsync(tenant,asset,ct) is null)
+        {
+            if(journal.UploadId.Length==0)
+            {
+                journal.UploadId=await store.StartAsync(tenant,asset,type,ct);
+                await db.SaveChangesAsync(ct);
+            }
+            await store.ResumeServerAsync(tenant,asset,journal.UploadId,source,length,ct);
+        }
+        return await verifier.VerifyAsync(tenant,asset,length,digest,ct);
     }
 }
