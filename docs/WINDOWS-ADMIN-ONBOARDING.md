@@ -27,13 +27,7 @@ The RadioDbContext startup migration manages only DefaultConnection. Each option
 | Streaming | database/streaming | KianStagingStreaming |
 | TenantProfile | database/tenant-profile | KianStagingTenantProfile |
 
-Create the intended empty databases explicitly in SSMS using a development deployment login. Use the existing migration inventory and reviewed staging runner with dedicated KianStaging-prefixed databases; the runner rejects an unjournaled nonempty database, mismatched context, changed hash and incomplete prior migration. Python and sqlcmd must be installed, and SQL Server TLS must be trusted. The runner uses SQL authentication and expects SQLCMDPASSWORD in the process environment; supply it securely, never commit it. From repo root:
-
-    python deploy/staging/migrate.py
-    python deploy/staging/apply-migrations.py --context Library --database KianStagingLibrary --server YOUR_SQL_SERVER --user YOUR_DEPLOYMENT_LOGIN
-    python deploy/staging/apply-migrations.py --context Library --database KianStagingLibrary --server YOUR_SQL_SERVER --user YOUR_DEPLOYMENT_LOGIN --apply --confirm-database KianStagingLibrary
-
-Repeat for each context/database. Do not apply to an existing application database or retry an interrupted migration without inspecting the journal. In Windows authentication-only development, a DBA can alternatively apply the numbered SQL files in order in SSMS on new databases, tracking each applied file; do not mix that process with the staging journal runner.
+Use the native .NET DatabaseMigrator documented in [DATABASE-MIGRATOR.md](DATABASE-MIGRATOR.md). It creates missing dedicated databases, checks the existing journal and applies the ordered embedded SQL scripts. The Windows launcher uses the KianStagingLocal prefix by default (for example KianStagingLocalLibrary), while the table above illustrates the optional KianStaging prefix. Do not point the script at an existing application database, or retry an interrupted migration without inspecting its journal. The previous Python/SQLCMD staging scripts are retained for independent CI compatibility checks, not required by the local launcher.
 
 Only after successful migrations configure the matching ConnectionStrings__ context values in the Radio API process environment or development user secrets. For example, a Windows-authenticated local runtime account with appropriate permissions:
 
@@ -51,7 +45,7 @@ Restart Radio after configuration changes. Library is also required for Learning
 - Keep private keys, credentials and production configuration out of the repository.
 
 ## Automated local Windows setup
-Install Python 3 and the SQL Server command-line tool sqlcmd, and make them available in PATH. Stop the Radio API first. Leave Authorization and Gateway running. From repository root, plan without contacting SQL:
+Install the .NET 10 SDK (the same SDK used to build KianAPI). No Python or SQLCMD is required by this launcher. Stop the Radio API first. Leave Authorization and Gateway running. From repository root, plan without contacting SQL:
 
     powershell -ExecutionPolicy Bypass -File .\deploy\local\Start-RadioModules.ps1
 

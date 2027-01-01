@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Kian.DatabaseMigrator</RootNamespace>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <CodeAnalysisTreatWarningsAsErrors>false</CodeAnalysisTreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.SqlClient" />
+    <EmbeddedResource Include="../../database/access-control/*.sql" LogicalName="Kian.Migrations.AccessControl.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../database/advertising/*.sql" LogicalName="Kian.Migrations.Advertising.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../database/commercial/*.sql" LogicalName="Kian.Migrations.Commercial.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../database/learning/*.sql" LogicalName="Kian.Migrations.Learning.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../database/library/*.sql" LogicalName="Kian.Migrations.Library.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../database/media/*.sql" LogicalName="Kian.Migrations.Media.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../database/notifications/*.sql" LogicalName="Kian.Migrations.Notifications.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../database/portal/*.sql" LogicalName="Kian.Migrations.Portal.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../database/streaming/*.sql" LogicalName="Kian.Migrations.Streaming.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../database/tenant-profile/*.sql" LogicalName="Kian.Migrations.TenantProfile.%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

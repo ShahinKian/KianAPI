@@ -71,6 +71,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Kian.InternetRadio.Domain",
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Kian.ApiGateway", "Kian.ApiGateway\Kian.ApiGateway.csproj", "{559C3DAA-8FAD-4C3D-BBB3-7516E0D8FCC0}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Kian.DatabaseMigrator", "Kian.Tools\Kian.DatabaseMigrator\Kian.DatabaseMigrator.csproj", "{AE0F6EF0-85CA-4D1C-9AB0-44B0E61C29A8}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -80,6 +82,10 @@ Global
 		HideSolutionNode = FALSE
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{AE0F6EF0-85CA-4D1C-9AB0-44B0E61C29A8}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{AE0F6EF0-85CA-4D1C-9AB0-44B0E61C29A8}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{AE0F6EF0-85CA-4D1C-9AB0-44B0E61C29A8}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{AE0F6EF0-85CA-4D1C-9AB0-44B0E61C29A8}.Release|Any CPU.Build.0 = Release|Any CPU
 		{4787AF42-48B8-4B8E-AE51-C206B2481DED}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{4787AF42-48B8-4B8E-AE51-C206B2481DED}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{4787AF42-48B8-4B8E-AE51-C206B2481DED}.Release|Any CPU.ActiveCfg = Release|Any CPU

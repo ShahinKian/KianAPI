@@ -1,0 +1,12 @@
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+COPY global.json Directory.Build.props Directory.Packages.props BannedSymbols.txt ./
+COPY Kian.Tools/Kian.DatabaseMigrator/ Kian.Tools/Kian.DatabaseMigrator/
+COPY database/ database/
+RUN dotnet publish Kian.Tools/Kian.DatabaseMigrator/Kian.DatabaseMigrator.csproj -c Release -o /out --no-self-contained
+
+FROM mcr.microsoft.com/dotnet/runtime:10.0
+WORKDIR /app
+COPY --from=build /out/ ./
+USER $APP_UID
+ENTRYPOINT ["dotnet","Kian.DatabaseMigrator.dll"]

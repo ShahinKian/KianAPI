@@ -7,7 +7,7 @@ cleanup(){ docker rm -f "$name" >/dev/null 2>&1 || true; rm -rf "$tmp"; }
 trap cleanup EXIT
 export SQLCMDPASSWORD="Aa1!$(openssl rand -hex 24)"
 echo "::add-mask::$SQLCMDPASSWORD"
-docker run -d --name "$name" -e ACCEPT_EULA=Y -e MSSQL_PID=Developer -e MSSQL_SA_PASSWORD="$SQLCMDPASSWORD" mcr.microsoft.com/mssql/server:2022-latest >/dev/null
+docker run -d --name "$name" -e ACCEPT_EULA=Y -e MSSQL_PID=Developer -e MSSQL_SA_PASSWORD="$SQLCMDPASSWORD" -p 127.0.0.1::1433 mcr.microsoft.com/mssql/server:2022-latest >/dev/null
 # Test-only adapter executes real ODBC sqlcmd inside disposable SQL container.
 # Trust bypass is confined to this fixture, never added to installer.
 cat > "$tmp/sqlcmd" <<'SH'
@@ -46,6 +46,24 @@ while read -r context count <&3; do
 done 3< "$tmp/contexts"
 expected="$(wc -l < "$tmp/contexts")"
 [[ "$tested" -eq "$expected" && "$tested" -eq 10 ]] || { echo "Incomplete migration context coverage"; exit 1; }
+# Native runner must understand Python-written journals and produce the same raw hashes.
+port="$(docker port "$name" 1433/tcp | sed -n 's/^127\.0\.0\.1://p')"
+[[ "$port" =~ ^[0-9]+$ ]]
+export KIAN_MIGRATOR_CONNECTION="Server=127.0.0.1,$port;Database=master;User ID=sa;Password=$SQLCMDPASSWORD;Encrypt=True;TrustServerCertificate=True"
+native(){ dotnet run --project Kian.Tools/Kian.DatabaseMigrator -c Release --no-build -- --prefix "$1" --apply --confirm-prefix "$1" --trust-server-certificate; }
+native KianStaging
+native KianStagingNative
+native KianStagingNative
+while read -r context count <&3; do
+  sql "KianStagingNative$context" "SET NOCOUNT ON; IF (SELECT COUNT(*) FROM dbo.KianStagingMigrationJournal WHERE Completed=1)<>$count THROW 51000,'Wrong native migration count',1;"
+done 3< "$tmp/contexts"
+# Verify fail-closed native journal protection using disposable fixture only.
+sql KianStagingNativeLibrary "UPDATE dbo.KianStagingMigrationJournal SET Completed=0 WHERE Version=1"
+if native KianStagingNative; then echo "Native runner accepted incomplete journal"; exit 1; fi
+sql KianStagingNativeLibrary "UPDATE dbo.KianStagingMigrationJournal SET Completed=1,Digest=REPLICATE('0',64) WHERE Version=1"
+if native KianStagingNative; then echo "Native runner accepted changed digest"; exit 1; fi
+unset KIAN_MIGRATOR_CONNECTION
+
 # Refuse dirty journal, altered digest, foreign context, unmanaged schema.
 sql KianStagingLibrary "UPDATE dbo.KianStagingMigrationJournal SET Completed=0 WHERE Version=1"
 if apply Library KianStagingLibrary; then echo "Dirty journal accepted"; exit 1; fi

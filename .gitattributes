@@ -1,0 +1,2 @@
+## Migration journal fingerprints are calculated from the exact repository bytes.
+database/**/*.sql -text

@@ -12,9 +12,15 @@ if ($Run -and -not $Apply) { throw '-Run requires -Apply.' }
 if ($DatabasePrefix -cnotmatch '^KianStagingLocal[A-Za-z0-9_]{0,30}$') { throw 'Choose a dedicated KianStagingLocal database prefix.' }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $radio = Join-Path $root 'Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api'
-$runner = Join-Path $PSScriptRoot 'setup_modules.py'
+$runner = Join-Path $root 'Kian.Tools/Kian.DatabaseMigrator/Kian.DatabaseMigrator.csproj'
 $contexts = @('AccessControl','Advertising','Commercial','Learning','Library','Media','Notifications','Portal','Streaming','TenantProfile')
 
+$migratorArgs = @('--prefix', $DatabasePrefix)
+if (-not $Apply) {
+    & dotnet run --project $runner -- @migratorArgs
+    if ($LASTEXITCODE -ne 0) { throw 'Migration plan failed.' }
+    return
+}
 # Read the Radio connection, never modify tracked appsettings files or print secrets.
 $connection = $env:ConnectionStrings__DefaultConnection
 if ([string]::IsNullOrWhiteSpace($connection)) {
@@ -36,21 +42,16 @@ if ($sql.DataSource -notmatch '^(localhost|127\.0\.0\.1|\.|\(local\)|\(localdb\)
         throw 'This local development helper requires a local SQL Server instance. Use the reviewed staging procedure for remote SQL.'
     }
 }
-if ($TrustServerCertificate) { Write-Warning 'SQL certificate validation is bypassed for local development only.' }
-$argsForPython = @($runner, '--prefix', $DatabasePrefix, '--server', $sql.DataSource)
-if ($sql.IntegratedSecurity) { $argsForPython += '--integrated' }
-else { $argsForPython += @('--user', $sql.UserID) }
-if ($TrustServerCertificate) { $argsForPython += '--trust-server-certificate' }
-if ($Apply) { $argsForPython += @('--apply', '--confirm-prefix', $DatabasePrefix) }
-$previousPassword = $env:SQLCMDPASSWORD
+if ($TrustServerCertificate) { $migratorArgs += '--trust-server-certificate' }
+$migratorArgs += @('--apply', '--confirm-prefix', $DatabasePrefix)
+$previousConnection = $env:KIAN_MIGRATOR_CONNECTION
 try {
-    if (-not $sql.IntegratedSecurity) { $env:SQLCMDPASSWORD = $sql.Password }
-    & python @argsForPython
-    if ($LASTEXITCODE -ne 0) { throw 'Module provisioning stopped. Review the displayed error; do not bypass the journal.' }
+    $env:KIAN_MIGRATOR_CONNECTION = $connection
+    & dotnet run --project $runner -- @migratorArgs
+    if ($LASTEXITCODE -ne 0) { throw 'Module provisioning stopped. Inspect the journal before retrying.' }
 } finally {
-    $env:SQLCMDPASSWORD = $previousPassword
+    $env:KIAN_MIGRATOR_CONNECTION = $previousConnection
 }
-if (-not $Apply) { return }
 # Configure only this shell; preserve the base Radio database and existing identity settings.
 foreach ($context in $contexts) {
     $moduleSql = New-Object System.Data.SqlClient.SqlConnectionStringBuilder

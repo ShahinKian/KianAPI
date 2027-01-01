@@ -2,9 +2,9 @@ name: Staging foundation validation
 on:
   push:
     branches: [feature/multitenant-aod-vod]
-    paths: ["deploy/staging/**", "deploy/local/**", "deploy/Dockerfile.media-worker", "database/**", "Kian.Microservices/Kian.InternetRadio/**", "tests/ReleaseIntegration/staging-migrations.sh", "tests/ReleaseIntegration/backup-restore.sh", "tests/ReleaseIntegration/test_backup_restore.py", "tests/ReleaseIntegration/staging-proxy.sh", ".editorconfig", ".github/workflows/staging-compose.yml"]
+    paths: ["deploy/staging/**", "deploy/local/**", "Kian.Tools/**", "deploy/Dockerfile.database-migrator", ".gitattributes", "deploy/Dockerfile.media-worker", "database/**", "Kian.Microservices/Kian.InternetRadio/**", "tests/ReleaseIntegration/staging-migrations.sh", "tests/ReleaseIntegration/backup-restore.sh", "tests/ReleaseIntegration/test_backup_restore.py", "tests/ReleaseIntegration/staging-proxy.sh", ".editorconfig", ".github/workflows/staging-compose.yml"]
   pull_request:
-    paths: ["deploy/staging/**", "deploy/local/**", "database/**", "tests/ReleaseIntegration/staging-migrations.sh", "tests/ReleaseIntegration/staging-proxy.sh", "tests/ReleaseIntegration/test_backup_restore.py", ".github/workflows/staging-compose.yml"]
+    paths: ["deploy/staging/**", "deploy/local/**", "Kian.Tools/**", "deploy/Dockerfile.database-migrator", ".gitattributes", "database/**", "tests/ReleaseIntegration/staging-migrations.sh", "tests/ReleaseIntegration/staging-proxy.sh", "tests/ReleaseIntegration/test_backup_restore.py", ".github/workflows/staging-compose.yml"]
 permissions:
   contents: read
 jobs:
@@ -17,7 +17,6 @@ jobs:
       - run: python3 deploy/staging/migrate.py > /tmp/kian-migrations.json
       - run: python3 -m py_compile deploy/staging/preflight.py deploy/staging/migrate.py
       - run: python3 deploy/staging/test_migrations.py
-      - run: python3 -m unittest discover -s deploy/local -p 'test_setup_modules.py'
       - run: python3 -m py_compile deploy/staging/install.py deploy/staging/healthcheck.py
       - run: python3 -m unittest discover -s deploy/staging -p 'test_install.py'
       - run: python3 -m unittest discover -s deploy/staging -p 'test_alpha.py'
@@ -49,7 +48,16 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - run: dotnet build Kian.Tools/Kian.DatabaseMigrator -c Release
+      - run: dotnet run --project Kian.Tools/Kian.DatabaseMigrator -c Release --no-build -- --self-test
       - run: bash tests/ReleaseIntegration/staging-migrations.sh
+      - name: Build native migration container and test plan without SQL
+        run: |
+          docker build -f deploy/Dockerfile.database-migrator -t kian-migrator:ci .
+          docker run --rm --network none kian-migrator:ci --self-test
 
   proxy-integration:
     runs-on: ubuntu-24.04

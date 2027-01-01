@@ -72,6 +72,8 @@ jobs:
           global-json-file: global.json
       - name: Build complete solution with default Debug analyzers
         run: dotnet build KianAPI.sln -c Debug '-clp:Summary'
+      - name: Test native migration inventory on Windows
+        run: dotnet run --project Kian.Tools/Kian.DatabaseMigrator --no-build -c Debug -- --self-test
       - name: Verify legacy allocation analyzer is absent from the default package graph
         shell: pwsh
         run: |
