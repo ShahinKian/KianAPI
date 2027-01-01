@@ -67,7 +67,7 @@ public sealed class MultipartMediaStore(IAmazonS3 client, PrivateMediaOptions op
     internal async Task ResumeServerAsync(Guid tenant,Guid asset,string id,Stream source,long length,CancellationToken ct)
     {
         if(!source.CanSeek || source.Length!=length || length<=0 || length>2L*1024*1024*1024)throw new ArgumentException("Invalid capture stream.", nameof(source));
-        var parts=await PartsAsync(tenant,asset,id,ct);
+        var parts=(await PartsAsync(tenant,asset,id,ct)).ToList();
         if(!ValidServerParts(parts,length))throw new InvalidDataException("Invalid persisted multipart parts.");
         var completed=parts.ToDictionary(x=>x.Number);
         var buffer=new byte[ServerPartSize];
