@@ -25,9 +25,13 @@
         <ReportAnalyzer>true</ReportAnalyzer>
     </PropertyGroup>
 
-    <!-- Heap-allocation diagnostics are advisory, including when emitted for OpenAPI generated sources.
-         Keep security, compiler, and NuGet audit diagnostics subject to the existing error policy. -->
-    <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
+    <!-- The legacy heap-allocation analyzer reports errors on SDK-generated OpenAPI code
+         on some Windows SDK versions. Run it only in an explicit performance analysis build.
+         Security analyzers and NuGet audit keep their normal build policy. -->
+    <PropertyGroup>
+        <EnableHeapAllocationAnalyzer Condition="'$(EnableHeapAllocationAnalyzer)' == ''">false</EnableHeapAllocationAnalyzer>
+    </PropertyGroup>
+    <PropertyGroup Condition="'$(Configuration)' == 'Debug' and '$(EnableHeapAllocationAnalyzer)' == 'true'">
         <WarningsNotAsErrors>$(WarningsNotAsErrors);HAA0202;HAA0301;HAA0302;HAA0401;HAA0601</WarningsNotAsErrors>
     </PropertyGroup>
 
@@ -62,7 +66,7 @@
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         </PackageReference>
 
-        <PackageReference Include="ClrHeapAllocationAnalyzer" >
+        <PackageReference Include="ClrHeapAllocationAnalyzer" Condition="'$(EnableHeapAllocationAnalyzer)' == 'true'">
             <PrivateAssets>all</PrivateAssets>
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         </PackageReference>

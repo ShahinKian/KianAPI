@@ -60,9 +60,9 @@ jobs:
         timeout-minutes: 3
         run: dotnet test KianAPI.sln --no-build --no-restore -c Release
   windows-core-debug:
-    # Reproduce the default Windows dotnet build of the shared core.
+    # Reproduce the default Windows dotnet build of both deployable APIs.
     runs-on: windows-latest
-    timeout-minutes: 12
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v5
         with:
@@ -72,6 +72,17 @@ jobs:
           global-json-file: global.json
       - name: Build Kian.Core with default Debug analyzers
         run: dotnet build Kian.Infrastructure/Kian.Core/Kian.Core.csproj -c Debug
+      - name: Verify legacy allocation analyzer is absent from the default package graph
+        shell: pwsh
+        run: |
+          $assets = Get-Content Kian.Infrastructure/Kian.Core/obj/project.assets.json -Raw | ConvertFrom-Json
+          if ($assets.libraries.PSObject.Properties.Name -match '^ClrHeapAllocationAnalyzer/') {
+            throw "Legacy heap-allocation analyzer must be opt-in"
+          }
+      - name: Build InternetRadio API with default Debug analyzers
+        run: dotnet build Kian.Microservices/Kian.InternetRadio/src/Kian.InternetRadio.Api/Kian.InternetRadio.Api.csproj -c Debug
+      - name: Build Authorization API with default Debug analyzers
+        run: dotnet build Kian.Microservices/Kian.Authorization/src/Kian.Authorization.Api/Kian.Authorization.Api.csproj -c Debug
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 3
