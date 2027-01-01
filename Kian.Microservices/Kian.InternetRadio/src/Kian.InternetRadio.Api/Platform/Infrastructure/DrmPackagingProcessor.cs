@@ -30,33 +30,7 @@ public sealed class DrmPackagingProcessor(LibraryDbContext db,MediaAssetDbContex
             var receipt=await provider.PackageAsync(row,token);
             if(!await SourceCurrent(row,token)) return await FinishAsync(row,409,true,ct,"SourceChanged");
             if(authorize is not null && !await authorize()) return await FinishAsync(row,403,false,ct);
-            await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,token);
-            if(row.LeaseUntilUtc<=DateTimeOffset.UtcNow) return 409;
-            if(row.DeadlineUtc<=DateTimeOffset.UtcNow)
-            {
-                row.Status="Failed"; row.FailureCode="DeadlineExceeded";
-            }
-            else if(string.Equals(receipt.Status, "Completed", StringComparison.Ordinal))
-            {
-                if(await db.DrmPackages.AnyAsync(x=>x.TenantId==tenant && x.ProviderCode==row.ProviderCode &&
-                    x.ProviderPackageRef==receipt.PackageRef,token))
-                    { row.Status="Failed"; row.FailureCode="DuplicatePackage"; }
-                else
-                {
-                    var package=new DrmPackage{TenantId=tenant,ContentId=row.ContentId,AssetId=row.AssetId,ProviderCode=row.ProviderCode,
-                        ProviderPackageRef=receipt.PackageRef!,Scheme=row.Scheme,Widevine=row.Widevine,PlayReady=row.PlayReady,FairPlay=row.FairPlay,
-                        CreatedBy=row.CreatedBy,CreatedUtc=DateTimeOffset.UtcNow,Status="Pending"};
-                    db.DrmPackages.Add(package); row.PackageId=package.Id; row.Status="Completed";
-                }
-            }
-            else { row.Status=receipt.Status; if(string.Equals(row.Status, "Failed", StringComparison.Ordinal)) row.FailureCode="ProviderFailed"; }
-            row.ConsecutiveFailures=0;
-            row.NextAttemptUtc=string.Equals(row.Status, "Processing", StringComparison.Ordinal)?DateTimeOffset.UtcNow.AddSeconds(30):null;
-            row.LeaseId=null; row.LeaseUntilUtc=null; row.UpdatedUtc=DateTimeOffset.UtcNow;
-            ScheduleCleanup(row);
-            db.DrmPackagingAudits.Add(DrmPackagingAudit.Create(row,row.Status,null));
-            await db.SaveChangesAsync(token); await tx.CommitAsync(token);
-            return 200;
+            return await PersistReceiptAsync(tenant,row,receipt.Status,receipt.PackageRef,token);
         }
         catch(DbUpdateConcurrencyException) { return 409; }
         catch(Exception) when(!ct.IsCancellationRequested)
@@ -100,5 +74,36 @@ public sealed class DrmPackagingProcessor(LibraryDbContext db,MediaAssetDbContex
         {
             row.CleanupStatus="Pending"; row.CleanupNextUtc=DateTimeOffset.UtcNow.AddMinutes(2);
         }
+    }
+
+    private async Task<int> PersistReceiptAsync(Guid tenant,DrmPackagingJob row,string status,string? packageRef,CancellationToken token)
+    {
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,token);
+        if(row.LeaseUntilUtc<=DateTimeOffset.UtcNow) return 409;
+        if(row.DeadlineUtc<=DateTimeOffset.UtcNow)
+        {
+            row.Status="Failed"; row.FailureCode="DeadlineExceeded";
+        }
+        else if(string.Equals(status, "Completed", StringComparison.Ordinal))
+        {
+            if(await db.DrmPackages.AnyAsync(x=>x.TenantId==tenant && x.ProviderCode==row.ProviderCode &&
+                x.ProviderPackageRef==packageRef,token))
+                { row.Status="Failed"; row.FailureCode="DuplicatePackage"; }
+            else
+            {
+                var package=new DrmPackage{TenantId=tenant,ContentId=row.ContentId,AssetId=row.AssetId,ProviderCode=row.ProviderCode,
+                    ProviderPackageRef=packageRef!,Scheme=row.Scheme,Widevine=row.Widevine,PlayReady=row.PlayReady,FairPlay=row.FairPlay,
+                    CreatedBy=row.CreatedBy,CreatedUtc=DateTimeOffset.UtcNow,Status="Pending"};
+                db.DrmPackages.Add(package); row.PackageId=package.Id; row.Status="Completed";
+            }
+        }
+        else { row.Status=status; if(string.Equals(row.Status, "Failed", StringComparison.Ordinal)) row.FailureCode="ProviderFailed"; }
+        row.ConsecutiveFailures=0;
+        row.NextAttemptUtc=string.Equals(row.Status, "Processing", StringComparison.Ordinal)?DateTimeOffset.UtcNow.AddSeconds(30):null;
+        row.LeaseId=null; row.LeaseUntilUtc=null; row.UpdatedUtc=DateTimeOffset.UtcNow;
+        ScheduleCleanup(row);
+        db.DrmPackagingAudits.Add(DrmPackagingAudit.Create(row,row.Status,null));
+        await db.SaveChangesAsync(token); await tx.CommitAsync(token);
+        return 200;
     }
 }

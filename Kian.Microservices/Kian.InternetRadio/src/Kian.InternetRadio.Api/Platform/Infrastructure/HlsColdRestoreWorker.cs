@@ -79,6 +79,19 @@ public sealed class HlsColdRestoreWorker(IServiceScopeFactory scopes,MediaStorag
         var target=router.Resolve(job.LocationCode);
         var objects=await MediaVariantRelocationEndpoints.Inventory(target,job.ObjectPrefix,job.SizeBytes,job.ObjectCount,ct);
         if(objects is null || !objects.ContainsKey(variant.ManifestName)) throw new InvalidDataException("Archive inventory mismatch.");
+        var (ready,earliest)=await ObserveObjectsAsync(db,job,target,objects,ct);
+        // Metadata readiness only; the copy worker validates the playlist graph and bytes before delivery.
+        var complete=ready==job.ObjectCount && (earliest is null || earliest>DateTimeOffset.UtcNow.AddHours(5));
+        var availableUntil=complete?(earliest??DateTimeOffset.UtcNow.AddDays(job.Days)):(DateTimeOffset?)null;
+        await Owned(db,job).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,complete?"Available":"Restoring")
+            .SetProperty(x=>x.ReadyObjects,ready).SetProperty(x=>x.AvailableUntilUtc,availableUntil)
+            .SetProperty(x=>x.NextCheckUtc,DateTimeOffset.UtcNow.AddMinutes(15))
+            .SetProperty(x=>x.Attempts,0).SetProperty(x=>x.Error,(string?)null)
+            .SetProperty(x=>x.LeaseId,(Guid?)null).SetProperty(x=>x.LeaseUntilUtc,(DateTimeOffset?)null),ct);
+    }
+
+    private async Task<(int Ready,DateTimeOffset? Earliest)> ObserveObjectsAsync(MediaAssetDbContext db,HlsColdRestore job,MediaStorageTarget target,Dictionary<string,long> objects,CancellationToken ct)
+    {
         int ready=0,requested=0,checkedObjects=0;
         var requestLimit=Math.Clamp(config.GetValue("MediaMaintenance:HlsColdRestoreRequestsPerSweep",500),1,1000);
         DateTimeOffset? earliest=null;
@@ -116,13 +129,6 @@ public sealed class HlsColdRestoreWorker(IServiceScopeFactory scopes,MediaStorag
             catch(AmazonS3Exception ex) when(string.Equals(ex.ErrorCode, "RestoreAlreadyInProgress", StringComparison.Ordinal)) { /* An existing restore is sufficient; continue observing the object. */ }
             requested++;
         }
-        // Metadata readiness only; the copy worker validates the playlist graph and bytes before delivery.
-        var complete=ready==job.ObjectCount && (earliest is null || earliest>DateTimeOffset.UtcNow.AddHours(5));
-        var availableUntil=complete?(earliest??DateTimeOffset.UtcNow.AddDays(job.Days)):(DateTimeOffset?)null;
-        await Owned(db,job).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,complete?"Available":"Restoring")
-            .SetProperty(x=>x.ReadyObjects,ready).SetProperty(x=>x.AvailableUntilUtc,availableUntil)
-            .SetProperty(x=>x.NextCheckUtc,DateTimeOffset.UtcNow.AddMinutes(15))
-            .SetProperty(x=>x.Attempts,0).SetProperty(x=>x.Error,(string?)null)
-            .SetProperty(x=>x.LeaseId,(Guid?)null).SetProperty(x=>x.LeaseUntilUtc,(DateTimeOffset?)null),ct);
+        return (ready,earliest);
     }
 }

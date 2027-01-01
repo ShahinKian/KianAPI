@@ -63,11 +63,7 @@ public static class DrmPlaybackEndpoints
             var row=new PlaybackSession{TenantId=tenant,CenterId=center,ContentId=content,UserId=uid,AssetId=asset.Id,
                 LearningCourseId=input.LearningCourseId,LearningLessonId=input.LearningLessonId,MediaKind=item.MediaKind,DurationSeconds=(int)Math.Ceiling(asset.DurationMilliseconds!.Value/1000d),
                 DrmPackageId=package.Id,DrmPolicyRevision=policy.Revision,DrmSystem=input.System,StartedUtc=now,LastSeenUtc=now,ExpiresUtc=now.AddMinutes(2)};
-            db.PlaybackSessions.Add(row); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
-            http.Response.Headers.CacheControl="private, no-store";
-            return Results.Ok(new {row.Id,row.AssetId,row.DrmPackageId,row.DrmSystem,row.ExpiresUtc,row.DurationSeconds,
-                licenseUrl=$"/api/v1/tenants/{tenant:D}/drm/playback/sessions/{row.Id:D}/license",manifestAvailable=config.GetValue<bool>("MediaProtection:Drm:ManifestDeliveryEnabled"),
-                manifestGrantUrl=$"/api/v1/tenants/{tenant:D}/drm/playback/sessions/{row.Id:D}/manifest"});
+            return await PersistSessionAsync(db,tx,row,http,config,ct);
         }
         catch(Exception ex) when(!ct.IsCancellationRequested && PlaybackAdmission.IsContention(ex))
         { return Results.Conflict("Playback admission busy; retry."); }
@@ -139,13 +135,8 @@ public static class DrmPlaybackEndpoints
         byte[]? challenge=null; byte[]? license=null;
         try
         {
-            int n;
-            while((n=await http.Request.Body.ReadAsync(chunk.AsMemory(),timeout.Token))!=0)
-            {
-                if(buffer.Length+n>65536) return Results.StatusCode(413);
-                await buffer.WriteAsync(chunk.AsMemory(0,n),timeout.Token);
-            }
-            if(buffer.Length==0) return Results.BadRequest();
+            var readError=await ReadChallengeAsync(http,buffer,chunk,timeout.Token);
+            if(readError is not null)return readError;
             challenge=buffer.ToArray();
             var lifetime=Math.Min(120,(int)Math.Floor((row.ExpiresUtc-DateTimeOffset.UtcNow).TotalSeconds)-5);
             if(lifetime<1) return Results.StatusCode(410);
@@ -165,5 +156,26 @@ public static class DrmPlaybackEndpoints
             if(challenge is not null) CryptographicOperations.ZeroMemory(challenge);
             if(license is not null) CryptographicOperations.ZeroMemory(license);
         }
+    }
+
+    private static async Task<IResult> PersistSessionAsync(LibraryDbContext db,Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction tx,PlaybackSession row,HttpContext http,IConfiguration config,CancellationToken ct)
+    {
+        db.PlaybackSessions.Add(row); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+        http.Response.Headers.CacheControl="private, no-store";
+        return Results.Ok(new {row.Id,row.AssetId,row.DrmPackageId,row.DrmSystem,row.ExpiresUtc,row.DurationSeconds,
+            licenseUrl=$"/api/v1/tenants/{row.TenantId:D}/drm/playback/sessions/{row.Id:D}/license",manifestAvailable=config.GetValue<bool>("MediaProtection:Drm:ManifestDeliveryEnabled"),
+            manifestGrantUrl=$"/api/v1/tenants/{row.TenantId:D}/drm/playback/sessions/{row.Id:D}/manifest"});
+    }
+
+    private static async Task<IResult?> ReadChallengeAsync(HttpContext http,MemoryStream buffer,byte[] chunk,CancellationToken ct)
+    {
+        int n;
+        while((n=await http.Request.Body.ReadAsync(chunk.AsMemory(),ct))!=0)
+        {
+            if(buffer.Length+n>65536) return Results.StatusCode(413);
+            await buffer.WriteAsync(chunk.AsMemory(0,n),ct);
+        }
+        if(buffer.Length==0) return Results.BadRequest();
+        return null;
     }
 }

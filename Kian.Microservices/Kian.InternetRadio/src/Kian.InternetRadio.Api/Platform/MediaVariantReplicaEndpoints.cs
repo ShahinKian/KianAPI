@@ -41,15 +41,7 @@ public static class MediaVariantReplicaEndpoints
         var target=await db.StorageLocations.AsNoTracking().SingleOrDefaultAsync(x=>x.Code==input.DestinationCode && x.Enabled,ct);
         if(target is null || target.IsArchive!=(string.Equals(input.Purpose, "Archive", StringComparison.Ordinal))) return Results.Conflict("Invalid destination storage class.");
         var sourceCode=row.StorageLocationCode;
-        if(string.Equals(input.Purpose, "Archive", StringComparison.Ordinal))
-        {
-            var asset=await db.Assets.AsNoTracking().SingleAsync(x=>x.TenantId==tenant && x.Id==row.AssetId,ct);
-            var days=await db.RetentionPolicies.Where(x=>x.TenantId==tenant).Select(x=>(int?)x.ArchiveCandidateDays).SingleOrDefaultAsync(ct)??365;
-            if(asset.CreatedUtc>DateTimeOffset.UtcNow.AddDays(-days) || asset.ReprocessRequested || asset.ProcessingLeaseId!=null ||
-                !await library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==asset.ContentId && x.Status=="Archived",ct) ||
-                await library.PlaybackSessions.AnyAsync(x=>x.TenantId==tenant && x.AssetId==asset.Id && x.EndedUtc==null && x.ExpiresUtc>DateTimeOffset.UtcNow,ct))
-                return Results.Conflict("Archive eligibility failed.");
-        }
+        if(string.Equals(input.Purpose, "Archive", StringComparison.Ordinal) && !await ArchiveEligibleAsync(db,library,tenant,row.AssetId,ct))return Results.Conflict("Archive eligibility failed.");
         if(string.Equals(input.Purpose, "Restore", StringComparison.Ordinal))
         {
             var archive=await db.VariantReplicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==input.ArchiveSourceReplicaId &&
@@ -109,5 +101,16 @@ public static class MediaVariantReplicaEndpoints
         row.Status="Queued"; row.Attempts=0; row.Error=null;
         try { await db.SaveChangesAsync(ct); } catch(DbUpdateConcurrencyException) { return Results.Conflict(); }
         return Results.Accepted(value:row);
+    }
+
+    private static async Task<bool> ArchiveEligibleAsync(MediaAssetDbContext db,LibraryDbContext library,Guid tenant,Guid assetId,CancellationToken ct)
+    {
+        var asset=await db.Assets.AsNoTracking().SingleAsync(x=>x.TenantId==tenant && x.Id==assetId,ct);
+        var days=await db.RetentionPolicies.Where(x=>x.TenantId==tenant).Select(x=>(int?)x.ArchiveCandidateDays).SingleOrDefaultAsync(ct)??365;
+        if(asset.CreatedUtc>DateTimeOffset.UtcNow.AddDays(-days) || asset.ReprocessRequested || asset.ProcessingLeaseId!=null ||
+            !await library.Contents.AnyAsync(x=>x.TenantId==tenant && x.Id==asset.ContentId && x.Status=="Archived",ct) ||
+            await library.PlaybackSessions.AnyAsync(x=>x.TenantId==tenant && x.AssetId==asset.Id && x.EndedUtc==null && x.ExpiresUtc>DateTimeOffset.UtcNow,ct))
+            return false;
+        return true;
     }
 }

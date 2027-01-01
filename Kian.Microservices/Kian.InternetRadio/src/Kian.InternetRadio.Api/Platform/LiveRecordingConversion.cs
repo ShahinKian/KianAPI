@@ -51,12 +51,10 @@ internal static class LiveRecordingConversion
             var video=string.Equals(policy.MediaKind, "Video", StringComparison.Ordinal);
             var copyError=await CopyArchiveAsync(path,temp,ct);
             if(copyError is not null)return copyError;
-            // Closed graph validation prevents HLS from reading arbitrary local files via references.
             if(!temp.Validate(false,video))return Results.BadRequest("Invalid archive graph.");
-            await MediaProcessRunner.RunAsync("ffmpeg",Arguments(video),temp.DirectoryPath,TimeSpan.FromSeconds(20),ct);
-            var name=video?"recording.mp4":"recording.m4a";
-            var output=new FileInfo(Path.Combine(temp.DirectoryPath,name));
-            if(!output.Exists || output.Length is <=0 or >16777216)return Results.BadRequest();
+            var output=await ConvertArchiveAsync(temp,video,ct);
+            if(output is null)return Results.BadRequest();
+            var name=output.Name;
             if(await LiveRecordingEndpoints.Allowed(tenant,channel,db,access,user,ct) is not {Enabled:true,RecordingEnabled:true} ||
                 !await LiveRecordingPlayback.Eligible(db,tenant,channel,recording,DateTimeOffset.UtcNow).AnyAsync(x=>x.ExportContentId==content,ct))return Results.NotFound();
             await using var stream=output.OpenRead();
@@ -77,5 +75,14 @@ internal static class LiveRecordingConversion
             await File.WriteAllBytesAsync(Path.Combine(temp.DirectoryPath,resource),bytes,ct);
         }
         return null;
+    }
+
+    private static async Task<FileInfo?> ConvertArchiveAsync(LiveRenditionOutput temp,bool video,CancellationToken ct)
+    {
+        await MediaProcessRunner.RunAsync("ffmpeg",Arguments(video),temp.DirectoryPath,TimeSpan.FromSeconds(20),ct);
+        var name=video?"recording.mp4":"recording.m4a";
+        var output=new FileInfo(Path.Combine(temp.DirectoryPath,name));
+        if(!output.Exists || output.Length is <=0 or >16777216)return null;
+        return output;
     }
 }

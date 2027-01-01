@@ -78,21 +78,7 @@ public sealed class HlsReplicaWorker(IServiceScopeFactory scopes,MediaStorageRou
             variant.SizeBytes!=row.SizeBytes || string.Equals(row.SourceCode, row.DestinationCode, StringComparison.Ordinal) ||
             variant.ManifestName is not ("master.m3u8" or "index.m3u8"))
             throw new InvalidDataException("Variant changed.");
-        if(string.Equals(row.Purpose, "Restore", StringComparison.Ordinal))
-        {
-            var archive=await db.VariantReplicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==row.TenantId &&
-                x.Id==row.ArchiveSourceReplicaId && x.AssetId==row.AssetId && x.VariantId==row.VariantId &&
-                x.Purpose=="Archive" && x.Status=="Verified" && x.DestinationCode==row.SourceCode && x.SizeBytes==row.SizeBytes,ct);
-            if(archive is null || await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==row.TenantId &&
-                x.Kind=="HLS" && x.ReplicaId==archive.Id && x.Status=="Held",ct)) throw new InvalidDataException("Archive unavailable.");
-            if(config.GetValue<bool>($"Storage:Locations:{archive.DestinationCode}:ColdRestoreEnabled") &&
-                (!config.GetValue<bool>("MediaMaintenance:HlsColdRestoreEnabled") ||
-                !await db.HlsColdRestores.AnyAsync(x=>x.TenantId==row.TenantId && x.ReplicaId==archive.Id &&
-                    x.VariantId==row.VariantId && x.Status=="Available" && x.ReadyObjects==x.ObjectCount &&
-                    x.AvailableUntilUtc>DateTimeOffset.UtcNow.AddHours(4),ct)))
-                throw new InvalidDataException("Cold archive restore window insufficient.");
-            prefix=Prefix(archive);
-        }
+        prefix=await ResolveSourcePrefixAsync(db,row,prefix,ct);
         if(!await StorageRegionPolicy.AllowsAsync(db,row.TenantId,row.SourceCode,ct) || !await StorageRegionPolicy.AllowsAsync(db,row.TenantId,row.DestinationCode,ct))
             throw new InvalidOperationException("Storage country not permitted.");
         var source=router.Resolve(row.SourceCode);
@@ -101,7 +87,7 @@ public sealed class HlsReplicaWorker(IServiceScopeFactory scopes,MediaStorageRou
         if(!objects.ContainsKey(variant.ManifestName)) throw new InvalidDataException("Manifest missing.");
         // Validate the reachable playlist graph; every listed object must be referenced.
         var reachable=new HashSet<string>(StringComparer.Ordinal);
-        await VisitAsync(variant.ManifestName);
+        await VisitAsync(variant.ManifestName,objects,reachable,source,prefix,ct);
         if(reachable.Count!=objects.Count) throw new InvalidDataException("Unexpected HLS objects.");
         foreach(var item in objects.OrderBy(x=>x.Key.EndsWith(".m3u8",StringComparison.Ordinal)))
         {
@@ -120,41 +106,6 @@ public sealed class HlsReplicaWorker(IServiceScopeFactory scopes,MediaStorageRou
             if(!await MatchesAsync(target,destinationKey,item.Value,hash,ct)) throw new InvalidDataException("Replica hash mismatch.");
         }
         return objects.Count;
-
-        async Task VisitAsync(string name)
-        {
-            if(!objects.TryGetValue(name,out var size)) throw new InvalidDataException("Missing referenced object.");
-            if(!reachable.Add(name)) return;
-            if(!name.EndsWith(".m3u8",StringComparison.Ordinal)) return;
-            if(size>1024*1024) throw new InvalidDataException("Manifest too large.");
-            var bytes=await ReadAsync(source,prefix+name,size,ct);
-            var lines=System.Text.Encoding.UTF8.GetString(bytes).Replace("\r","",StringComparison.Ordinal).Split('\n');
-            if(lines.Length==0 || !string.Equals(lines[0], "#EXTM3U", StringComparison.Ordinal)) throw new InvalidDataException("Invalid playlist.");
-            var master=string.Equals(name, "master.m3u8", StringComparison.Ordinal);
-            if(!master && !lines.Contains("#EXT-X-ENDLIST")) throw new InvalidDataException("Incomplete media playlist.");
-            var folder=name.Contains('/')?name[..(name.LastIndexOf('/')+1)]:"";
-            var references=0;
-            foreach(var line in lines)
-            {
-                if(string.IsNullOrWhiteSpace(line)) continue;
-                string child;
-                if(line.Contains("URI=",StringComparison.OrdinalIgnoreCase))
-                {
-                    var match=Regex.Match(line,",URI=\"(?<resource>[as][0-7]/index\\.m3u8)\"$", System.Text.RegularExpressions.RegexOptions.ExplicitCapture, TimeSpan.FromSeconds(1));
-                    if(!master || !line.StartsWith("#EXT-X-MEDIA:",StringComparison.Ordinal) || !match.Success ||
-                        line.IndexOf("URI=",StringComparison.OrdinalIgnoreCase)!=match.Index+1)
-                        throw new InvalidDataException("Invalid playlist URI.");
-                    child=match.Groups["resource"].Value;
-                }
-                else if(line.StartsWith('#')) continue;
-                else child=line;
-                if(master ? !Regex.IsMatch(child,@"^(v[0-9]{1,4}|[as][0-7])/index\.m3u8$", System.Text.RegularExpressions.RegexOptions.ExplicitCapture, TimeSpan.FromSeconds(1)) :
-                    !Regex.IsMatch(child,@"^seg[0-9]{6}\.(ts|vtt)$", System.Text.RegularExpressions.RegexOptions.ExplicitCapture, TimeSpan.FromSeconds(1))) throw new InvalidDataException("Invalid playlist reference.");
-                references++;
-                await VisitAsync(folder+child);
-            }
-            if(references==0) throw new InvalidDataException("Empty playlist.");
-        }
     }
 
     private static async Task<Dictionary<string,long>> InventoryAsync(MediaStorageTarget source,string prefix,long expected,CancellationToken ct)
@@ -200,5 +151,60 @@ public sealed class HlsReplicaWorker(IServiceScopeFactory scopes,MediaStorageRou
             return response.ContentLength==size && CryptographicOperations.FixedTimeEquals(await SHA256.HashDataAsync(response.ResponseStream,ct),hash);
         }
         catch(AmazonS3Exception ex) when(ex.StatusCode==System.Net.HttpStatusCode.NotFound) { return false; }
+    }
+
+    private async Task<string> ResolveSourcePrefixAsync(MediaAssetDbContext db,MediaVariantReplica row,string prefix,CancellationToken ct)
+    {
+        if(string.Equals(row.Purpose, "Restore", StringComparison.Ordinal))
+        {
+            var archive=await db.VariantReplicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==row.TenantId &&
+                x.Id==row.ArchiveSourceReplicaId && x.AssetId==row.AssetId && x.VariantId==row.VariantId &&
+                x.Purpose=="Archive" && x.Status=="Verified" && x.DestinationCode==row.SourceCode && x.SizeBytes==row.SizeBytes,ct);
+            if(archive is null || await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==row.TenantId &&
+                x.Kind=="HLS" && x.ReplicaId==archive.Id && x.Status=="Held",ct)) throw new InvalidDataException("Archive unavailable.");
+            if(config.GetValue<bool>($"Storage:Locations:{archive.DestinationCode}:ColdRestoreEnabled") &&
+                (!config.GetValue<bool>("MediaMaintenance:HlsColdRestoreEnabled") ||
+                !await db.HlsColdRestores.AnyAsync(x=>x.TenantId==row.TenantId && x.ReplicaId==archive.Id &&
+                    x.VariantId==row.VariantId && x.Status=="Available" && x.ReadyObjects==x.ObjectCount &&
+                    x.AvailableUntilUtc>DateTimeOffset.UtcNow.AddHours(4),ct)))
+                throw new InvalidDataException("Cold archive restore window insufficient.");
+            prefix=Prefix(archive);
+        }
+        return prefix;
+    }
+
+    private static async Task VisitAsync(string name,Dictionary<string,long> objects,HashSet<string> reachable,MediaStorageTarget source,string prefix,CancellationToken ct)
+    {
+        if(!objects.TryGetValue(name,out var size)) throw new InvalidDataException("Missing referenced object.");
+        if(!reachable.Add(name)) return;
+        if(!name.EndsWith(".m3u8",StringComparison.Ordinal)) return;
+        if(size>1024*1024) throw new InvalidDataException("Manifest too large.");
+        var bytes=await ReadAsync(source,prefix+name,size,ct);
+        var lines=System.Text.Encoding.UTF8.GetString(bytes).Replace("\r","",StringComparison.Ordinal).Split('\n');
+        if(lines.Length==0 || !string.Equals(lines[0], "#EXTM3U", StringComparison.Ordinal)) throw new InvalidDataException("Invalid playlist.");
+        var master=string.Equals(name, "master.m3u8", StringComparison.Ordinal);
+        if(!master && !lines.Contains("#EXT-X-ENDLIST")) throw new InvalidDataException("Incomplete media playlist.");
+        var folder=name.Contains('/')?name[..(name.LastIndexOf('/')+1)]:"";
+        var references=0;
+        foreach(var line in lines)
+        {
+            if(string.IsNullOrWhiteSpace(line)) continue;
+            string child;
+            if(line.Contains("URI=",StringComparison.OrdinalIgnoreCase))
+            {
+                var match=Regex.Match(line,",URI=\"(?<resource>[as][0-7]/index\\.m3u8)\"$", System.Text.RegularExpressions.RegexOptions.ExplicitCapture, TimeSpan.FromSeconds(1));
+                if(!master || !line.StartsWith("#EXT-X-MEDIA:",StringComparison.Ordinal) || !match.Success ||
+                    line.IndexOf("URI=",StringComparison.OrdinalIgnoreCase)!=match.Index+1)
+                    throw new InvalidDataException("Invalid playlist URI.");
+                child=match.Groups["resource"].Value;
+            }
+            else if(line.StartsWith('#')) continue;
+            else child=line;
+            if(master ? !Regex.IsMatch(child,@"^(v[0-9]{1,4}|[as][0-7])/index\.m3u8$", System.Text.RegularExpressions.RegexOptions.ExplicitCapture, TimeSpan.FromSeconds(1)) :
+                !Regex.IsMatch(child,@"^seg[0-9]{6}\.(ts|vtt)$", System.Text.RegularExpressions.RegexOptions.ExplicitCapture, TimeSpan.FromSeconds(1))) throw new InvalidDataException("Invalid playlist reference.");
+            references++;
+            await VisitAsync(folder+child,objects,reachable,source,prefix,ct);
+        }
+        if(references==0) throw new InvalidDataException("Empty playlist.");
     }
 }

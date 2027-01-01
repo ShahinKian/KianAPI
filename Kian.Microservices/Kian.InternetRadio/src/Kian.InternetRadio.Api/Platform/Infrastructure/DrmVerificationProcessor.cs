@@ -16,44 +16,7 @@ public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbCon
         var work=operation.Token;
         try
         {
-            if(job.Attempts>5 || job.CreatedUtc.AddDays(1)<=now) throw new InvalidDataException("Job expired.");
-            await authorization.EnsureAsync(tenant,job.ActorId,work);
-            var row=await db.DrmPackages.SingleAsync(x=>x.TenantId==tenant && x.Id==job.PackageId,work);
-            if(row.Status is not ("Pending" or "Verified") || !row.RowVersion.SequenceEqual(job.PackageVersion))
-                throw new InvalidDataException("Package changed.");
-            var source=await media.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==row.AssetId &&
-                x.ContentId==row.ContentId && x.Status=="Ready",work);
-            if(source is null || !Hash(source.Sha256)) throw new InvalidDataException("Source invalid.");
-            var attestation=await provider.VerifyAsync(row,source.Sha256!,work);
-            if(!attestation.Encrypted || attestation.TenantId!=tenant || attestation.AssetId!=row.AssetId ||
-                !string.Equals(attestation.PackageRef, row.ProviderPackageRef, StringComparison.Ordinal) || !string.Equals(attestation.Scheme, row.Scheme, StringComparison.Ordinal) ||
-                attestation.Widevine!=row.Widevine || attestation.PlayReady!=row.PlayReady || attestation.FairPlay!=row.FairPlay ||
-                !string.Equals(attestation.SourceSha256,source.Sha256,StringComparison.OrdinalIgnoreCase) || !Hash(attestation.PackageSha256) ||
-                (string.Equals(row.Status, "Verified", StringComparison.Ordinal) && (!string.Equals(row.PackageSha256,attestation.PackageSha256,StringComparison.OrdinalIgnoreCase) ||
-                !string.Equals(row.SourceSha256,source.Sha256,StringComparison.OrdinalIgnoreCase))))
-                throw new InvalidDataException("Attestation mismatch.");
-            async Task Progress(int fetched,int total)
-            {
-                work.ThrowIfCancellationRequested();
-                if(job.LeaseUntilUtc<=DateTimeOffset.UtcNow || job.CreatedUtc.AddDays(1)<=DateTimeOffset.UtcNow) throw new DbUpdateConcurrencyException();
-                job.FetchedArtifacts=fetched; job.TotalArtifacts=total; job.UpdatedUtc=DateTimeOffset.UtcNow;
-                job.LeaseUntilUtc=job.UpdatedUtc.AddMinutes(2);
-                await db.SaveChangesAsync(work);
-            }
-            var evidence=await verifier.VerifyAsync(row,attestation.PackageSha256,work,true,Progress);
-            if(!await media.Assets.AnyAsync(x=>x.TenantId==tenant && x.Id==row.AssetId && x.ContentId==row.ContentId &&
-                x.Status=="Ready" && x.Sha256==source.Sha256,work)) throw new InvalidDataException("Source changed.");
-            await authorization.EnsureAsync(tenant,job.ActorId,work);
-            work.ThrowIfCancellationRequested();
-            if(job.CreatedUtc.AddDays(1)<=DateTimeOffset.UtcNow) throw new InvalidDataException("Job expired.");
-            if(job.LeaseUntilUtc<=DateTimeOffset.UtcNow) return;
-            row.SourceSha256=source.Sha256!.ToUpperInvariant(); row.PackageSha256=attestation.PackageSha256.ToUpperInvariant();
-            if(string.Equals(row.Status, "Pending", StringComparison.Ordinal)) { row.Status="Verified"; row.VerifiedUtc=DateTimeOffset.UtcNow; row.VerifiedBy=job.ActorId; }
-            DrmStructuralEvidence.Record(row,row.PackageSha256!,job.ActorId,evidence);
-            job.Status="Completed"; job.FailureCode=null; job.NextAttemptUtc=null; job.LeaseId=null; job.LeaseUntilUtc=null;
-            job.UpdatedUtc=DateTimeOffset.UtcNow;
-            db.DrmVerificationAudits.Add(DrmVerificationAudit.Create(job,"Completed",0));
-            await db.SaveChangesAsync(work);
+            await VerifyClaimedAsync(tenant,job,now,work);
         }
         catch(DbUpdateConcurrencyException) { /* Another worker won the concurrent update; the next reconciliation reads authoritative state. */ }
         catch(OperationCanceledException) when(operation.IsCancellationRequested && !ct.IsCancellationRequested)
@@ -138,5 +101,47 @@ public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbCon
             return ex;
         }
         return null;
+    }
+
+    private async Task VerifyClaimedAsync(Guid tenant,DrmVerificationJob job,DateTimeOffset now,CancellationToken work)
+    {
+        if(job.Attempts>5 || job.CreatedUtc.AddDays(1)<=now) throw new InvalidDataException("Job expired.");
+        await authorization.EnsureAsync(tenant,job.ActorId,work);
+        var row=await db.DrmPackages.SingleAsync(x=>x.TenantId==tenant && x.Id==job.PackageId,work);
+        if(row.Status is not ("Pending" or "Verified") || !row.RowVersion.SequenceEqual(job.PackageVersion))
+            throw new InvalidDataException("Package changed.");
+        var source=await media.Assets.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==row.AssetId &&
+            x.ContentId==row.ContentId && x.Status=="Ready",work);
+        if(source is null || !Hash(source.Sha256)) throw new InvalidDataException("Source invalid.");
+        var attestation=await provider.VerifyAsync(row,source.Sha256!,work);
+        if(!attestation.Encrypted || attestation.TenantId!=tenant || attestation.AssetId!=row.AssetId ||
+            !string.Equals(attestation.PackageRef, row.ProviderPackageRef, StringComparison.Ordinal) || !string.Equals(attestation.Scheme, row.Scheme, StringComparison.Ordinal) ||
+            attestation.Widevine!=row.Widevine || attestation.PlayReady!=row.PlayReady || attestation.FairPlay!=row.FairPlay ||
+            !string.Equals(attestation.SourceSha256,source.Sha256,StringComparison.OrdinalIgnoreCase) || !Hash(attestation.PackageSha256) ||
+            (string.Equals(row.Status, "Verified", StringComparison.Ordinal) && (!string.Equals(row.PackageSha256,attestation.PackageSha256,StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(row.SourceSha256,source.Sha256,StringComparison.OrdinalIgnoreCase))))
+            throw new InvalidDataException("Attestation mismatch.");
+        async Task Progress(int fetched,int total)
+        {
+            work.ThrowIfCancellationRequested();
+            if(job.LeaseUntilUtc<=DateTimeOffset.UtcNow || job.CreatedUtc.AddDays(1)<=DateTimeOffset.UtcNow) throw new DbUpdateConcurrencyException();
+            job.FetchedArtifacts=fetched; job.TotalArtifacts=total; job.UpdatedUtc=DateTimeOffset.UtcNow;
+            job.LeaseUntilUtc=job.UpdatedUtc.AddMinutes(2);
+            await db.SaveChangesAsync(work);
+        }
+        var evidence=await verifier.VerifyAsync(row,attestation.PackageSha256,work,true,Progress);
+        if(!await media.Assets.AnyAsync(x=>x.TenantId==tenant && x.Id==row.AssetId && x.ContentId==row.ContentId &&
+            x.Status=="Ready" && x.Sha256==source.Sha256,work)) throw new InvalidDataException("Source changed.");
+        await authorization.EnsureAsync(tenant,job.ActorId,work);
+        work.ThrowIfCancellationRequested();
+        if(job.CreatedUtc.AddDays(1)<=DateTimeOffset.UtcNow) throw new InvalidDataException("Job expired.");
+        if(job.LeaseUntilUtc<=DateTimeOffset.UtcNow) return;
+        row.SourceSha256=source.Sha256!.ToUpperInvariant(); row.PackageSha256=attestation.PackageSha256.ToUpperInvariant();
+        if(string.Equals(row.Status, "Pending", StringComparison.Ordinal)) { row.Status="Verified"; row.VerifiedUtc=DateTimeOffset.UtcNow; row.VerifiedBy=job.ActorId; }
+        DrmStructuralEvidence.Record(row,row.PackageSha256!,job.ActorId,evidence);
+        job.Status="Completed"; job.FailureCode=null; job.NextAttemptUtc=null; job.LeaseId=null; job.LeaseUntilUtc=null;
+        job.UpdatedUtc=DateTimeOffset.UtcNow;
+        db.DrmVerificationAudits.Add(DrmVerificationAudit.Create(job,"Completed",0));
+        await db.SaveChangesAsync(work);
     }
 }

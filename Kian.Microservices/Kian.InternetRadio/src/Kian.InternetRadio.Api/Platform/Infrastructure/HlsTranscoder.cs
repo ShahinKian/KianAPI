@@ -36,78 +36,11 @@ public sealed class HlsTranscoder(MediaStorageRouter router, IConfiguration conf
             var separateAudio=config.GetValue<bool>("MediaWorker:MultipleAudioEnabled") && audioTracks.Length>1;
             if (asset.ContentType.StartsWith("video/", StringComparison.Ordinal))
             {
-                var profiles = HlsRenditionProfile.Select(asset.Width ?? 0, asset.Height ?? 0,
-                    Math.Min(asset.RequestedMaxHeight??1080,Math.Clamp(config.GetValue("MediaWorker:MaxVideoHeight",1080),360,1080)));
-                var master = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-INDEPENDENT-SEGMENTS\n");
-                if (separateAudio)
-                {
-                    for(var i=0;i<audioTracks.Length;i++)
-                    {
-                        var track=audioTracks[i];
-                        var folder="a"+Number(i);
-                        var output=Path.Combine(dir,folder);
-                        Directory.CreateDirectory(output);
-                        await EncodeAsync(input,output,null,ct,track.Index);
-                        await UploadPlaylistAsync(output,folder+"/",variant,uploaded,ct,byteBudget);
-                        Directory.Delete(output,true);
-                        Record(variant,track,folder,i==0);
-                    master.Append(System.Globalization.CultureInfo.InvariantCulture, $"#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"Audio {i+1} ({track.Language})\",LANGUAGE=\"{track.Language}\",DEFAULT={(i==0?"YES":"NO")},AUTOSELECT=YES{track.HlsCharacteristics},URI=\"{folder}/index.m3u8\"\n");
-                    }
-                }
-                var subtitles=config.GetValue<bool>("MediaWorker:SubtitlesEnabled")?(tracks??[]).Where(x=>string.Equals(x.Kind, "subtitle", StringComparison.Ordinal)).Take(8).ToArray():[];
-                for(var i=0;i<subtitles.Length;i++)
-                {
-                    var track=subtitles[i];
-                    var folder="s"+Number(i);
-                    var output=Path.Combine(dir,folder);
-                    Directory.CreateDirectory(output);
-                    await EncodeSubtitleAsync(input,output,track.Index,asset.DurationMilliseconds??0,ct);
-                    await UploadPlaylistAsync(output,folder+"/",variant,uploaded,ct,byteBudget);
-                    Directory.Delete(output,true);
-                    Record(variant,track,folder,false);
-                    master.Append(System.Globalization.CultureInfo.InvariantCulture, $"#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"Subtitle {i+1} ({track.Language})\",LANGUAGE=\"{track.Language}\",DEFAULT=NO,AUTOSELECT=YES,FORCED={(track.Forced?"YES":"NO")}{track.HlsCharacteristics},URI=\"{folder}/index.m3u8\"\n");
-                }
-                foreach (var profile in profiles)
-                {
-                    var folder = "v" + Number(profile.Height);
-                    var output = Path.Combine(dir,folder);
-                    Directory.CreateDirectory(output);
-                    await EncodeAsync(input,output,profile,ct,videoOnly:separateAudio,watermark:watermark,logoPath:logoPath);
-                    if(watermark?.Enabled==true) File.Delete(Path.Combine(output,"watermark.txt"));
-                    await UploadPlaylistAsync(output,folder + "/",variant,uploaded,ct,byteBudget);
-                    Directory.Delete(output,recursive:true);
-                    master.Append("#EXT-X-STREAM-INF:BANDWIDTH=").Append(Number(profile.Bandwidth))
-                        .Append(",RESOLUTION=").Append(Number(profile.Width)).Append('x').Append(Number(profile.Height))
-                        .Append(separateAudio?",AUDIO=\"audio\"":"").Append(subtitles.Length>0?",SUBTITLES=\"subs\"":"")
-                        .Append('\n').Append(folder).Append("/index.m3u8\n");
-                }
-                variant.WatermarkRevision = watermark?.Enabled==true?watermark.Revision:null;
-                variant.Height = profiles.Max(p => p.Height);
-                variant.ManifestName = "master.m3u8";
-                var masterFile = Path.Combine(dir,variant.ManifestName);
-                await File.WriteAllTextAsync(masterFile,master.ToString(),ct);
-                await UploadFileAsync(masterFile,variant.ManifestName,variant,uploaded,ct,byteBudget);
+                await CreateVideoAsync(asset,input,dir,variant,uploaded,tracks,audioTracks,separateAudio,watermark,logoPath,byteBudget,ct);
             }
             else if (separateAudio)
             {
-                var master = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n");
-                for(var i=0;i<audioTracks.Length;i++)
-                {
-                    var track=audioTracks[i];
-                    var folder="a"+Number(i);
-                    var output=Path.Combine(dir,folder);
-                    Directory.CreateDirectory(output);
-                    await EncodeAsync(input,output,null,ct,track.Index);
-                    await UploadPlaylistAsync(output,folder+"/",variant,uploaded,ct,byteBudget);
-                    Directory.Delete(output,true);
-                    Record(variant,track,folder,i==0);
-                    master.Append(System.Globalization.CultureInfo.InvariantCulture, $"#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"Audio {i+1} ({track.Language})\",LANGUAGE=\"{track.Language}\",DEFAULT={(i==0?"YES":"NO")},AUTOSELECT=YES{track.HlsCharacteristics},URI=\"{folder}/index.m3u8\"\n");
-                }
-                master.Append("#EXT-X-STREAM-INF:BANDWIDTH=160000,CODECS=\"mp4a.40.2\",AUDIO=\"audio\"\na0/index.m3u8\n");
-                variant.ManifestName="master.m3u8";
-                var masterFile=Path.Combine(dir,variant.ManifestName);
-                await File.WriteAllTextAsync(masterFile,master.ToString(),ct);
-                await UploadFileAsync(masterFile,variant.ManifestName,variant,uploaded,ct,byteBudget);
+                await CreateSeparateAudioAsync(input,dir,variant,uploaded,audioTracks,byteBudget,ct);
             }
             else
             {
@@ -195,5 +128,82 @@ public sealed class HlsTranscoder(MediaStorageRouter router, IConfiguration conf
         await storage.PutObjectAsync(new PutObjectRequest { BucketName=options.Bucket,Key=key,InputStream=stream,ContentType=contentType },ct);
         uploaded.Add(key);
         variant.SizeBytes += length;
+    }
+
+    private async Task CreateVideoAsync(MediaAsset asset,string input,string dir,MediaVariant variant,List<string> uploaded,IReadOnlyList<MediaTrack>? tracks,MediaTrack[] audioTracks,bool separateAudio,MediaWatermarkPolicy? watermark,string? logoPath,long byteBudget,CancellationToken ct)
+    {
+        var profiles = HlsRenditionProfile.Select(asset.Width ?? 0, asset.Height ?? 0,
+            Math.Min(asset.RequestedMaxHeight??1080,Math.Clamp(config.GetValue("MediaWorker:MaxVideoHeight",1080),360,1080)));
+        var master = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-INDEPENDENT-SEGMENTS\n");
+        if (separateAudio)
+        {
+            for(var i=0;i<audioTracks.Length;i++)
+            {
+                var track=audioTracks[i];
+                var folder="a"+Number(i);
+                var output=Path.Combine(dir,folder);
+                Directory.CreateDirectory(output);
+                await EncodeAsync(input,output,null,ct,track.Index);
+                await UploadPlaylistAsync(output,folder+"/",variant,uploaded,ct,byteBudget);
+                Directory.Delete(output,true);
+                Record(variant,track,folder,i==0);
+            master.Append(System.Globalization.CultureInfo.InvariantCulture, $"#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"Audio {i+1} ({track.Language})\",LANGUAGE=\"{track.Language}\",DEFAULT={(i==0?"YES":"NO")},AUTOSELECT=YES{track.HlsCharacteristics},URI=\"{folder}/index.m3u8\"\n");
+            }
+        }
+        var subtitles=config.GetValue<bool>("MediaWorker:SubtitlesEnabled")?(tracks??[]).Where(x=>string.Equals(x.Kind, "subtitle", StringComparison.Ordinal)).Take(8).ToArray():[];
+        for(var i=0;i<subtitles.Length;i++)
+        {
+            var track=subtitles[i];
+            var folder="s"+Number(i);
+            var output=Path.Combine(dir,folder);
+            Directory.CreateDirectory(output);
+            await EncodeSubtitleAsync(input,output,track.Index,asset.DurationMilliseconds??0,ct);
+            await UploadPlaylistAsync(output,folder+"/",variant,uploaded,ct,byteBudget);
+            Directory.Delete(output,true);
+            Record(variant,track,folder,false);
+            master.Append(System.Globalization.CultureInfo.InvariantCulture, $"#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"Subtitle {i+1} ({track.Language})\",LANGUAGE=\"{track.Language}\",DEFAULT=NO,AUTOSELECT=YES,FORCED={(track.Forced?"YES":"NO")}{track.HlsCharacteristics},URI=\"{folder}/index.m3u8\"\n");
+        }
+        foreach (var profile in profiles)
+        {
+            var folder = "v" + Number(profile.Height);
+            var output = Path.Combine(dir,folder);
+            Directory.CreateDirectory(output);
+            await EncodeAsync(input,output,profile,ct,videoOnly:separateAudio,watermark:watermark,logoPath:logoPath);
+            if(watermark?.Enabled==true) File.Delete(Path.Combine(output,"watermark.txt"));
+            await UploadPlaylistAsync(output,folder + "/",variant,uploaded,ct,byteBudget);
+            Directory.Delete(output,recursive:true);
+            master.Append("#EXT-X-STREAM-INF:BANDWIDTH=").Append(Number(profile.Bandwidth))
+                .Append(",RESOLUTION=").Append(Number(profile.Width)).Append('x').Append(Number(profile.Height))
+                .Append(separateAudio?",AUDIO=\"audio\"":"").Append(subtitles.Length>0?",SUBTITLES=\"subs\"":"")
+                .Append('\n').Append(folder).Append("/index.m3u8\n");
+        }
+        variant.WatermarkRevision = watermark?.Enabled==true?watermark.Revision:null;
+        variant.Height = profiles.Max(p => p.Height);
+        variant.ManifestName = "master.m3u8";
+        var masterFile = Path.Combine(dir,variant.ManifestName);
+        await File.WriteAllTextAsync(masterFile,master.ToString(),ct);
+        await UploadFileAsync(masterFile,variant.ManifestName,variant,uploaded,ct,byteBudget);
+    }
+
+    private async Task CreateSeparateAudioAsync(string input,string dir,MediaVariant variant,List<string> uploaded,MediaTrack[] audioTracks,long byteBudget,CancellationToken ct)
+    {
+        var master = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n");
+        for(var i=0;i<audioTracks.Length;i++)
+        {
+            var track=audioTracks[i];
+            var folder="a"+Number(i);
+            var output=Path.Combine(dir,folder);
+            Directory.CreateDirectory(output);
+            await EncodeAsync(input,output,null,ct,track.Index);
+            await UploadPlaylistAsync(output,folder+"/",variant,uploaded,ct,byteBudget);
+            Directory.Delete(output,true);
+            Record(variant,track,folder,i==0);
+            master.Append(System.Globalization.CultureInfo.InvariantCulture, $"#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"Audio {i+1} ({track.Language})\",LANGUAGE=\"{track.Language}\",DEFAULT={(i==0?"YES":"NO")},AUTOSELECT=YES{track.HlsCharacteristics},URI=\"{folder}/index.m3u8\"\n");
+        }
+        master.Append("#EXT-X-STREAM-INF:BANDWIDTH=160000,CODECS=\"mp4a.40.2\",AUDIO=\"audio\"\na0/index.m3u8\n");
+        variant.ManifestName="master.m3u8";
+        var masterFile=Path.Combine(dir,variant.ManifestName);
+        await File.WriteAllTextAsync(masterFile,master.ToString(),ct);
+        await UploadFileAsync(masterFile,variant.ManifestName,variant,uploaded,ct,byteBudget);
     }
 }

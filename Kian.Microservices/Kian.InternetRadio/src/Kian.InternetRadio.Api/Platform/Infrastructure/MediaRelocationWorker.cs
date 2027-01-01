@@ -85,19 +85,33 @@ public sealed class MediaRelocationWorker(IServiceScopeFactory scopes,MediaStora
                     x.ReplicaId==replicaId && x.Status=="Held",ct)) throw new InvalidDataException("Recovery replica unavailable.");
             source=target; sourceKey=MediaReplicaWorker.Key(copy);
         }
+        if(await DestinationExistsAsync(target,key,move,ct))return;
+        await TransferAsync(db,move,source,sourceKey,target,key,asset.ContentType,ct);
+        using var verified=await target.Client.GetObjectAsync(new GetObjectRequest{BucketName=target.Options.Bucket,Key=key},ct);
+        if(verified.ContentLength!=move.SizeBytes || !string.Equals(Convert.ToHexString(await SHA256.HashDataAsync(verified.ResponseStream,ct)),move.Sha256,StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Destination checksum mismatch.");
+    }
+
+    private static async Task<bool> DestinationExistsAsync(MediaStorageTarget target,string key,MediaRelocation move,CancellationToken ct)
+    {
         // Existing destination must match exactly; never replace a conflicting object.
         try
         {
             using var existing=await target.Client.GetObjectAsync(new GetObjectRequest{BucketName=target.Options.Bucket,Key=key},ct);
             if(existing.ContentLength!=move.SizeBytes || !string.Equals(Convert.ToHexString(await SHA256.HashDataAsync(existing.ResponseStream,ct)),move.Sha256,StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Destination conflict.");
-            return;
+            return true;
         }
         catch(AmazonS3Exception ex) when(ex.StatusCode==System.Net.HttpStatusCode.NotFound) { /* Missing object is already deleted; cleanup is idempotent. */ }
+        return false;
+    }
+
+    private async Task TransferAsync(MediaAssetDbContext db,MediaRelocation move,MediaStorageTarget source,string sourceKey,MediaStorageTarget target,string key,string contentType,CancellationToken ct)
+    {
         using var original=await source.Client.GetObjectAsync(new GetObjectRequest{BucketName=source.Options.Bucket,Key=sourceKey},ct);
         if(original.ContentLength!=move.SizeBytes) throw new InvalidDataException("Source size mismatch.");
         var upload=await target.Client.InitiateMultipartUploadAsync(new InitiateMultipartUploadRequest
-            { BucketName=target.Options.Bucket,Key=key,ContentType=asset.ContentType },ct);
+            { BucketName=target.Options.Bucket,Key=key,ContentType=contentType },ct);
         var parts=new List<PartETag>();
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buffer=new byte[32*1024*1024];
@@ -136,8 +150,5 @@ public sealed class MediaRelocationWorker(IServiceScopeFactory scopes,MediaStora
 #pragma warning restore S6667
             throw;
         }
-        using var verified=await target.Client.GetObjectAsync(new GetObjectRequest{BucketName=target.Options.Bucket,Key=key},ct);
-        if(verified.ContentLength!=move.SizeBytes || !string.Equals(Convert.ToHexString(await SHA256.HashDataAsync(verified.ResponseStream,ct)),move.Sha256,StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Destination checksum mismatch.");
     }
 }

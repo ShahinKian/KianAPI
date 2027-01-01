@@ -127,21 +127,8 @@ public static class BroadcastEndpoints
             if (!recorded && s.InPointMilliseconds != 0) return "Invalid in-point.";
             if (s.SourceId is Guid source && !await db.LiveSourceRows.AnyAsync(x => x.Id == source && x.ChannelId == ch.Id && x.Enabled, ct))
                 return "Invalid live source.";
-            foreach (var id in new[] { s.AssetId, s.FallbackAssetId }.OfType<Guid>())
-            {
-                if (media is null || library is null) return "Media/library database unavailable.";
-                var asset = await media.Assets.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id && x.TenantId == plan.TenantId &&
-                    x.Status == "Ready", ct);
-                if (asset is null || !asset.ContentType.StartsWith(string.Equals(ch.MediaKind, "Audio", StringComparison.Ordinal) ? "audio/" : "video/", StringComparison.Ordinal))
-                    return "Media unavailable or incompatible.";
-                if (!await library.Contents.AnyAsync(c=>c.TenantId==plan.TenantId && c.Id==asset.ContentId && !c.ClassroomPrivate && c.Status=="Published",ct) ||
-                    await library.RegionalRights.AnyAsync(g=>g.TenantId==plan.TenantId && g.ContentId==asset.ContentId,ct) || !await library.Rights.AnyAsync(r => r.TenantId == plan.TenantId && r.ContentId == asset.ContentId &&
-                    r.AllowLinear && r.ValidFromUtc <= s.StartUtc && (r.ValidUntilUtc == null || r.ValidUntilUtc >= s.EndUtc) &&
-                    (!s.AllowAds || r.AllowAdvertising),ct)) return "Media rights do not cover the broadcast slot.";
-                var duration = asset.DurationMilliseconds;
-                if (duration is null || duration <= 0 || (id == s.AssetId && s.InPointMilliseconds + (s.EndUtc-s.StartUtc).TotalMilliseconds > duration.Value))
-                    return "Media duration unavailable or too short.";
-            }
+            var mediaError=await ValidateSlotMediaAsync(plan,ch,s,media,library,ct);
+            if(mediaError is not null)return mediaError;
             if (s.Kind is "Advertisement" or "AdBreak" && !ch.AllowAds) return "Advertising disabled.";
             if (s.CreativeId is Guid creative)
             {
@@ -285,5 +272,25 @@ public static class BroadcastEndpoints
             EventType = input.Type, ActualUtc = input.ActualUtc.ToUniversalTime(), RecordedUtc = DateTimeOffset.UtcNow,
             Detail = input.Detail, RecordedBy = Uid(user) });
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); return Results.NoContent();
+    }
+
+    private static async Task<string?> ValidateSlotMediaAsync(BroadcastPlan plan,LiveChannel ch,BroadcastSlot s,MediaAssetDbContext? media,LibraryDbContext? library,CancellationToken ct)
+    {
+        foreach (var id in new[] { s.AssetId, s.FallbackAssetId }.OfType<Guid>())
+        {
+            if (media is null || library is null) return "Media/library database unavailable.";
+            var asset = await media.Assets.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id && x.TenantId == plan.TenantId &&
+                x.Status == "Ready", ct);
+            if (asset is null || !asset.ContentType.StartsWith(string.Equals(ch.MediaKind, "Audio", StringComparison.Ordinal) ? "audio/" : "video/", StringComparison.Ordinal))
+                return "Media unavailable or incompatible.";
+            if (!await library.Contents.AnyAsync(c=>c.TenantId==plan.TenantId && c.Id==asset.ContentId && !c.ClassroomPrivate && c.Status=="Published",ct) ||
+                await library.RegionalRights.AnyAsync(g=>g.TenantId==plan.TenantId && g.ContentId==asset.ContentId,ct) || !await library.Rights.AnyAsync(r => r.TenantId == plan.TenantId && r.ContentId == asset.ContentId &&
+                r.AllowLinear && r.ValidFromUtc <= s.StartUtc && (r.ValidUntilUtc == null || r.ValidUntilUtc >= s.EndUtc) &&
+                (!s.AllowAds || r.AllowAdvertising),ct)) return "Media rights do not cover the broadcast slot.";
+            var duration = asset.DurationMilliseconds;
+            if (duration is null || duration <= 0 || (id == s.AssetId && s.InPointMilliseconds + (s.EndUtc-s.StartUtc).TotalMilliseconds > duration.Value))
+                return "Media duration unavailable or too short.";
+        }
+        return null;
     }
 }

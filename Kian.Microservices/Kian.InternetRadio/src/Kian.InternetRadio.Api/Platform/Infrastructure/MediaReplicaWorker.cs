@@ -78,25 +78,7 @@ public sealed class MediaReplicaWorker(IServiceScopeFactory scopes,MediaStorageR
             throw new InvalidDataException("Replica source changed.");
         var key=MultipartMediaStore.Key(row.TenantId,row.AssetId);
         if(!string.Equals(asset.StorageKey, key, StringComparison.Ordinal)) throw new InvalidDataException("Invalid source key.");
-        if(row.ColdRestoreId is Guid restoreId)
-        {
-            if(!config.GetValue<bool>("MediaMaintenance:ColdRestoreEnabled") || !config.GetValue<bool>("MediaMaintenance:ColdRestoreCopyEnabled"))
-                throw new InvalidOperationException("Cold restore copying disabled.");
-            var job=await db.ColdRestores.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==row.TenantId &&
-                x.Id==restoreId && x.AssetId==row.AssetId && x.LocationCode==row.SourceCode && x.Status=="Available" &&
-                x.VerifiedUtc!=null && x.AvailableUntilUtc>DateTimeOffset.UtcNow.AddHours(4) &&
-                x.SizeBytes==row.SizeBytes && x.Sha256==row.Sha256,ct);
-            if(job is null) throw new InvalidDataException("Restore access expired or insufficient.");
-            var archived=await db.Replicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==row.TenantId &&
-                x.Id==job.ReplicaId && x.AssetId==row.AssetId && x.Status=="Verified" && x.DestinationCode==row.SourceCode &&
-                x.Sha256==row.Sha256 && x.SizeBytes==row.SizeBytes,ct);
-            if(archived is null || !string.Equals(job.ObjectKey, Key(archived), StringComparison.Ordinal) ||
-                await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==row.TenantId && x.Kind=="Original" &&
-                    x.ReplicaId==archived.Id && x.Status=="Held",ct) ||
-                !await db.StorageLocations.AnyAsync(x=>x.Code==row.DestinationCode && x.Enabled && !x.IsArchive,ct))
-                throw new InvalidDataException("Restore source or target changed.");
-            key=job.ObjectKey;
-        }
+        key=await ResolveSourceKeyAsync(db,row,key,ct);
         if(!await StorageRegionPolicy.AllowsAsync(db,row.TenantId,row.SourceCode,ct) || !await StorageRegionPolicy.AllowsAsync(db,row.TenantId,row.DestinationCode,ct))
             throw new InvalidOperationException("Storage country not permitted.");
         var source=router.Resolve(row.SourceCode);
@@ -146,5 +128,29 @@ public sealed class MediaReplicaWorker(IServiceScopeFactory scopes,MediaStorageR
                 string.Equals(Convert.ToHexString(await SHA256.HashDataAsync(response.ResponseStream,ct)),row.Sha256,StringComparison.OrdinalIgnoreCase);
         }
         catch(AmazonS3Exception ex) when(ex.StatusCode==System.Net.HttpStatusCode.NotFound) { return false; }
+    }
+
+    private async Task<string> ResolveSourceKeyAsync(MediaAssetDbContext db,MediaReplica row,string key,CancellationToken ct)
+    {
+        if(row.ColdRestoreId is Guid restoreId)
+        {
+            if(!config.GetValue<bool>("MediaMaintenance:ColdRestoreEnabled") || !config.GetValue<bool>("MediaMaintenance:ColdRestoreCopyEnabled"))
+                throw new InvalidOperationException("Cold restore copying disabled.");
+            var job=await db.ColdRestores.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==row.TenantId &&
+                x.Id==restoreId && x.AssetId==row.AssetId && x.LocationCode==row.SourceCode && x.Status=="Available" &&
+                x.VerifiedUtc!=null && x.AvailableUntilUtc>DateTimeOffset.UtcNow.AddHours(4) &&
+                x.SizeBytes==row.SizeBytes && x.Sha256==row.Sha256,ct);
+            if(job is null) throw new InvalidDataException("Restore access expired or insufficient.");
+            var archived=await db.Replicas.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==row.TenantId &&
+                x.Id==job.ReplicaId && x.AssetId==row.AssetId && x.Status=="Verified" && x.DestinationCode==row.SourceCode &&
+                x.Sha256==row.Sha256 && x.SizeBytes==row.SizeBytes,ct);
+            if(archived is null || !string.Equals(job.ObjectKey, Key(archived), StringComparison.Ordinal) ||
+                await db.ReplicaDisposals.AnyAsync(x=>x.TenantId==row.TenantId && x.Kind=="Original" &&
+                    x.ReplicaId==archived.Id && x.Status=="Held",ct) ||
+                !await db.StorageLocations.AnyAsync(x=>x.Code==row.DestinationCode && x.Enabled && !x.IsArchive,ct))
+                throw new InvalidDataException("Restore source or target changed.");
+            key=job.ObjectKey;
+        }
+        return key;
     }
 }

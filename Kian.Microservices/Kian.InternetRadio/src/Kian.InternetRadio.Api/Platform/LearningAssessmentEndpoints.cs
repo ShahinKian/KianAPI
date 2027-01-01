@@ -157,16 +157,24 @@ internal static class LearningAssessmentEndpoints
         }
         var questions=await Questions(db,tenant,course,assessment).AsNoTracking().ToListAsync(ct);
         if(questions.Count==0||questions.Count!=input.Answers.Length)return Results.BadRequest();
+        var score=ScoreAnswers(input,questions);
+        if(score is null)return Results.BadRequest();
+
+        var json=JsonSerializer.Serialize(input.Answers);if(json.Length>4000)return Results.BadRequest();
+        db.AssessmentAttempts.Add(new LearningAssessmentAttempt{TenantId=tenant,CourseId=course,AssessmentId=assessment,UserId=actor,AnswersJson=json,ScorePercent=score.Value,SubmittedUtc=now});
+        try{await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);}catch(DbUpdateException){return Results.Conflict();}
+        return Results.Ok(new{scorePercent=score.Value,passed=score.Value>=row.PassPercent,submittedUtc=now});
+    }
+
+    private static int? ScoreAnswers(SubmitInput input,List<LearningQuestion> questions)
+    {
         var answers=input.Answers.ToDictionary(x=>x.QuestionId,x=>x.OptionIndex);int correct=0;
         foreach(var q in questions)
         {
-            if(!answers.TryGetValue(q.Id,out var choice)||choice<0||choice>=(JsonSerializer.Deserialize<string[]>(q.OptionsJson)?.Length??0))return Results.BadRequest();
+            if(!answers.TryGetValue(q.Id,out var choice)||choice<0||choice>=(JsonSerializer.Deserialize<string[]>(q.OptionsJson)?.Length??0))return null;
             if(choice==q.CorrectIndex)correct++;
         }
         var score=100*correct/questions.Count;
-        var json=JsonSerializer.Serialize(input.Answers);if(json.Length>4000)return Results.BadRequest();
-        db.AssessmentAttempts.Add(new LearningAssessmentAttempt{TenantId=tenant,CourseId=course,AssessmentId=assessment,UserId=actor,AnswersJson=json,ScorePercent=score,SubmittedUtc=now});
-        try{await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);}catch(DbUpdateException){return Results.Conflict();}
-        return Results.Ok(new{scorePercent=score,passed=score>=row.PassPercent,submittedUtc=now});
+        return score;
     }
 }

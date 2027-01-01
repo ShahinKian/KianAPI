@@ -42,13 +42,7 @@ public static class PlaybackEndpoints
             item.MediaKind is not ("Audio" or "Video") || !await PlaybackAccess.IsPublishedAsync(db,tenant,center,content,now,ct,country)) return Results.NotFound();
         var media = http.RequestServices.GetService<MediaAssetDbContext>();
         if (media is null) return Results.StatusCode(503);
-        var mime = string.Equals(item.MediaKind, "Audio", StringComparison.Ordinal) ? "audio/" : "video/";
-        var candidates = media.Assets.AsNoTracking().Where(a => a.TenantId == tenant && a.ContentId == content &&
-            a.Status == "Ready" && a.ContentType.StartsWith(mime) && a.DurationMilliseconds > 0 &&
-            a.DurationMilliseconds <= 86400000 &&
-            media.Variants.Any(v => v.TenantId == tenant && v.AssetId == a.Id && v.Format == "HLS" && v.IsActive));
-        if (assetId.HasValue) candidates = candidates.Where(a => a.Id == assetId.Value);
-        var assets = await candidates.OrderBy(a => a.CreatedUtc).ThenBy(a => a.Id).Take(2).ToListAsync(ct);
+        var assets=await FindAssetsAsync(media,tenant,content,item.MediaKind,assetId,ct);
         if (assets.Count == 0) return Results.NotFound();
         if (assets.Count > 1) return Results.Conflict("Select a media asset explicitly.");
         var selected = assets[0];
@@ -75,18 +69,8 @@ public static class PlaybackEndpoints
             var row = new PlaybackSession { TenantId = tenant, CenterId = center, ContentId = content, UserId = uid,
                 LearningCourseId=learningCourseId, LearningLessonId=learningLessonId, AssetId = selected.Id, MediaKind = item.MediaKind, DurationSeconds = (int)Math.Ceiling(selected.DurationMilliseconds!.Value / 1000d),
                 StartedUtc = now, LastSeenUtc = now, ExpiresUtc = now.AddMinutes(2) };
-            var policy=await db.PlaybackWatermarkPolicies.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant,ct);
-            PlaybackWatermark.Assign(row,policy);
-            row.HlsVariantId=variant.Id;
-            row.RegionalCountry=restricted?country:null;
-            row.EmbeddedWatermarkRequired=row.WatermarkCode!=null && configuration.GetValue<bool>("MediaProtection:EmbeddedSessionWatermarkEnabled");
-            if((row.EmbeddedWatermarkRequired || HlsSessionEncryption.Enabled(configuration)) &&
-                !configuration.GetValue<bool>("Storage:HlsSegmentProxyEnabled")) return Results.StatusCode(503);
-            if(HlsSessionEncryption.Enabled(configuration))
-            {
-                try { row.HlsKeyVersion=await HlsKeyLifecycle.ActiveAsync(db,http.RequestServices.GetRequiredService<HlsSessionEncryption>(),configuration,ct); }
-                catch(Exception) { return Results.StatusCode(503); }
-            }
+            var protectionError=await ApplyProtectionAsync(db,http,configuration,row,variant.Id,restricted?country:null,ct);
+            if(protectionError is not null)return protectionError;
             var deliveryEdge=await RegionalCdnEndpoints.SelectAsync(media,tenant,http,configuration,ct);
             db.PlaybackSessions.Add(row); await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
             http.Response.Headers.CacheControl="private, no-store";
@@ -211,5 +195,34 @@ public static class PlaybackEndpoints
         var count = await db.PlaybackSessions.Where(x => x.TenantId == tenant && x.Id == session && x.UserId == uid && x.EndedUtc == null)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.EndedUtc, (DateTimeOffset?)DateTimeOffset.UtcNow), ct);
         return count == 0 ? Results.NotFound() : Results.NoContent();
+    }
+
+    private static async Task<List<MediaAsset>> FindAssetsAsync(MediaAssetDbContext media,Guid tenant,Guid content,string mediaKind,Guid? assetId,CancellationToken ct)
+    {
+        var mime = string.Equals(mediaKind, "Audio", StringComparison.Ordinal) ? "audio/" : "video/";
+        var candidates = media.Assets.AsNoTracking().Where(a => a.TenantId == tenant && a.ContentId == content &&
+            a.Status == "Ready" && a.ContentType.StartsWith(mime) && a.DurationMilliseconds > 0 &&
+            a.DurationMilliseconds <= 86400000 &&
+            media.Variants.Any(v => v.TenantId == tenant && v.AssetId == a.Id && v.Format == "HLS" && v.IsActive));
+        if (assetId.HasValue) candidates = candidates.Where(a => a.Id == assetId.Value);
+        var assets = await candidates.OrderBy(a => a.CreatedUtc).ThenBy(a => a.Id).Take(2).ToListAsync(ct);
+        return assets;
+    }
+
+    private static async Task<IResult?> ApplyProtectionAsync(LibraryDbContext db,HttpContext http,IConfiguration configuration,PlaybackSession row,Guid variantId,string? country,CancellationToken ct)
+    {
+        var policy=await db.PlaybackWatermarkPolicies.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==row.TenantId,ct);
+        PlaybackWatermark.Assign(row,policy);
+        row.HlsVariantId=variantId;
+        row.RegionalCountry=country;
+        row.EmbeddedWatermarkRequired=row.WatermarkCode!=null && configuration.GetValue<bool>("MediaProtection:EmbeddedSessionWatermarkEnabled");
+        if((row.EmbeddedWatermarkRequired || HlsSessionEncryption.Enabled(configuration)) &&
+            !configuration.GetValue<bool>("Storage:HlsSegmentProxyEnabled")) return Results.StatusCode(503);
+        if(HlsSessionEncryption.Enabled(configuration))
+        {
+            try { row.HlsKeyVersion=await HlsKeyLifecycle.ActiveAsync(db,http.RequestServices.GetRequiredService<HlsSessionEncryption>(),configuration,ct); }
+            catch(Exception) { return Results.StatusCode(503); }
+        }
+        return null;
     }
 }

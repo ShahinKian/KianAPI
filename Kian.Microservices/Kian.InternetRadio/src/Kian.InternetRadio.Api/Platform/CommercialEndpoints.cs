@@ -77,36 +77,8 @@ public static class CommercialEndpoints
         var amount=monthly*input.Months;
         if(!MoneyPolicy.Valid(currency,amount)) return Results.BadRequest();
         var subtotal=amount;
-        ChargeRule? rule=null;
-        ChargeBreakdown breakdown=new(subtotal,0,0,subtotal);
-        PromotionCoupon? coupon=null;
-        var selectedRule=input.ChargeRuleId;
-        if(input.CouponCode is not null)
-        {
-            if(selectedRule is not null || !CouponEndpoints.ValidCode(input.CouponCode)) return Results.BadRequest();
-            var code=input.CouponCode.ToUpperInvariant();
-            var now=DateTimeOffset.UtcNow;
-            coupon=await db.Coupons.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Code==code && x.Enabled &&
-                x.StartsUtc<=now && x.EndsUtc>now,ct);
-            if(coupon is null) return Results.NotFound();
-            if(coupon.UsedCount>=coupon.MaxUses) return Results.Conflict("Coupon exhausted.");
-            selectedRule=coupon.RuleId;
-        }
-        if(selectedRule is Guid ruleId)
-        {
-            var now=DateTimeOffset.UtcNow;
-            rule=await db.ChargeRules.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==ruleId &&
-                x.PlanId==plan.Id && x.Currency==currency && x.Country==country &&
-                x.StartsUtc<=now && (x.EndsUtc==null || x.EndsUtc>now),ct);
-            if(rule is null) return Results.NotFound();
-            if(!ChargePolicy.TryCalculate(currency,subtotal,rule.DiscountKind,rule.DiscountValue,rule.TaxPercent,out breakdown))
-                return Results.BadRequest();
-            if(input.ExpectedFinalAmount!=breakdown.Total || !string.Equals(input.ExpectedCurrency, currency, StringComparison.Ordinal))
-                return Results.Conflict("Final price changed.");
-        }
-        else if(input.ExpectedFinalAmount is decimal expected && expected!=subtotal) return Results.Conflict("Final price changed.");
-        if(input.ExpectedCurrency is not null && !string.Equals(input.ExpectedCurrency, currency, StringComparison.Ordinal) ||
-            input.ExpectedAmount is decimal expectedBase && expectedBase!=subtotal) return Results.Conflict("Price changed.");
+        var (rule,breakdown,coupon,chargeError)=await ResolveChargeAsync(db,tenant,input,plan.Id,currency,country,subtotal,ct);
+        if(chargeError is not null)return chargeError;
         amount=breakdown.Total;
         if (await db.Subscriptions.AnyAsync(x => x.TenantId == tenant && x.Status == "Active" && x.StartsUtc < end && x.EndsUtc > start, ct))
             return Results.Conflict("Overlapping subscription.");
@@ -183,5 +155,40 @@ public static class CommercialEndpoints
         if (paid + input.Amount == row.Amount) row.Status = "Paid";
         try{await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);}catch(DbUpdateException){return Results.Conflict();}
         return Results.NoContent();
+    }
+
+    private static async Task<(ChargeRule? Rule,ChargeBreakdown Breakdown,PromotionCoupon? Coupon,IResult? Error)> ResolveChargeAsync(CommercialDbContext db,Guid tenant,SubscriptionRequest input,Guid planId,string currency,string? country,decimal subtotal,CancellationToken ct)
+    {
+        ChargeRule? rule=null;
+        ChargeBreakdown breakdown=new(subtotal,0,0,subtotal);
+        PromotionCoupon? coupon=null;
+        var selectedRule=input.ChargeRuleId;
+        if(input.CouponCode is not null)
+        {
+            if(selectedRule is not null || !CouponEndpoints.ValidCode(input.CouponCode)) return (null,breakdown,null,Results.BadRequest());
+            var code=input.CouponCode.ToUpperInvariant();
+            var now=DateTimeOffset.UtcNow;
+            coupon=await db.Coupons.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Code==code && x.Enabled &&
+                x.StartsUtc<=now && x.EndsUtc>now,ct);
+            if(coupon is null) return (null,breakdown,null,Results.NotFound());
+            if(coupon.UsedCount>=coupon.MaxUses) return (null,breakdown,null,Results.Conflict("Coupon exhausted."));
+            selectedRule=coupon.RuleId;
+        }
+        if(selectedRule is Guid ruleId)
+        {
+            var now=DateTimeOffset.UtcNow;
+            rule=await db.ChargeRules.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==ruleId &&
+                x.PlanId==planId && x.Currency==currency && x.Country==country &&
+                x.StartsUtc<=now && (x.EndsUtc==null || x.EndsUtc>now),ct);
+            if(rule is null) return (null,breakdown,null,Results.NotFound());
+            if(!ChargePolicy.TryCalculate(currency,subtotal,rule.DiscountKind,rule.DiscountValue,rule.TaxPercent,out breakdown))
+                return (null,breakdown,null,Results.BadRequest());
+            if(input.ExpectedFinalAmount!=breakdown.Total || !string.Equals(input.ExpectedCurrency, currency, StringComparison.Ordinal))
+                return (null,breakdown,null,Results.Conflict("Final price changed."));
+        }
+        else if(input.ExpectedFinalAmount is decimal expected && expected!=subtotal) return (null,breakdown,null,Results.Conflict("Final price changed."));
+        if(input.ExpectedCurrency is not null && !string.Equals(input.ExpectedCurrency, currency, StringComparison.Ordinal) ||
+            input.ExpectedAmount is decimal expectedBase && expectedBase!=subtotal) return (null,breakdown,null,Results.Conflict("Price changed."));
+        return (rule,breakdown,coupon,null);
     }
 }

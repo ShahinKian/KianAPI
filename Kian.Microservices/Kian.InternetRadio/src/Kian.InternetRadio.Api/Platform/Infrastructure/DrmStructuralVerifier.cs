@@ -45,20 +45,7 @@ public sealed class DrmStructuralVerifier(IDrmLicenseProvider provider)
                 var bytes=await Fetch(entry);
                 init.Add(entry.Id,DrmInitValidator.BindInitialization(bytes,package.Scheme,package.Widevine,package.PlayReady));
             }
-            // In this conservative profile a fragment may be shared only with the same init.
-            var links=bindings.GroupBy(x=>x.FragmentId,StringComparer.Ordinal).ToDictionary(x=>x.Key,x=>x.ToArray(),StringComparer.Ordinal);
-            foreach(var entry in inventory.Artifacts.Where(x=>string.Equals(x.Kind, "fragment", StringComparison.Ordinal)))
-            {
-                token.ThrowIfCancellationRequested();
-                if(!links.TryGetValue(entry.Id,out var refs) || refs.Select(x=>x.InitId).Distinct(StringComparer.Ordinal).Count()!=1)
-                    throw new InvalidDataException("Ambiguous fragment initialization.");
-                var track=init[refs[0].InitId];
-                // Narrow bridge contract: skd identity is exactly the hexadecimal tenc KID.
-                if(refs.Any(link=>link.KeyId!=null && track.Tracks.Any(t=>!string.Equals(t.Kid,link.KeyId,StringComparison.OrdinalIgnoreCase))))
-                    throw new InvalidDataException("FairPlay key identity mismatch.");
-                var bytes=await Fetch(entry);
-                DrmInitValidator.ValidateBoundFragment(bytes,track);
-            }
+            await VerifyFragmentsAsync(inventory.Artifacts,bindings,init,Fetch,token);
             token.ThrowIfCancellationRequested();
             return new Evidence(CurrentVersion,inventory.Artifacts.Length,inventory.Artifacts.Sum(x=>(long)x.Length));
             async Task<byte[]> Fetch(DrmArtifactEntry entry)
@@ -73,5 +60,23 @@ public sealed class DrmStructuralVerifier(IDrmLicenseProvider provider)
             }
         }
         finally { Slots.Release(); }
+    }
+
+    private static async Task VerifyFragmentsAsync(DrmArtifactEntry[] artifacts,List<DrmInventoryValidator.ManifestBinding> bindings,Dictionary<string,DrmInitValidator.BoundInitialization> init,Func<DrmArtifactEntry,Task<byte[]>> fetch,CancellationToken token)
+    {
+        // In this conservative profile a fragment may be shared only with the same init.
+        var links=bindings.GroupBy(x=>x.FragmentId,StringComparer.Ordinal).ToDictionary(x=>x.Key,x=>x.ToArray(),StringComparer.Ordinal);
+        foreach(var entry in artifacts.Where(x=>string.Equals(x.Kind, "fragment", StringComparison.Ordinal)))
+        {
+            token.ThrowIfCancellationRequested();
+            if(!links.TryGetValue(entry.Id,out var refs) || refs.Select(x=>x.InitId).Distinct(StringComparer.Ordinal).Count()!=1)
+                throw new InvalidDataException("Ambiguous fragment initialization.");
+            var track=init[refs[0].InitId];
+            // Narrow bridge contract: skd identity is exactly the hexadecimal tenc KID.
+            if(refs.Any(link=>link.KeyId!=null && track.Tracks.Any(t=>!string.Equals(t.Kid,link.KeyId,StringComparison.OrdinalIgnoreCase))))
+                throw new InvalidDataException("FairPlay key identity mismatch.");
+            var bytes=await fetch(entry);
+            DrmInitValidator.ValidateBoundFragment(bytes,track);
+        }
     }
 }

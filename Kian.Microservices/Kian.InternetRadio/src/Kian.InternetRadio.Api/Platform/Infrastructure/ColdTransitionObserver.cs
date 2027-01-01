@@ -106,6 +106,11 @@ public sealed class ColdTransitionObserver(IServiceScopeFactory scopes,MediaStor
             objects=inventory.ToDictionary(x=>prefix+x.Key,x=>x.Value,StringComparer.Ordinal);
         }
         else return new("Mismatch",0,"InvalidKind");
+        return await ObserveObjectsAsync(db,job,target,objects,ct);
+    }
+
+    private static async Task<Observation> ObserveObjectsAsync(MediaAssetDbContext db,MediaColdTransition job,MediaStorageTarget target,Dictionary<string,long> objects,CancellationToken ct)
+    {
         int count=0,checkedObjects=0;
         foreach(var item in objects.OrderBy(x=>x.Key,StringComparer.Ordinal))
         {
