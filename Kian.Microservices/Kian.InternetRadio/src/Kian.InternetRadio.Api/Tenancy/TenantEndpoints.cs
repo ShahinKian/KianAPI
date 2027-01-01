@@ -102,10 +102,13 @@ public static class TenantEndpoints
         if (string.IsNullOrWhiteSpace(request.Name) || request.Name.Length > 100 ||
             request.Description is null || request.Description.Length > 1000)
             return Results.BadRequest();
-        if (!await ActiveUser(request.OwnerUserId, identity, http, ct)) return Results.BadRequest("Active initial owner is required.");
+        var ownerUserId = request.OwnerUserId;
+        if (ownerUserId == 0 && !long.TryParse(http.User.FindFirst(ClaimTypes.NameIdentifier)?.Value, CultureInfo.InvariantCulture, out ownerUserId))
+            return Results.BadRequest("Active initial owner is required.");
+        if (!await ActiveUser(ownerUserId, identity, http, ct)) return Results.BadRequest("Active initial owner is required.");
         var tenant = new Company { PublicId = Guid.NewGuid(), Name = request.Name.Trim(), Description = request.Description,
             IsActive = true, Logo = "", Url = "",
-            CompanyUsers = new List<CompanyUser> { TenantMembershipService.NewMember(request.OwnerUserId, "Owner") } };
+            CompanyUsers = new List<CompanyUser> { TenantMembershipService.NewMember(ownerUserId, "Owner") } };
         db.Companies.Add(tenant);
         await db.SaveChangesAsync(ct);
         return Results.Created("/api/v1/tenants/", new { tenant.PublicId, tenant.Name });

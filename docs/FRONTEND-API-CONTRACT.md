@@ -3,6 +3,7 @@ Use HTTPS gateway base /gateway; private direct development base /api/v1. Gatewa
 ## Discovery and access
 | Screen | Route relative to /gateway | Access |
 |---|---|---|
+| Create tenant | POST /tenants/ | PlatformAdmin; omitted or zero ownerUserId uses authenticated admin; explicit positive owner must be active |
 | Tenant picker | GET /tenants/ | authenticated; global Admin may see all active tenants |
 | Centers | GET /tenants/{tenant}/centers | tenant access |
 | Bootstrap | GET /tenants/{tenant}/bootstrap | tenant access; hints only |
