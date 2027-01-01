@@ -27,6 +27,9 @@ internal sealed class RemoteLearningAccess(HttpClient client, IHttpContextAccess
     public Task<bool> CanAccessTenantAsync(ClaimsPrincipal user, Guid tenant, CancellationToken cancellationToken) =>
         CheckAsync(user, $"api/v1/tenants/{tenant:D}/learning/internal/access", cancellationToken);
 
+    public Task<bool> CanManageTenantAsync(ClaimsPrincipal user, Guid tenant, CancellationToken cancellationToken) =>
+        CheckAsync(user, $"api/v1/tenants/{tenant:D}/learning/internal/manage", cancellationToken);
+
     public Task<bool> IsTenantMemberAsync(ClaimsPrincipal user, Guid tenant, long actor, CancellationToken cancellationToken) =>
         actor <= 0 ? Task.FromResult(false) :
         CheckAsync(user, $"api/v1/tenants/{tenant:D}/learning/internal/members/{actor.ToString(CultureInfo.InvariantCulture)}", cancellationToken);

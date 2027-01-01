@@ -1,11 +1,13 @@
 #nullable enable
 using System.Security.Claims;
 using Kian.Core.Globalization;
-using Kian.InternetRadio.Api.Tenancy;
-using Kian.InternetRadio.DataAccess.Context;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Configuration;
 using Kian.InternetRadio.DataAccess.Platform;
 using Microsoft.EntityFrameworkCore;
-namespace Kian.InternetRadio.Api.Platform;
+namespace Kian.Learning.Business;
 internal static class LearningCommerceEndpoints
 {
     internal static void Map(RouteGroupBuilder g)
@@ -18,9 +20,9 @@ internal static class LearningCommerceEndpoints
         g.MapDelete("/orders/{order:guid}",Cancel);
     }
     public sealed record OfferInput(decimal Amount,int AccessDays,bool Enabled,byte[]? RowVersion);
-    private static async Task<IResult> Offer(Guid tenant,Guid course,string currency,OfferInput input,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,CancellationToken ct)
+    private static async Task<IResult> Offer(Guid tenant,Guid course,string currency,OfferInput input,LearningDbContext db,ILearningAccess access,ClaimsPrincipal user,CancellationToken ct)
     {
-        if(await LearningEndpoints.Allowed(db,access,user,tenant,course,true,ct) is not {Status:"Published"})return Results.NotFound();
+        if(await LearningCourseEndpoints.Allowed(db,access,user,tenant,course,true,ct) is not {Status:"Published"})return Results.NotFound();
         if(input.Amount<0 || input.Amount>100000000000000m || !MoneyPolicy.Valid(currency,input.Amount) || input.AccessDays is <1 or >366)return Results.BadRequest();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         if(!await db.Courses.AnyAsync(x=>x.TenantId==tenant && x.Id==course && x.Status=="Published",ct))return Results.NotFound();
@@ -31,15 +33,15 @@ internal static class LearningCommerceEndpoints
             if(input.RowVersion is not null || await q.CountAsync(ct)>=32)return Results.Conflict();
             row=new(){TenantId=tenant,CourseId=course,Currency=currency};db.Offers.Add(row);
         }
-        else if(!LearningEndpoints.Version(row.RowVersion,input.RowVersion))return Results.Conflict();
+        else if(!LearningCourseEndpoints.Version(row.RowVersion,input.RowVersion))return Results.Conflict();
         row.Amount=input.Amount;row.AccessDays=input.AccessDays;row.Enabled=input.Enabled;
         try{await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);}catch(DbUpdateException){return Results.Conflict();}
         return Results.Ok(new{row.Currency,row.Amount,row.AccessDays,row.Enabled,row.RowVersion});
     }
-    private static async Task<IResult> Offers(Guid tenant,Guid course,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct)
+    private static async Task<IResult> Offers(Guid tenant,Guid course,LearningDbContext db,ILearningAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct)
     {
         http.Response.Headers.CacheControl="private, no-store";
-        if(await LearningEndpoints.Allowed(db,access,user,tenant,course,false,ct) is not {Status:"Published"})return Results.NotFound();
+        if(await LearningCourseEndpoints.Allowed(db,access,user,tenant,course,false,ct) is not {Status:"Published"})return Results.NotFound();
         return Results.Ok(await db.Offers.AsNoTracking().Where(x=>x.TenantId==tenant && x.CourseId==course && x.Enabled)
             .OrderBy(x=>x.Currency).Take(32).Select(x=>new{x.Currency,x.Amount,x.AccessDays,x.RowVersion}).ToListAsync(ct));
     }
@@ -64,12 +66,12 @@ internal static class LearningCommerceEndpoints
         enrollment.EndsUtc=endBase.AddDays(row.AccessDays);
         row.Status="Fulfilled";row.FulfilledUtc=now;return true;
     }
-    private static async Task<IResult> Purchase(Guid tenant,Guid course,Guid order,PurchaseInput input,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,IConfiguration config,CancellationToken ct)
+    private static async Task<IResult> Purchase(Guid tenant,Guid course,Guid order,PurchaseInput input,LearningDbContext db,ILearningAccess access,ClaimsPrincipal user,HttpContext http,IConfiguration config,CancellationToken ct)
     {
         http.Response.Headers.CacheControl="private, no-store";
         if(!config.GetValue<bool>("Learning:Commerce:Enabled"))return Results.NotFound();
-        var actor=AudienceEntitlement.Actor(user);
-        if(actor<=0 || await LearningEndpoints.Allowed(db,access,user,tenant,course,false,ct) is not {Status:"Published"})return Results.NotFound();
+        var actor=LearningActor.Id(user);
+        if(actor<=0 || await LearningCourseEndpoints.Allowed(db,access,user,tenant,course,false,ct) is not {Status:"Published"})return Results.NotFound();
         if(order==Guid.Empty || input.ExpectedAmount<0 || !MoneyPolicy.Valid(input.Currency,input.ExpectedAmount) || input.ExpectedAccessDays is <1 or >366)return Results.BadRequest();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
         var existing=await db.Orders.AsNoTracking().SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==order,ct);
@@ -91,11 +93,11 @@ internal static class LearningCommerceEndpoints
     }
     public sealed record ConfirmInput(decimal Amount,string Currency,string Reference);
     // Administrative confirmation of independently reconciled payment, not a payment provider callback.
-    private static async Task<IResult> Confirm(Guid tenant,Guid order,ConfirmInput input,LearningDbContext db,RadioDbContext radio,TenantAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
+    private static async Task<IResult> Confirm(Guid tenant,Guid order,ConfirmInput input,LearningDbContext db,ILearningAccess access,ClaimsPrincipal user,IConfiguration config,CancellationToken ct)
     {
         if(!config.GetValue<bool>("Learning:Commerce:Enabled") || !config.GetValue<bool>("Learning:Commerce:ManualConfirmationEnabled"))return Results.NotFound();
-        var issuer=AudienceEntitlement.Actor(user);
-        if(issuer<=0 || !await access.Companies(user,true).AnyAsync(x=>x.PublicId==tenant,ct))return Results.NotFound();
+        var issuer=LearningActor.Id(user);
+        if(issuer<=0 || !await access.CanManageTenantAsync(user,tenant,ct))return Results.NotFound();
         if(input.Amount<=0 || !MoneyPolicy.Valid(input.Currency,input.Amount) || string.IsNullOrWhiteSpace(input.Reference) || input.Reference.Length>150)return Results.BadRequest();
         var reference=input.Reference.Trim();
         await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
@@ -103,27 +105,27 @@ internal static class LearningCommerceEndpoints
         if(row is null || issuer==row.UserId)return Results.NotFound();
         if(string.Equals(row.Status, "Fulfilled", StringComparison.Ordinal))return row.Amount==input.Amount && string.Equals(row.Currency, input.Currency, StringComparison.Ordinal) && string.Equals(row.PaymentReference, reference, StringComparison.Ordinal)?Results.Ok(View(row)):Results.Conflict();
         if(!string.Equals(row.Status, "Pending", StringComparison.Ordinal) || row.ExpiresUtc<=DateTimeOffset.UtcNow || row.Amount!=input.Amount || !string.Equals(row.Currency, input.Currency, StringComparison.Ordinal))return Results.Conflict();
-        if(!await radio.CompanyUsers.AnyAsync(x=>x.UserId==row.UserId && x.Company.PublicId==tenant && x.Company.IsActive && !x.Company.IsDeleted,ct))return Results.NotFound();
+        if(!await access.IsTenantMemberAsync(user,tenant,row.UserId,ct))return Results.NotFound();
         if(await db.Orders.AnyAsync(x=>x.PaymentReference==reference,ct))return Results.Conflict();
         if(!await Fulfill(db,row,DateTimeOffset.UtcNow,ct))return Results.Conflict("Enrollment unavailable; reconcile payment separately.");
         row.PaymentReference=reference;row.ConfirmedBy=issuer;
         try{await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);}catch(DbUpdateException){return Results.Conflict();}
         return Results.Ok(View(row));
     }
-    private static async Task<IResult> Orders(Guid tenant,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct,int page=1,int size=25)
+    private static async Task<IResult> Orders(Guid tenant,LearningDbContext db,ILearningAccess access,ClaimsPrincipal user,HttpContext http,CancellationToken ct,int page=1,int size=25)
     {
         http.Response.Headers.CacheControl="private, no-store";
-        var actor=AudienceEntitlement.Actor(user);
-        if(actor<=0 || !await access.Companies(user).AnyAsync(x=>x.PublicId==tenant,ct))return Results.NotFound();
+        var actor=LearningActor.Id(user);
+        if(actor<=0 || !await access.CanAccessTenantAsync(user,tenant,ct))return Results.NotFound();
         if(page is <1 or >1000 || size is <1 or >100)return Results.BadRequest();
         var rows=await db.Orders.AsNoTracking().Where(x=>x.TenantId==tenant && x.UserId==actor)
             .OrderByDescending(x=>x.CreatedUtc).ThenBy(x=>x.Id).Skip((page-1)*size).Take(size).ToListAsync(ct);
         return Results.Ok(rows.Select(View));
     }
-    private static async Task<IResult> Cancel(Guid tenant,Guid order,LearningDbContext db,TenantAccess access,ClaimsPrincipal user,CancellationToken ct)
+    private static async Task<IResult> Cancel(Guid tenant,Guid order,LearningDbContext db,ILearningAccess access,ClaimsPrincipal user,CancellationToken ct)
     {
-        var actor=AudienceEntitlement.Actor(user);
-        if(actor<=0 || !await access.Companies(user).AnyAsync(x=>x.PublicId==tenant,ct))return Results.NotFound();
+        var actor=LearningActor.Id(user);
+        if(actor<=0 || !await access.CanAccessTenantAsync(user,tenant,ct))return Results.NotFound();
         return await db.Orders.Where(x=>x.TenantId==tenant && x.Id==order && x.UserId==actor && x.Status=="Pending")
             .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,"Cancelled"),ct)==1?Results.NoContent():Results.NotFound();
     }

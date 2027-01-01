@@ -234,6 +234,15 @@ VALUES({variant},{tenant},{asset},N'HLS',N'fixture',N'master.m3u8',100,{now})",c
                 Check(response.StatusCode==HttpStatusCode.NoContent,"LMS membership contract verifies tenant member");
             using(var response=await InternalLearning($"/api/v1/tenants/{tenant:D}/learning/internal/members/3",1,new string('a',64)))
                 Check(response.StatusCode==HttpStatusCode.NotFound,"LMS membership contract denies foreign target");
+            var manageDecision=$"/api/v1/tenants/{tenant:D}/learning/internal/manage";
+            using(var response=await InternalLearning(manageDecision,1,null))
+                Check(response.StatusCode==HttpStatusCode.NotFound,"LMS management denies missing service credential");
+            using(var response=await InternalLearning(manageDecision,2,new string('a',64)))
+                Check(response.StatusCode==HttpStatusCode.NotFound,"LMS management denies viewer");
+            using(var response=await InternalLearning(manageDecision,3,new string('a',64)))
+                Check(response.StatusCode==HttpStatusCode.NotFound,"LMS management denies foreign owner");
+            using(var response=await InternalLearning(manageDecision,1,new string('a',64)))
+                Check(response.StatusCode==HttpStatusCode.NoContent,"LMS management verifies tenant owner");
             var initialCatalog=$"/api/v1/tenants/{tenant:D}/library/centers/{center:D}/catalog";
             using(var response=await Send(HttpMethod.Get,initialCatalog))
                 Check(response.StatusCode==HttpStatusCode.Unauthorized,"frontend catalog requires authentication");

@@ -1,6 +1,6 @@
 # Grouped databases and LMS extraction
 
-Status: **phase 4 — standalone LMS academic operations and opt-in grouped runtime**. Legacy mode remains the default.
+Status: **phase 5 — standalone LMS academic, order and classroom scheduling operations and opt-in grouped runtime**. Legacy mode remains the default.
 All ten module contexts and the media/live worker registrations now support grouped schemas.
 The gateway, existing migration SQL and deployed legacy configuration are unchanged.
 Do not migrate or redirect a production database in this phase. The standalone LMS academic host is opt-in and the combined host still serves the full existing contract.
@@ -89,7 +89,7 @@ The test fixture builds all ten EF models, executes a query against each schema,
 checks legacy model-cache isolation, and runs base Radio EF migrations into Platform dbo.
 The existing Docker production deployment configuration is not switched automatically.
 
-## Phases 3–4: standalone LMS academic service
+## Phases 3–5: standalone LMS service
 
 Four independent projects now live under `Kian.Microservices/Kian.Learning/src`:
 Domain (all Learning/Classroom model types), DataAccess (LearningDbContext
@@ -105,8 +105,7 @@ User-Agent to the authenticated platform access endpoints. Tenant module policy,
 membership, owner and content type checks remain under Platform/Media ownership,
 with localization preserved through the access decision. Dependency failure
 returns 503; missing access remains denied. The shared course operations are
-used by both hosts during transition. The shared route inventory now includes all 42
-academic routes (seven core-course routes and 35 additional routes).
+used by both hosts during transition. The shared route inventory now includes 55 routes: 42 academic, six course-commerce and seven classroom scheduling/attendance routes.
 
 Current standalone coverage (same existing route prefix):
 - Create/list/read courses
@@ -118,6 +117,8 @@ Current standalone coverage (same existing route prefix):
 - Learning paths, delayed release, reviewed completion and student lists
 - Assessment creation, question copy, publication, timed attempts, submission and results
 - Issue/list/read/revoke certificates and academic/recorded-order analytics
+- Course offers, order creation/cancellation/list and manual payment reconciliation (same feature flags and PlatformAdmin policy; no payment provider integration)
+- Classroom schedule/list, seat reservation/release, session status and attendance/roster
 
 The platform decision endpoints require both the original authenticated user bearer
 and a separate LMS service credential (32 cryptographically random bytes encoded as
@@ -143,11 +144,12 @@ dotnet run --project Kian.Microservices/Kian.Learning/src/Kian.Learning.Api --la
 
 Adjust the platform origin to the running Radio API; non-loopback calls require
 HTTPS. This host listens at localhost:5009 using the provided launch profile.
+For standalone order creation and manual reconciliation, explicitly supply the same `Learning__Commerce__Enabled` and `Learning__Commerce__ManualConfirmationEnabled` flags as the combined deployment. Both remain opt-in. Manual confirmation stays restricted to PlatformAdmin and verifies current target membership.
 The Dockerfile is `deploy/Dockerfile.learning` (build from repository root).
 Do not expose the staging host on the public gateway yet.
 
-The regional media-licensed progress write (PUT lesson progress), classroom,
-payment mutation, playback authorization and recovery flows are still served by
+The regional media-licensed progress write (PUT lesson progress), live/interactive classroom,
+playback authorization and recovery flows are still served by
 InternetRadio. The progress write is deliberately not mapped in the standalone
 host until an authenticated, trusted regional playback decision is available;
 never forward a raw client country header or bypass media entitlement checks.
@@ -157,7 +159,7 @@ the old host/worker registrations before routing and ownership tests pass.
 ## Required next phases — no production cutover yet
 
 1. Confirm grouped-runtime CI before enabling this layout outside isolated staging.
-2. Complete the independent Kian.Learning service beyond the 42 academic routes. The current
+2. Complete the independent Kian.Learning service beyond the 55 extracted routes. The current
    InternetRadio API maps Learning, ClassroomPresence and ClassroomOperations
    routes when Learning and Library connections exist. Learning and Classroom
    handlers directly use Radio (tenant membership/rights), Library (playback
@@ -184,6 +186,6 @@ the old host/worker registrations before routing and ownership tests pass.
    with independently scoped SQL users and credentials. Keep the front-end
    gateway contract stable.
 
-This phase extends the independently runnable LMS academic host but does not migrate
+This phase extends the independently runnable LMS host but does not migrate
 existing data, change deployed connection strings, switch the gateway, or complete
 all LMS workflows.

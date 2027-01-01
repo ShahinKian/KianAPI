@@ -5,6 +5,7 @@ using System.Text;
 using Kian.Learning.Api;
 using Kian.Learning.Business;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
@@ -35,6 +36,8 @@ Check(await access.CanAccessCenterAsync(user, tenant, center, true, ct), "owner 
 handler.Status = HttpStatusCode.NoContent;
 Check(await access.CanAccessTenantAsync(user, tenant, ct), "tenant access");
 Check(handler.Path == $"/api/v1/tenants/{tenant:D}/learning/internal/access", "scoped tenant decision");
+Check(await access.CanManageTenantAsync(user, tenant, ct), "tenant management");
+Check(handler.Path == $"/api/v1/tenants/{tenant:D}/learning/internal/manage", "scoped management decision");
 Check(await access.IsTenantMemberAsync(user, tenant, 42, ct), "target member");
 Check(handler.Path == $"/api/v1/tenants/{tenant:D}/learning/internal/members/42", "target member contract");
 Check(!await access.IsTenantMemberAsync(user, tenant, 0, ct), "invalid target member");
@@ -43,6 +46,7 @@ Check(handler.Path == $"/api/v1/tenants/{tenant:D}/learning/internal/centers/{ce
 Check(!await access.ContentMatchesAsync(user, tenant, center, content, "Offline", ct), "invalid media kind");
 handler.Status = HttpStatusCode.NotFound;
 Check(!await access.CanAccessCenterAsync(user, tenant, center, false, ct), "access denial");
+Check(!await access.CanManageTenantAsync(user, tenant, ct), "management denied");
 handler.Status = HttpStatusCode.ServiceUnavailable;
 await RejectAsync(() => access.CanAccessCenterAsync(user, tenant, center, true, ct), "dependency unavailable");
 handler.Status = HttpStatusCode.OK;
@@ -62,11 +66,16 @@ builder.Services.AddDbContext<LearningDbContext>(options =>
 builder.Services.AddSingleton<ILearningAccess>(access);
 await using var app = builder.Build();
 LearningAcademicEndpoints.Map(app.MapGroup("/api/v1/tenants/{tenant:guid}/learning").RequireAuthorization());
-var routes = ((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints)
-    .OfType<RouteEndpoint>().SelectMany(endpoint => endpoint.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods
+var endpoints = ((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints).OfType<RouteEndpoint>().ToArray();
+var routes = endpoints.SelectMany(endpoint => endpoint.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods
         .Select(method => method + " " + endpoint.RoutePattern.RawText)).ToArray();
-Check(routes.Length == 42 && routes.Distinct(StringComparer.Ordinal).Count() == 42, "42 unique academic routes");
+Check(routes.Length == 55 && routes.Distinct(StringComparer.Ordinal).Count() == 55, "55 unique LMS routes");
 Check(routes.Any(route => route.StartsWith("POST ", StringComparison.Ordinal) && route.EndsWith("/assessments/{assessment:guid}/submit", StringComparison.Ordinal)), "assessment submit mapped");
+Check(routes.Any(route => route.StartsWith("PUT ", StringComparison.Ordinal) && route.EndsWith("/orders/{order:guid}/confirm", StringComparison.Ordinal)), "manual confirmation mapped");
+Check(endpoints.Single(endpoint => endpoint.RoutePattern.RawText!.EndsWith("/orders/{order:guid}/confirm", StringComparison.Ordinal))
+    .Metadata.GetOrderedMetadata<IAuthorizeData>().Any(policy => policy.Policy == "PlatformAdmin"), "manual confirmation requires PlatformAdmin");
+Check(routes.Any(route => route.StartsWith("POST ", StringComparison.Ordinal) && route.EndsWith("/courses/{course:guid}/sessions", StringComparison.Ordinal)), "classroom scheduling mapped");
+Check(routes.Any(route => route.StartsWith("PUT ", StringComparison.Ordinal) && route.EndsWith("/attendance/{actor:long}", StringComparison.Ordinal)), "classroom attendance mapped");
 Check(!routes.Any(route => route.StartsWith("PUT ", StringComparison.Ordinal) && route.EndsWith("/lessons/{lesson:guid}/progress", StringComparison.Ordinal)), "regional progress write stays on Radio");
 Console.WriteLine("Learning boundary fixtures passed.");
 

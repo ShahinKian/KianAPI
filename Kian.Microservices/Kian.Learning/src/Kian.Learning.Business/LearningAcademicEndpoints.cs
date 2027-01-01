@@ -14,5 +14,7 @@ public static class LearningAcademicEndpoints
         LearningAnalytics.Map(group);
         LearningCertificates.Map(group);
         LearningAssessmentEndpoints.Map(group);
+        LearningCommerceEndpoints.Map(group);
+        ClassroomEndpoints.Map(group);
     }
 }

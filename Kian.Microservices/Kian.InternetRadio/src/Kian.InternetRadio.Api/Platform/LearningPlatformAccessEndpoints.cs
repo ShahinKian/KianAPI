@@ -25,6 +25,7 @@ internal static class LearningPlatformAccessEndpoints
             return await next(context);
         });
         group.MapGet("/access", TenantAsync);
+        group.MapGet("/manage", ManageAsync);
         group.MapGet("/members/{actor:long}", MemberAsync);
         var centers = group.MapGroup("/centers/{center:guid}");
         centers.MapGet("/access", AccessAsync);
@@ -33,6 +34,10 @@ internal static class LearningPlatformAccessEndpoints
 
     private static async Task<IResult> TenantAsync(Guid tenant, HttpContext http, TenantAccess access, CancellationToken ct) =>
         await access.Companies(http.User).AnyAsync(row => row.PublicId == tenant, ct)
+            ? Results.NoContent() : Results.NotFound();
+
+    private static async Task<IResult> ManageAsync(Guid tenant, HttpContext http, TenantAccess access, CancellationToken ct) =>
+        await access.Companies(http.User, true).AnyAsync(row => row.PublicId == tenant, ct)
             ? Results.NoContent() : Results.NotFound();
 
     // The service credential is mandatory as this decision must not be a public member-enumeration API.

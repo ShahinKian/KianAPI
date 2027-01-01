@@ -16,6 +16,9 @@ internal sealed class LocalLearningAccess(TenantAccess access, LibraryDbContext 
     public Task<bool> CanAccessTenantAsync(ClaimsPrincipal user, Guid tenant, CancellationToken cancellationToken) =>
         access.Companies(user).AnyAsync(row => row.PublicId == tenant, cancellationToken);
 
+    public Task<bool> CanManageTenantAsync(ClaimsPrincipal user, Guid tenant, CancellationToken cancellationToken) =>
+        access.Companies(user, true).AnyAsync(row => row.PublicId == tenant, cancellationToken);
+
     public Task<bool> IsTenantMemberAsync(ClaimsPrincipal user, Guid tenant, long actor, CancellationToken cancellationToken) =>
         radio.CompanyUsers.AnyAsync(row => row.UserId == actor && row.Company.PublicId == tenant &&
             row.Company.IsActive && !row.Company.IsDeleted, cancellationToken);
