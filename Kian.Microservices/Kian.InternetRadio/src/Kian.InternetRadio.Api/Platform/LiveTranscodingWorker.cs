@@ -125,7 +125,13 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
         catch(OperationCanceledException){reason="Cancelled";throw;}
         finally
         {
-            await FinishProbeAsync(admission,tenant,lease,worker,reason,elapsed,stop,task);
+            await stop.CancelAsync();
+            try{if(task is not null)await task;}
+            catch(OperationCanceledException) when(stop.IsCancellationRequested){ /* Cancellation is expected on this shutdown/timeout path. */ }
+            finally
+            {
+                await ReleaseProbeAsync(admission,tenant,lease,worker,reason,elapsed);
+            }
         }
     }
 
@@ -181,16 +187,10 @@ internal sealed class LiveTranscodingWorker(int maximumUnits,int maximumTenantUn
         return true;
     }
 
-    private static async Task FinishProbeAsync(LiveTranscodingAdmission admission,Guid tenant,Guid lease,Guid worker,string reason,Stopwatch elapsed,CancellationTokenSource stop,Task<bool>? task)
+    private static async Task ReleaseProbeAsync(LiveTranscodingAdmission admission,Guid tenant,Guid lease,Guid worker,string reason,Stopwatch elapsed)
     {
-        await stop.CancelAsync();
-        try{if(task is not null)await task;}
-        catch(OperationCanceledException) when(stop.IsCancellationRequested){ /* Cancellation is expected on this shutdown/timeout path. */ }
-        finally
-        {
-            using var cleanup=new CancellationTokenSource(TimeSpan.FromSeconds(3));
-            var released=await admission.ReleaseAsync(tenant,lease,worker,cleanup.Token,reason);
-            LivePlatformMetrics.ProbeEnded(released?reason:"Unconfirmed",elapsed.Elapsed.TotalMilliseconds);
-        }
+        using var cleanup=new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var released=await admission.ReleaseAsync(tenant,lease,worker,cleanup.Token,reason);
+        LivePlatformMetrics.ProbeEnded(released?reason:"Unconfirmed",elapsed.Elapsed.TotalMilliseconds);
     }
 }

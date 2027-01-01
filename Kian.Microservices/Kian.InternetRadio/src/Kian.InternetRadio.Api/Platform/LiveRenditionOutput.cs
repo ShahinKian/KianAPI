@@ -27,24 +27,6 @@ internal sealed partial class LiveRenditionOutput : IDisposable
     internal IEnumerable<string> ReferencedResources(bool video=false)
     {
         yield return "master.m3u8";
-        if(!ValidateRenditions(expected,rolling,video))return false;
-        if(!rolling)return expected.SetEquals(files.Select(x=>x.Name));
-        // Only one retired segment per rendition may remain after the rolling window closes.
-        for(var i=0;i<2;i++)
-        {
-            var prefix=$"a{i}_seg";
-            var retired=files.Where(x=>!expected.Contains(x.Name) && x.Name.StartsWith(prefix,StringComparison.Ordinal)).ToArray();
-            if(retired.Length>1)return false;
-            var first=expected.Where(x=>x.StartsWith(prefix,StringComparison.Ordinal)).OrderBy(x=>x,StringComparer.Ordinal).First();
-            if(retired.Any(x=>string.CompareOrdinal(x.Name,first)>=0))return false;
-        }
-        return files.All(x=>expected.Contains(x.Name) || x.Name.StartsWith("a0_seg",StringComparison.Ordinal) || x.Name.StartsWith("a1_seg",StringComparison.Ordinal));
-    }
-
-    public void Dispose()=>Directory.Delete(DirectoryPath,true);
-
-    private bool ValidateRenditions(HashSet<string> expected,bool rolling,bool video)
-    {
         for(var i=0;i<2;i++)
         {
             var name=$"{(video?"v":"a")}{i}_index.m3u8";
@@ -112,6 +94,24 @@ internal sealed partial class LiveRenditionOutput : IDisposable
         var children=masterText.Split('\n').Select(x=>x.Trim()).Where(x=>x.Length>0 && !x.StartsWith('#')).ToArray();
         if(children.Length!=2 || !children.ToHashSet(StringComparer.Ordinal).SetEquals(video?new[]{"v0_index.m3u8","v1_index.m3u8"}:new[]{"a0_index.m3u8","a1_index.m3u8"}))return false;
         var expected=new HashSet<string>(StringComparer.Ordinal){"master.m3u8"};
+        if(!ValidateRenditions(expected,rolling,video))return false;
+        if(!rolling)return expected.SetEquals(files.Select(x=>x.Name));
+        // Only one retired segment per rendition may remain after the rolling window closes.
+        for(var i=0;i<2;i++)
+        {
+            var prefix=$"a{i}_seg";
+            var retired=files.Where(x=>!expected.Contains(x.Name) && x.Name.StartsWith(prefix,StringComparison.Ordinal)).ToArray();
+            if(retired.Length>1)return false;
+            var first=expected.Where(x=>x.StartsWith(prefix,StringComparison.Ordinal)).OrderBy(x=>x,StringComparer.Ordinal).First();
+            if(retired.Any(x=>string.CompareOrdinal(x.Name,first)>=0))return false;
+        }
+        return files.All(x=>expected.Contains(x.Name) || x.Name.StartsWith("a0_seg",StringComparison.Ordinal) || x.Name.StartsWith("a1_seg",StringComparison.Ordinal));
+    }
+
+    public void Dispose()=>Directory.Delete(DirectoryPath,true);
+
+    private bool ValidateRenditions(HashSet<string> expected,bool rolling,bool video)
+    {
         for(var i=0;i<2;i++)
         {
             var name=$"{(video?"v":"a")}{i}_index.m3u8";expected.Add(name);

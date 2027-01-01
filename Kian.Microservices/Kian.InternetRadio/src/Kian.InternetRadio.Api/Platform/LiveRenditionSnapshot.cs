@@ -54,12 +54,24 @@ internal static class LiveRenditionSnapshot
 
     internal static async Task<byte[]?> ReadAsync(string directory,string resource,CancellationToken ct)
     {
-        if(!ValidResource(resource) || !SafeDirectory(directory))return null;
-        var file=new FileInfo(Path.Combine(directory,resource));
+        if(!ValidResource(resource) || !Path.IsPathFullyQualified(directory))return null;
+        var root=Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        if(!SafeDirectory(root))return null;
+        var path=Path.GetFullPath(Path.Combine(root,resource));
+        if(!string.Equals(Path.GetDirectoryName(path),root,StringComparison.Ordinal) ||
+            !string.Equals(Path.GetFileName(path),resource,StringComparison.Ordinal))return null;
+        // The directory is server-derived, checked for links, and resource is an allowlisted basename.
+        // SCS cannot model these validation helpers or canonical GUID path components.
+#pragma warning disable SCS0018
+        var file=new FileInfo(path);
+#pragma warning restore SCS0018
         if(!file.Exists || file.Attributes.HasFlag(FileAttributes.ReparsePoint))return null;
         var limit=resource.EndsWith(".m3u8",StringComparison.Ordinal)?32768:2*1024*1024;
         if(file.Length<=0 || file.Length>limit)return null;
-        await using var stream=new FileStream(file.FullName,FileMode.Open,FileAccess.Read,FileShare.Read,16384,true);
+        // Same validated path; retain rejection of symlinks and bounded file reads.
+#pragma warning disable SCS0018
+        await using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,16384,true);
+#pragma warning restore SCS0018
         if(stream.Length<=0 || stream.Length>limit)return null;
         var bytes=new byte[(int)stream.Length];
         await stream.ReadExactlyAsync(bytes,ct);
