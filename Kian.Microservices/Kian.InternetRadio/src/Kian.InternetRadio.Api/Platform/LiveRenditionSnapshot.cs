@@ -87,20 +87,7 @@ internal static class LiveRenditionSnapshot
         try
         {
             if(!SafeDirectory(staging))return false;
-            foreach(var name in output.ReferencedResources(video))
-            {
-                ct.ThrowIfCancellationRequested();
-                if(!ValidResource(name) || name.Any(char.IsControl) || !string.Equals(Path.GetFileName(name),name,StringComparison.Ordinal))return false;
-                var destination=Path.GetFullPath(Path.Combine(staging,name));
-                if(!string.Equals(Path.GetDirectoryName(destination),staging,StringComparison.Ordinal) || !SafeDirectory(staging))return false;
-                var bytes=await ReadAsync(output.DirectoryPath,name,ct);
-                if(bytes is null || !SafeDirectory(staging))return false;
-                // SCS cannot infer the canonical GUID root, allowlisted basename and link checks above.
-#pragma warning disable SCS0018
-                await using var stream=new FileStream(destination,FileMode.CreateNew,FileAccess.Write,FileShare.None,16384,true);
-#pragma warning restore SCS0018
-                await stream.WriteAsync(bytes.AsMemory(),ct);
-            }
+            if(!await CopyResourcesAsync(output,staging,video,ct))return false;
             if(!SafeDirectory(staging) || !SafeDirectory(parent) || Directory.Exists(target) || File.Exists(target))return false;
             // Atomic move between siblings under the validated private parent; never overwrite.
 #pragma warning disable SCS0018
@@ -124,5 +111,23 @@ internal static class LiveRenditionSnapshot
                 }
             }
         }
+    }
+    private static async Task<bool> CopyResourcesAsync(LiveRenditionOutput output,string staging,bool video,CancellationToken ct)
+    {
+        foreach(var name in output.ReferencedResources(video))
+        {
+            ct.ThrowIfCancellationRequested();
+            if(!ValidResource(name) || name.Any(char.IsControl) || !string.Equals(Path.GetFileName(name),name,StringComparison.Ordinal))return false;
+            var destination=Path.GetFullPath(Path.Combine(staging,name));
+            if(!string.Equals(Path.GetDirectoryName(destination),staging,StringComparison.Ordinal) || !SafeDirectory(staging))return false;
+            var bytes=await ReadAsync(output.DirectoryPath,name,ct);
+            if(bytes is null || !SafeDirectory(staging))return false;
+            // SCS cannot infer the canonical GUID root, allowlisted basename and link checks above.
+#pragma warning disable SCS0018
+            await using var stream=new FileStream(destination,FileMode.CreateNew,FileAccess.Write,FileShare.None,16384,true);
+#pragma warning restore SCS0018
+            await stream.WriteAsync(bytes.AsMemory(),ct);
+        }
+        return true;
     }
 }

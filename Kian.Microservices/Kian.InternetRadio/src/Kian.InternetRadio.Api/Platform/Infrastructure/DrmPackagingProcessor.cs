@@ -14,14 +14,7 @@ public sealed class DrmPackagingProcessor(LibraryDbContext db,MediaAssetDbContex
         if(!config.GetValue<bool>("MediaProtection:Drm:PackagingEnabled")) return 503;
         var now=DateTimeOffset.UtcNow;
         var lease=Guid.NewGuid();
-        var claimed=await db.DrmPackagingJobs.Where(x=>x.TenantId==tenant && x.Id==job &&
-            (x.Status=="Queued" || x.Status=="Processing") &&
-            (x.NextAttemptUtc==null || x.NextAttemptUtc<=now) &&
-            (x.LeaseUntilUtc==null || x.LeaseUntilUtc<=now))
-            .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.LeaseId,(Guid?)lease)
-                .SetProperty(x=>x.LeaseUntilUtc,(DateTimeOffset?)now.AddSeconds(60)),ct);
-        if(claimed!=1) return 409;
-        var row=await db.DrmPackagingJobs.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==job && x.LeaseId==lease,ct);
+        var row=await ClaimAsync(tenant,job,lease,now,ct);
         if(row is null) return 409;
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
@@ -73,6 +66,18 @@ public sealed class DrmPackagingProcessor(LibraryDbContext db,MediaAssetDbContex
             return current is null?409:await FinishAsync(current,502,false,ct);
         }
     }
+    private async Task<DrmPackagingJob?> ClaimAsync(Guid tenant,Guid job,Guid lease,DateTimeOffset now,CancellationToken ct)
+    {
+        var claimed=await db.DrmPackagingJobs.Where(x=>x.TenantId==tenant && x.Id==job &&
+            (x.Status=="Queued" || x.Status=="Processing") &&
+            (x.NextAttemptUtc==null || x.NextAttemptUtc<=now) &&
+            (x.LeaseUntilUtc==null || x.LeaseUntilUtc<=now))
+            .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.LeaseId,(Guid?)lease)
+                .SetProperty(x=>x.LeaseUntilUtc,(DateTimeOffset?)now.AddSeconds(60)),ct);
+        if(claimed!=1) return null;
+        return await db.DrmPackagingJobs.SingleOrDefaultAsync(x=>x.TenantId==tenant && x.Id==job && x.LeaseId==lease,ct);
+    }
+
     private async Task<int> FinishAsync(DrmPackagingJob row,int status,bool terminal,CancellationToken ct,string? reason=null)
     {
         if(row.LeaseUntilUtc<=DateTimeOffset.UtcNow) return 409;

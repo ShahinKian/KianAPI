@@ -22,51 +22,7 @@ public sealed class WatermarkJobWorker(ConnectionFactory factory,IServiceScopeFa
                 await WatermarkJobQueue.DeclareAsync(channel,stoppingToken);
                 await channel.BasicQosAsync(0,1,false,stoppingToken);
                 var consumer=new AsyncEventingBasicConsumer(channel);
-                consumer.ReceivedAsync+=async (_,delivery)=>
-                {
-                    bool ok=false; bool transient=false; WatermarkJob? job=null;
-                    try
-                    {
-                        if(delivery.Body.Length>4096) throw new InvalidDataException("Invalid job envelope.");
-                        job=JsonSerializer.Deserialize<WatermarkJob>(delivery.Body.Span)
-                            ??throw new InvalidDataException("Invalid job.");
-                        if(job.ReservationId==Guid.Empty || job.Attempt is <1 or >3 || !await reservations.IsCurrentAsync(job,stoppingToken))
-                        {
-                            await channel.BasicNackAsync(delivery.DeliveryTag,false,false,stoppingToken);
-                            return;
-                        }
-                        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-                        var remaining=job.DeadlineUtc-DateTimeOffset.UtcNow;
-                        if(remaining>TimeSpan.Zero) timeout.CancelAfter(remaining<TimeSpan.FromSeconds(40)?remaining:TimeSpan.FromSeconds(40));
-                        else await timeout.CancelAsync();
-                        var result=await ProcessAsync(job,timeout.Token);
-                        ok=result==1; transient=result==2;
-                    }
-                    catch(Exception ex) when(!stoppingToken.IsCancellationRequested)
-                    // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
-#pragma warning disable S6667
-                    { transient=true; logger.LogWarning("Watermark job failed: {ErrorType}",ex.GetType().Name); }
-#pragma warning restore S6667
-                    if(stoppingToken.IsCancellationRequested) return;
-                    if(!ok && transient && job is not null && job.Attempt is >=1 and <3 &&
-                        job.DeadlineUtc>DateTimeOffset.UtcNow.AddSeconds(5))
-                    {
-                        try
-                        {
-                            await queue.PublishAsync(job with {Attempt=job.Attempt+1},WatermarkJobQueue.Retry,stoppingToken);
-                            await channel.BasicAckAsync(delivery.DeliveryTag,false,stoppingToken);
-                            return;
-                        }
-                        catch(Exception ex) when(!stoppingToken.IsCancellationRequested)
-                        // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
-#pragma warning disable S6667
-                        { logger.LogWarning("Watermark retry publication failed: {ErrorType}",ex.GetType().Name); }
-#pragma warning restore S6667
-                    }
-                    if(ok) await channel.BasicAckAsync(delivery.DeliveryTag,false,stoppingToken);
-                    else await channel.BasicNackAsync(delivery.DeliveryTag,false,false,stoppingToken);
-                    if(job is not null && job.ReservationId!=Guid.Empty) await reservations.ReleaseAsync(job);
-                };
+                consumer.ReceivedAsync+=(_,delivery)=>HandleDeliveryAsync(channel,delivery,stoppingToken);
                 await channel.BasicConsumeAsync(WatermarkJobQueue.Queue,false,consumer,stoppingToken);
                 while(connection.IsOpen && channel.IsOpen) await Task.Delay(TimeSpan.FromSeconds(2),stoppingToken);
             }
@@ -80,6 +36,52 @@ public sealed class WatermarkJobWorker(ConnectionFactory factory,IServiceScopeFa
                 await Task.Delay(TimeSpan.FromSeconds(5),stoppingToken);
             }
         }
+    }
+
+    private async Task HandleDeliveryAsync(IChannel channel,BasicDeliverEventArgs delivery,CancellationToken stoppingToken)
+    {
+        bool ok=false; bool transient=false; WatermarkJob? job=null;
+        try
+        {
+            if(delivery.Body.Length>4096) throw new InvalidDataException("Invalid job envelope.");
+            job=JsonSerializer.Deserialize<WatermarkJob>(delivery.Body.Span)
+                ??throw new InvalidDataException("Invalid job.");
+            if(job.ReservationId==Guid.Empty || job.Attempt is <1 or >3 || !await reservations.IsCurrentAsync(job,stoppingToken))
+            {
+                await channel.BasicNackAsync(delivery.DeliveryTag,false,false,stoppingToken);
+                return;
+            }
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+            var remaining=job.DeadlineUtc-DateTimeOffset.UtcNow;
+            if(remaining>TimeSpan.Zero) timeout.CancelAfter(remaining<TimeSpan.FromSeconds(40)?remaining:TimeSpan.FromSeconds(40));
+            else await timeout.CancelAsync();
+            var result=await ProcessAsync(job,timeout.Token);
+            ok=result==1; transient=result==2;
+        }
+        catch(Exception ex) when(!stoppingToken.IsCancellationRequested)
+        // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
+        { transient=true; logger.LogWarning("Watermark job failed: {ErrorType}",ex.GetType().Name); }
+#pragma warning restore S6667
+        if(stoppingToken.IsCancellationRequested) return;
+        if(!ok && transient && job is not null && job.Attempt is >=1 and <3 &&
+            job.DeadlineUtc>DateTimeOffset.UtcNow.AddSeconds(5))
+        {
+            try
+            {
+                await queue.PublishAsync(job with {Attempt=job.Attempt+1},WatermarkJobQueue.Retry,stoppingToken);
+                await channel.BasicAckAsync(delivery.DeliveryTag,false,stoppingToken);
+                return;
+            }
+            catch(Exception ex) when(!stoppingToken.IsCancellationRequested)
+            // Deliberate redaction: provider/DB exceptions may include credentials or signed URLs.
+#pragma warning disable S6667
+            { logger.LogWarning("Watermark retry publication failed: {ErrorType}",ex.GetType().Name); }
+#pragma warning restore S6667
+        }
+        if(ok) await channel.BasicAckAsync(delivery.DeliveryTag,false,stoppingToken);
+        else await channel.BasicNackAsync(delivery.DeliveryTag,false,false,stoppingToken);
+        if(job is not null && job.ReservationId!=Guid.Empty) await reservations.ReleaseAsync(job);
     }
 
     private async Task<int> ProcessAsync(WatermarkJob job,CancellationToken ct)

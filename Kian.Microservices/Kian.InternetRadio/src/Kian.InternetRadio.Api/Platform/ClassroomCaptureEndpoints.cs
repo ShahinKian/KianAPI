@@ -52,8 +52,14 @@ internal static class ClassroomCaptureEndpoints
             if(!response.IsSuccessStatusCode || response.Content.Headers.ContentLength>65536)return null;
             await using var stream=await response.Content.ReadAsStreamAsync(timeout.Token);
             using var buffer=new MemoryStream();var bytes=new byte[4096];int n;
-            while((n=await stream.ReadAsync(bytes.AsMemory(),timeout.Token))!=0){if(buffer.Length+n>65536)return null;
-                await buffer.WriteAsync(bytes.AsMemory(0,n),timeout.Token);}
+            while((n=await stream.ReadAsync(bytes.AsMemory(),timeout.Token))!=0)
+            {
+                if(buffer.Length+n>65536)
+                {
+                    return null;
+                }
+                await buffer.WriteAsync(bytes.AsMemory(0,n),timeout.Token);
+            }
             using var json=JsonDocument.Parse(buffer.ToArray());var r=json.RootElement;
             if(r.ValueKind!=JsonValueKind.Object)return null;
             static string? Field(JsonElement r,string a,string b)=> (r.TryGetProperty(a,out var v)||r.TryGetProperty(b,out v))&&v.ValueKind==JsonValueKind.String?v.GetString():null;

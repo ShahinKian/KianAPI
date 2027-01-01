@@ -23,18 +23,8 @@ public sealed class HlsDerivedKeyCache(IConfiguration config) : IDisposable
         var global=Math.Clamp(config.GetValue("MediaProtection:HlsKeys:DerivedCacheEntries",4096),64,32768);
         var perTenant=Math.Clamp(config.GetValue("MediaProtection:HlsKeys:DerivedCacheTenantEntries",256),8,4096);
         var maxPending=Math.Clamp(config.GetValue("MediaProtection:HlsKeys:DerivedCachePending",32),1,256);
-        lock(gate)
-        {
-            ObjectDisposedException.ThrowIf(disposed,this);
-            if(entries.TryGetValue(id,out var hit))
-            {
-                if(hit.ExpiresUtc>now && string.Equals(hit.Version, version, StringComparison.Ordinal) && hit.Tenant==tenant && hit.Session==session)
-                    return hit.Key.ToArray();
-                Remove(id,hit);
-            }
-            if(pending.Count>=maxPending || !pending.Add(id))
-                throw new InvalidOperationException("Key derivation busy.");
-        }
+        var cached=Reserve(id,version,tenant,session,now,maxPending);
+        if(cached is not null) return cached;
         byte[]? key=null;
         try
         {
@@ -63,6 +53,23 @@ public sealed class HlsDerivedKeyCache(IConfiguration config) : IDisposable
             if(key is not null) CryptographicOperations.ZeroMemory(key);
             lock(gate) pending.Remove(id);
         }
+    }
+
+    private byte[]? Reserve(string id,string version,Guid tenant,Guid session,DateTimeOffset now,int maxPending)
+    {
+        lock(gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed,this);
+            if(entries.TryGetValue(id,out var hit))
+            {
+                if(hit.ExpiresUtc>now && string.Equals(hit.Version, version, StringComparison.Ordinal) && hit.Tenant==tenant && hit.Session==session)
+                    return hit.Key.ToArray();
+                Remove(id,hit);
+            }
+            if(pending.Count>=maxPending || !pending.Add(id))
+                throw new InvalidOperationException("Key derivation busy.");
+        }
+        return null;
     }
 
     private void Remove(string id,Entry entry)

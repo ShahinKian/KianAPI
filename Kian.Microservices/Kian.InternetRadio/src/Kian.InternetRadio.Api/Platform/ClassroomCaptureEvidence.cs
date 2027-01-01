@@ -14,6 +14,13 @@ internal static class ClassroomCaptureEvidence
         if(v.ValueKind==JsonValueKind.String&&long.TryParse(v.GetString(),System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out var m))return m;
         return null;
     }
+    private static int TerminalStatus(JsonElement state)
+    {
+        if(state.ValueKind==JsonValueKind.String)
+            return state.GetString() switch{
+                "EGRESS_COMPLETE"=>3,"EGRESS_FAILED"=>4,"EGRESS_ABORTED"=>5,"EGRESS_LIMIT_REACHED"=>6,_=>0};
+        return state.ValueKind==JsonValueKind.Number && state.TryGetInt32(out var status)?status:0;
+    }
     internal static async Task<IResult> Receive(JsonElement root,LearningDbContext db,CancellationToken ct,bool recoverUnknown=false)
     {
         if(!Field(root,"egressInfo","egress_info",out var info)||info.ValueKind!=JsonValueKind.Object)return Results.BadRequest();
@@ -23,11 +30,7 @@ internal static class ClassroomCaptureEvidence
         var id=Text(info,"egressId","egress_id");
         if(id is not {Length:>0 and <=100} || !id.All(ch=>char.IsAsciiLetterOrDigit(ch)||ch=='_'||ch=='-'))return Results.BadRequest();
         if(!info.TryGetProperty("status",out var state))return Results.BadRequest();
-        var status=0;
-        if(state.ValueKind==JsonValueKind.String)
-            status=state.GetString() switch{
-                "EGRESS_COMPLETE"=>3,"EGRESS_FAILED"=>4,"EGRESS_ABORTED"=>5,"EGRESS_LIMIT_REACHED"=>6,_=>0};
-        else if(state.ValueKind==JsonValueKind.Number&&state.TryGetInt32(out var s))status=s;
+        var status=TerminalStatus(state);
         if(status is <3 or >6)return Results.NoContent();
         var query=db.ClassroomCaptures.Where(x=>x.TenantId==tenant && x.CourseId==course && x.SessionId==session);
         var row=await query.AsNoTracking().SingleOrDefaultAsync(ct);

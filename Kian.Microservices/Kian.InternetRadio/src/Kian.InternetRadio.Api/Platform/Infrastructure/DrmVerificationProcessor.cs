@@ -8,20 +8,8 @@ public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbCon
     public async Task RunAsync(Guid tenant,Guid id,CancellationToken ct)
     {
         var now=DateTimeOffset.UtcNow; var lease=Guid.NewGuid();
-        DrmVerificationJob job;
-        await using(var claimTx=await db.Database.BeginTransactionAsync(ct))
-        {
-        var claimed=await db.DrmVerificationJobs.Where(x=>x.TenantId==tenant && x.Id==id &&
-            (x.Status=="Queued" || x.Status=="Processing") && (x.NextAttemptUtc==null || x.NextAttemptUtc<=now) &&
-            (x.LeaseUntilUtc==null || x.LeaseUntilUtc<=now))
-            .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,"Processing").SetProperty(x=>x.LeaseId,(Guid?)lease)
-                .SetProperty(x=>x.LeaseUntilUtc,(DateTimeOffset?)now.AddMinutes(2)).SetProperty(x=>x.Attempts,x=>x.Attempts+1)
-                .SetProperty(x=>x.FetchedArtifacts,0).SetProperty(x=>x.TotalArtifacts,0).SetProperty(x=>x.UpdatedUtc,now),ct);
-        if(claimed!=1) return;
-        job=await db.DrmVerificationJobs.SingleAsync(x=>x.TenantId==tenant && x.Id==id && x.LeaseId==lease,ct);
-        db.DrmVerificationAudits.Add(DrmVerificationAudit.Create(job,"Claimed",0));
-        await db.SaveChangesAsync(ct); await claimTx.CommitAsync(ct);
-        }
+        var job=await ClaimAsync(tenant,id,lease,now,ct);
+        if(job is null) return;
         using var operation=CancellationTokenSource.CreateLinkedTokenSource(ct);
         using var monitorStop=CancellationTokenSource.CreateLinkedTokenSource(ct);
         var monitor=MonitorAsync(tenant,id,lease,job.ActorId,operation,monitorStop.Token);
@@ -83,6 +71,24 @@ public sealed class DrmVerificationProcessor(LibraryDbContext db,MediaAssetDbCon
             await monitor;
         }
     }
+    private async Task<DrmVerificationJob?> ClaimAsync(Guid tenant,Guid id,Guid lease,DateTimeOffset now,CancellationToken ct)
+    {
+        await using(var claimTx=await db.Database.BeginTransactionAsync(ct))
+        {
+        var claimed=await db.DrmVerificationJobs.Where(x=>x.TenantId==tenant && x.Id==id &&
+            (x.Status=="Queued" || x.Status=="Processing") && (x.NextAttemptUtc==null || x.NextAttemptUtc<=now) &&
+            (x.LeaseUntilUtc==null || x.LeaseUntilUtc<=now))
+            .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.Status,"Processing").SetProperty(x=>x.LeaseId,(Guid?)lease)
+                .SetProperty(x=>x.LeaseUntilUtc,(DateTimeOffset?)now.AddMinutes(2)).SetProperty(x=>x.Attempts,x=>x.Attempts+1)
+                .SetProperty(x=>x.FetchedArtifacts,0).SetProperty(x=>x.TotalArtifacts,0).SetProperty(x=>x.UpdatedUtc,now),ct);
+        if(claimed!=1) return null;
+        var job=await db.DrmVerificationJobs.SingleAsync(x=>x.TenantId==tenant && x.Id==id && x.LeaseId==lease,ct);
+        db.DrmVerificationAudits.Add(DrmVerificationAudit.Create(job,"Claimed",0));
+        await db.SaveChangesAsync(ct); await claimTx.CommitAsync(ct);
+        return job;
+        }
+    }
+
     private async Task RecordFailureAsync(Guid tenant,Guid id,Guid lease,Exception? ex,CancellationToken ct)
     {
         if(ex is null) return;

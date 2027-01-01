@@ -42,6 +42,18 @@ public static class HlsKeyServiceHost
             });
         });
         builder.Services.AddSingleton<IHlsMasterKeySource,HlsMasterKeySource>();
+        ConfigureRateLimiter(builder,config);
+        var app=builder.Build();
+        app.UseRateLimiter();
+        ConfigureAuthentication(app,expected);
+        app.MapPost("/derive",Derive);
+        app.MapGet("/health/live",()=>Results.NoContent());
+        try { await app.RunAsync(); }
+        finally { CryptographicOperations.ZeroMemory(expected); }
+    }
+
+    private static void ConfigureRateLimiter(WebApplicationBuilder builder,IConfiguration config)
+    {
         builder.Services.AddRateLimiter(options=>
         {
             options.RejectionStatusCode=429;
@@ -52,8 +64,10 @@ public static class HlsKeyServiceHost
                     Window=TimeSpan.FromSeconds(1),QueueLimit=0
                 }));
         });
-        var app=builder.Build();
-        app.UseRateLimiter();
+    }
+
+    private static void ConfigureAuthentication(WebApplication app,byte[] expected)
+    {
         app.Use(async (http,next)=>
         {
             http.Response.Headers.CacheControl="private, no-store";
@@ -72,10 +86,6 @@ public static class HlsKeyServiceHost
             if(!authenticated) { http.Response.StatusCode=401; return; }
             await next();
         });
-        app.MapPost("/derive",Derive);
-        app.MapGet("/health/live",()=>Results.NoContent());
-        try { await app.RunAsync(); }
-        finally { CryptographicOperations.ZeroMemory(expected); }
     }
 
     private static IResult Derive(DeriveRequest input,IHlsMasterKeySource keys,IConfiguration config)

@@ -47,26 +47,7 @@ public sealed class SessionWatermarkCache(IConfiguration config,SessionSegmentWa
         }
         try
         {
-            var distributed=config.GetValue<bool>("MediaProtection:DistributedWatermarkAdmissionEnabled");
-            var coordinator=distributed?services.GetRequiredService<DistributedWatermarkAdmission>():null;
-            await using var lease=coordinator is null?null:await coordinator.TryAcquireAsync(session.TenantId,key,ct);
-            if(distributed && lease is null) return null;
-            if(shared is not null)
-            {
-                var hit=await shared.GetAsync(key,ct);
-                if(hit is not null) return session.ExpiresUtc>DateTimeOffset.UtcNow?hit:null;
-            }
-            var bytes=await renderer.RenderAsync(input,session,segment,ct);
-            if(bytes is null) return null;
-            var ttl=TimeSpan.FromSeconds(Math.Clamp(config.GetValue("MediaProtection:WatermarkCacheSeconds",60),5,120));
-            var expires=DateTimeOffset.UtcNow+ttl;
-            if(expires>session.ExpiresUtc) expires=session.ExpiresUtc;
-            ct.ThrowIfCancellationRequested();
-            if(expires<=DateTimeOffset.UtcNow) return null;
-            if(shared is not null) await shared.StoreAsync(session.TenantId,key,bytes,expires,ct);
-            if(expires<=DateTimeOffset.UtcNow) return null;
-            cache.Set(key,bytes,new MemoryCacheEntryOptions{Size=bytes.LongLength,AbsoluteExpiration=expires});
-            return bytes;
+            return await RenderAdmittedAsync(input,session,segment,key,shared,ct);
         }
         finally
         {
@@ -78,5 +59,30 @@ public sealed class SessionWatermarkCache(IConfiguration config,SessionSegmentWa
             }
         }
     }
+    private async Task<byte[]?> RenderAdmittedAsync(byte[] input,PlaybackSession session,string segment,string key,
+        DistributedWatermarkCache? shared,CancellationToken ct)
+    {
+        var distributed=config.GetValue<bool>("MediaProtection:DistributedWatermarkAdmissionEnabled");
+        var coordinator=distributed?services.GetRequiredService<DistributedWatermarkAdmission>():null;
+        await using var lease=coordinator is null?null:await coordinator.TryAcquireAsync(session.TenantId,key,ct);
+        if(distributed && lease is null) return null;
+        if(shared is not null)
+        {
+            var hit=await shared.GetAsync(key,ct);
+            if(hit is not null) return session.ExpiresUtc>DateTimeOffset.UtcNow?hit:null;
+        }
+        var bytes=await renderer.RenderAsync(input,session,segment,ct);
+        if(bytes is null) return null;
+        var ttl=TimeSpan.FromSeconds(Math.Clamp(config.GetValue("MediaProtection:WatermarkCacheSeconds",60),5,120));
+        var expires=DateTimeOffset.UtcNow+ttl;
+        if(expires>session.ExpiresUtc) expires=session.ExpiresUtc;
+        ct.ThrowIfCancellationRequested();
+        if(expires<=DateTimeOffset.UtcNow) return null;
+        if(shared is not null) await shared.StoreAsync(session.TenantId,key,bytes,expires,ct);
+        if(expires<=DateTimeOffset.UtcNow) return null;
+        cache.Set(key,bytes,new MemoryCacheEntryOptions{Size=bytes.LongLength,AbsoluteExpiration=expires});
+        return bytes;
+    }
+
     public void Dispose()=>cache.Dispose();
 }

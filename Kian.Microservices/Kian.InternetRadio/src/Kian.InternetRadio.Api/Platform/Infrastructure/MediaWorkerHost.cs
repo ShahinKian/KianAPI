@@ -24,6 +24,14 @@ public static class MediaWorkerHost
             builder.Services.AddDbContext<LibraryDbContext>(options=>options.UseSqlServer(library));
         builder.Services.AddScoped<MediaStorageQuota>();
         PlatformInfrastructure.Register(builder.Services,config);
+        RegisterPackaging(builder,config);
+        RegisterVerification(builder,config);
+        using var host=builder.Build();
+        await host.RunAsync();
+    }
+
+    private static void RegisterPackaging(HostApplicationBuilder builder,IConfiguration config)
+    {
         if(config.GetValue<bool>("MediaProtection:Drm:PackagingWorkerEnabled"))
         {
             if(string.IsNullOrWhiteSpace(config.GetConnectionString("Library")) ||
@@ -36,6 +44,10 @@ public static class MediaWorkerHost
             builder.Services.AddScoped<DrmCleanupProcessor>();
             builder.Services.AddHostedService<DrmPackagingWorker>();
         }
+    }
+
+    private static void RegisterVerification(HostApplicationBuilder builder,IConfiguration config)
+    {
         if(config.GetValue<bool>("MediaProtection:Drm:VerificationWorkerEnabled"))
         {
             if(string.IsNullOrWhiteSpace(config.GetConnectionString("Library")))
@@ -64,7 +76,5 @@ public static class MediaWorkerHost
             builder.Services.AddScoped<DrmVerificationProcessor>();
             builder.Services.AddHostedService<DrmVerificationWorker>();
         }
-        using var host=builder.Build();
-        await host.RunAsync();
     }
 }

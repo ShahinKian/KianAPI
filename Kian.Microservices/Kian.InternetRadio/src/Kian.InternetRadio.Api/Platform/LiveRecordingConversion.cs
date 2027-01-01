@@ -49,14 +49,8 @@ internal static class LiveRecordingConversion
             if(path is null || !LiveRenditionSnapshot.SafeDirectory(path))return Results.NotFound();
             using var temp=LiveRenditionOutput.Create(recording);
             var video=string.Equals(policy.MediaKind, "Video", StringComparison.Ordinal);
-            var entries=new DirectoryInfo(path).EnumerateFileSystemInfos().Take(41).ToArray();
-            if(entries.Length>40 || entries.Any(x=>x is not FileInfo || !LiveRenditionSnapshot.ValidResource(x.Name)))return Results.BadRequest();
-            foreach(var resource in entries.Select(entry=>entry.Name))
-            {
-                var bytes=await LiveRenditionSnapshot.ReadAsync(path,resource,ct);
-                if(bytes is null)return Results.NotFound();
-                await File.WriteAllBytesAsync(Path.Combine(temp.DirectoryPath,resource),bytes,ct);
-            }
+            var copyError=await CopyArchiveAsync(path,temp,ct);
+            if(copyError is not null)return copyError;
             // Closed graph validation prevents HLS from reading arbitrary local files via references.
             if(!temp.Validate(false,video))return Results.BadRequest("Invalid archive graph.");
             await MediaProcessRunner.RunAsync("ffmpeg",Arguments(video),temp.DirectoryPath,TimeSpan.FromSeconds(20),ct);
@@ -71,5 +65,17 @@ internal static class LiveRecordingConversion
         }
         catch(InvalidDataException){return Results.BadRequest("Recording conversion failed.");}
         finally{Slots.Release();}
+    }
+    private static async Task<IResult?> CopyArchiveAsync(string path,LiveRenditionOutput temp,CancellationToken ct)
+    {
+        var entries=new DirectoryInfo(path).EnumerateFileSystemInfos().Take(41).ToArray();
+        if(entries.Length>40 || entries.Any(x=>x is not FileInfo || !LiveRenditionSnapshot.ValidResource(x.Name)))return Results.BadRequest();
+        foreach(var resource in entries.Select(entry=>entry.Name))
+        {
+            var bytes=await LiveRenditionSnapshot.ReadAsync(path,resource,ct);
+            if(bytes is null)return Results.NotFound();
+            await File.WriteAllBytesAsync(Path.Combine(temp.DirectoryPath,resource),bytes,ct);
+        }
+        return null;
     }
 }

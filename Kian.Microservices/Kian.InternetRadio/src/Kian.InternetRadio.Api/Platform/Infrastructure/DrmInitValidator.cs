@@ -36,12 +36,11 @@ public static class DrmInitValidator
     private static Box One(List<Box> boxes,string type)
     {
         Box? match=null;
-        foreach(var box in boxes)
-            if(string.Equals(box.Type, type, StringComparison.Ordinal))
-            {
-                if(match.HasValue) throw new InvalidDataException("Duplicate required box.");
-                match=box;
-            }
+        foreach(var box in boxes.Where(box=>string.Equals(box.Type, type, StringComparison.Ordinal)))
+        {
+            if(match.HasValue) throw new InvalidDataException("Duplicate required box.");
+            match=box;
+        }
         return match??throw new InvalidDataException("Missing required box.");
     }
     private static List<Box> Children(ReadOnlySpan<byte> data,Box box,ref int budget)=>Boxes(data,box.Start,box.End,ref budget);
@@ -91,45 +90,52 @@ public static class DrmInitValidator
         var top=Boxes(data,0,data.Length,ref budget);
         One(top,"ftyp");
         var moov=Children(data,One(top,"moov"),ref budget);
-        foreach(var box in top) if(string.Equals(box.Type, "pssh", StringComparison.Ordinal)) { Pssh(data[box.Start..box.End]); pssh++; }
+        foreach(var box in top.Where(box=>string.Equals(box.Type, "pssh", StringComparison.Ordinal))) { Pssh(data[box.Start..box.End]); pssh++; }
         foreach(var box in moov)
         {
             if(string.Equals(box.Type, "pssh", StringComparison.Ordinal)) { Pssh(data[box.Start..box.End]); pssh++; }
             if(!string.Equals(box.Type, "trak", StringComparison.Ordinal)) continue;
-            var mdia=Children(data,One(Children(data,box,ref budget),"mdia"),ref budget);
-            var hdlr=One(mdia,"hdlr");
-            if(hdlr.End-hdlr.Start<12) throw new InvalidDataException("Invalid handler.");
-            var handler=Encoding.ASCII.GetString(data.Slice(hdlr.Start+8,4));
-            if(handler is not ("vide" or "soun")) continue;
-            var minf=Children(data,One(mdia,"minf"),ref budget);
-            var stbl=Children(data,One(minf,"stbl"),ref budget);
-            var stsd=One(stbl,"stsd");
-            if(stsd.End-stsd.Start<8 || U32(data.Slice(stsd.Start,4))!=0)
-                throw new InvalidDataException("Invalid sample description.");
-            var samples=Boxes(data,stsd.Start+8,stsd.End,ref budget);
-            if(samples.Count==0 || U32(data.Slice(stsd.Start+4,4))!=(uint)samples.Count)
-                throw new InvalidDataException("Invalid sample entry count.");
-            foreach(var sample in samples)
-            {
-                int fixedSize=string.Equals(handler, "vide", StringComparison.Ordinal)?78:28;
-                if(!string.Equals(sample.Type, (string.Equals(handler, "vide", StringComparison.Ordinal)?"encv":"enca"), StringComparison.Ordinal) || sample.End-sample.Start<fixedSize)
-                    throw new InvalidDataException("Clear or unsupported sample entry.");
-                if(string.Equals(handler, "soun", StringComparison.Ordinal) && (data[sample.Start+8]!=0 || data[sample.Start+9]!=0))
-                    throw new InvalidDataException("Unsupported audio sample entry version.");
-                var children=Boxes(data,sample.Start+fixedSize,sample.End,ref budget);
-                var sinf=Children(data,One(children,"sinf"),ref budget);
-                var frma=One(sinf,"frma");
-                if(frma.End-frma.Start!=4) throw new InvalidDataException("Invalid original format.");
-                var schm=One(sinf,"schm");
-                if(schm.End-schm.Start!=12 || U32(data.Slice(schm.Start,4))!=0 ||
-                    !string.Equals(Encoding.ASCII.GetString(data.Slice(schm.Start+4,4)), scheme, StringComparison.Ordinal))
-                    throw new InvalidDataException("Scheme mismatch.");
-                var tenc=One(Children(data,One(sinf,"schi"),ref budget),"tenc");
-                Tenc(data[tenc.Start..tenc.End],scheme); entries++;
-            }
+            entries+=ValidateTrack(data,box,scheme,ref budget);
         }
         if(entries==0) throw new InvalidDataException("No protected audio/video entries.");
         return new Evidence(scheme,entries,pssh);
+    }
+
+    private static int ValidateTrack(ReadOnlySpan<byte> data,Box box,string scheme,ref int budget)
+    {
+        var entries=0;
+        var mdia=Children(data,One(Children(data,box,ref budget),"mdia"),ref budget);
+        var hdlr=One(mdia,"hdlr");
+        if(hdlr.End-hdlr.Start<12) throw new InvalidDataException("Invalid handler.");
+        var handler=Encoding.ASCII.GetString(data.Slice(hdlr.Start+8,4));
+        if(handler is not ("vide" or "soun")) return 0;
+        var minf=Children(data,One(mdia,"minf"),ref budget);
+        var stbl=Children(data,One(minf,"stbl"),ref budget);
+        var stsd=One(stbl,"stsd");
+        if(stsd.End-stsd.Start<8 || U32(data.Slice(stsd.Start,4))!=0)
+            throw new InvalidDataException("Invalid sample description.");
+        var samples=Boxes(data,stsd.Start+8,stsd.End,ref budget);
+        if(samples.Count==0 || U32(data.Slice(stsd.Start+4,4))!=(uint)samples.Count)
+            throw new InvalidDataException("Invalid sample entry count.");
+        foreach(var sample in samples)
+        {
+            int fixedSize=string.Equals(handler, "vide", StringComparison.Ordinal)?78:28;
+            if(!string.Equals(sample.Type, (string.Equals(handler, "vide", StringComparison.Ordinal)?"encv":"enca"), StringComparison.Ordinal) || sample.End-sample.Start<fixedSize)
+                throw new InvalidDataException("Clear or unsupported sample entry.");
+            if(string.Equals(handler, "soun", StringComparison.Ordinal) && (data[sample.Start+8]!=0 || data[sample.Start+9]!=0))
+                throw new InvalidDataException("Unsupported audio sample entry version.");
+            var children=Boxes(data,sample.Start+fixedSize,sample.End,ref budget);
+            var sinf=Children(data,One(children,"sinf"),ref budget);
+            var frma=One(sinf,"frma");
+            if(frma.End-frma.Start!=4) throw new InvalidDataException("Invalid original format.");
+            var schm=One(sinf,"schm");
+            if(schm.End-schm.Start!=12 || U32(data.Slice(schm.Start,4))!=0 ||
+                !string.Equals(Encoding.ASCII.GetString(data.Slice(schm.Start+4,4)), scheme, StringComparison.Ordinal))
+                throw new InvalidDataException("Scheme mismatch.");
+            var tenc=One(Children(data,One(sinf,"schi"),ref budget),"tenc");
+            Tenc(data[tenc.Start..tenc.End],scheme); entries++;
+        }
+        return entries;
     }
 
     public sealed record FragmentEvidence(int Tracks,int Samples);
