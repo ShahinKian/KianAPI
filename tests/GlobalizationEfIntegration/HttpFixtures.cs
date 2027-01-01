@@ -31,6 +31,53 @@ internal static class HttpFixtures
             ClassroomTelemetry.Endpoint("https://collector.example/v1/traces") is not null)
             throw new InvalidOperationException("Telemetry endpoint validation failed.");
     }
+    private static void CheckSnapshotDeletion(string root,Guid tenant,Guid channel,Guid publisher,Guid generation,Guid siblingGeneration)
+    {
+        var path=LiveRenditionSnapshot.DirectoryFor(root,tenant,channel,publisher,generation)!;
+        var sibling=LiveRenditionSnapshot.DirectoryFor(root,tenant,channel,publisher,siblingGeneration)!;
+        var segment=Path.Combine(path,"a0_seg000000.ts");
+        var unexpected=Path.Combine(path,"unexpected.txt");
+        File.WriteAllText(unexpected,"must not delete");
+        if(LiveRenditionSnapshot.DeleteGeneration(root,tenant,channel,publisher,generation) ||
+            !File.Exists(unexpected) || !File.Exists(segment))
+            throw new InvalidOperationException("Snapshot deletion must refuse unexpected files without partial deletion.");
+        File.Delete(unexpected);
+        Directory.CreateDirectory(unexpected);
+        if(LiveRenditionSnapshot.DeleteGeneration(root,tenant,channel,publisher,generation) ||
+            !Directory.Exists(unexpected) || !File.Exists(segment))
+            throw new InvalidOperationException("Snapshot deletion must refuse subdirectories.");
+        Directory.Delete(unexpected,false);
+        if(LiveRenditionSnapshot.DeleteGeneration("relative",tenant,channel,publisher,generation) ||
+            LiveRenditionSnapshot.DeleteGeneration(root,tenant,channel,publisher,Guid.Empty))
+            throw new InvalidOperationException("Invalid generation scope must be refused.");
+        if(OperatingSystem.IsLinux())
+        {
+            var linkGeneration=Guid.NewGuid();
+            var link=LiveRenditionSnapshot.DirectoryFor(root,tenant,channel,publisher,linkGeneration)!;
+            Directory.CreateSymbolicLink(link,sibling);
+            try
+            {
+                if(LiveRenditionSnapshot.DeleteGeneration(root,tenant,channel,publisher,linkGeneration) ||
+                    !File.Exists(Path.Combine(sibling,"master.m3u8")))
+                    throw new InvalidOperationException("Linked generation must not be deleted.");
+                var linkedFile=Path.Combine(path,"a0_seg000039.ts");
+                File.CreateSymbolicLink(linkedFile,Path.Combine(sibling,"a0_seg000000.ts"));
+                try
+                {
+                    if(LiveRenditionSnapshot.DeleteGeneration(root,tenant,channel,publisher,generation) || !File.Exists(segment))
+                        throw new InvalidOperationException("Linked file must prevent any deletion.");
+                }
+                finally{File.Delete(linkedFile);}
+            }
+            finally{Directory.Delete(link,false);}
+        }
+        if(!LiveRenditionSnapshot.DeleteGeneration(root,tenant,channel,publisher,generation) ||
+            Directory.Exists(path) || !Directory.Exists(root) || !File.Exists(Path.Combine(sibling,"master.m3u8")))
+            throw new InvalidOperationException("Only the requested generation may be deleted.");
+        if(!LiveRenditionSnapshot.DeleteGeneration(root,tenant,channel,publisher,generation))
+            throw new InvalidOperationException("Repeated deletion must be idempotent.");
+    }
+
     internal static async Task RunAsync(string connection)
     {
         CheckTelemetry();
@@ -1125,6 +1172,7 @@ VALUES({Guid.NewGuid()},{tenant},{asset},{variant},N'primary',N'fixture',100,N'H
                         Check(LiveRenditionSnapshot.DirectoryFor("relative",tenant,liveChannelId,pilotLease.Value,Guid.NewGuid()) is null,"relative snapshot root rejected");
                         Check(!await LiveRenditionSnapshot.PublishAsync(output,"relative",tenant,liveChannelId,pilotLease.Value,Guid.NewGuid(),false,ct),"relative publication root rejected");
                         Check(!await LiveRenditionSnapshot.PublishAsync(output,snapshotRoot,tenant,liveChannelId,pilotLease.Value,Guid.Empty,false,ct),"empty publication generation rejected");
+                        CheckSnapshotDeletion(snapshotRoot,tenant,liveChannelId,pilotLease.Value,snapshotGeneration,provisionedGeneration);
                     }
                     finally{if(Directory.Exists(snapshotRoot))Directory.Delete(snapshotRoot,true);}
 

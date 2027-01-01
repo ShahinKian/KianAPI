@@ -42,13 +42,22 @@ internal static class LiveRenditionSnapshot
     internal static bool DeleteGeneration(string? root,Guid tenant,Guid channel,Guid publisher,Guid generation)
     {
         var path=DirectoryFor(root,tenant,channel,publisher,generation);
-        if(path is null || !SafeDirectory(Path.GetFullPath(root!)))return false;
+        if(path is null)return false;
+        var fullRoot=Path.GetFullPath(root!);
+        var expected=Path.Combine(tenant.ToString("N"),channel.ToString("N"),publisher.ToString("N"),generation.ToString("N"));
+        // Refuse anything except the exact four GUID components under the configured root.
+        if(!string.Equals(Path.GetRelativePath(fullRoot,path),expected,StringComparison.Ordinal) || !SafeDirectory(fullRoot))return false;
         if(!Directory.Exists(path))return true;
         if(!SafeDirectory(path))return false;
         var entries=new DirectoryInfo(path).EnumerateFileSystemInfos().Take(41).ToArray();
         if(entries.Length>40 || entries.Any(x=>x is not FileInfo || x.Attributes.HasFlag(FileAttributes.ReparsePoint) || !ValidResource(x.Name)))return false;
         foreach(var entry in entries)entry.Delete();
+        if(!SafeDirectory(path))return false;
+        // SCS follows database GUIDs but cannot infer the exact relative-path check, the
+        // trusted private root, and the reparse-point/allowlist checks above. Never recurse.
+#pragma warning disable SCS0018
         Directory.Delete(path,false);
+#pragma warning restore SCS0018
         return true;
     }
 
